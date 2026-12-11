@@ -554,9 +554,10 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // mods: the romfs folders of the mods that are on, first one wins (the host's DM_ROMFS_OVERLAY; the companion reads the same files)
     { std::string ov; for (auto &m : mods_of(g.tid)) if (m.enabled && m.romfs && m.dir.find(':') == std::string::npos) ov += (ov.empty() ? "" : ":") + m.dir + "/romfs";
       if (!ov.empty()) env.push_back("DM_ROMFS_OVERLAY=" + ov); }
-    // the bottom screen: the game's companion package in place, or off
-    if (C.game(g.tid, "bottom_screen", "1") == "1" && companion_install(g)) env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log");
-    else env.push_back("PN_COMPANION=off");
+    // the bottom screen: the game's companion package in place, or off; a game without one gets the stats page (Settings › Stats on the bottom screen)
+    if (!(C.game(g.tid, "bottom_screen", "1") == "1" && companion_install(g))) env.push_back("PN_COMPANION=off");
+    env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log");
+    env.push_back("PNL_BOTTOM_STATS=" + C.get("bottom_stats", "1"));
     std::string fw = P.data + "/firmware/fonts";
     if (is_file(fw + "/standard.ttf")) { env.push_back("DM_SHARED_FONT=" + fw + "/standard.ttf"); if (is_file(fw + "/nintendo_ext.ttf")) env.push_back("DM_SHARED_FONT_EXT=" + fw + "/nintendo_ext.ttf"); }
     if (is_file(P.data + "/firmware/miimodel/ShapeHigh.dat")) env.push_back("DM_MII_MODEL=" + P.data + "/firmware/miimodel");

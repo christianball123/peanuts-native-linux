@@ -5,7 +5,11 @@
  * the page's frames from the host (nxhost_peanuts_frame) into a shared file, and peanuts-bottom,
  * a small separate program, shows them on the bottom screen and sends the fingers back.
  *
- *   PNL_COMPANION=off         no bottom screen for this launch
+ * A game with no companion (none installed, turned off in Game settings, or refused) gets the stats page instead (pnl_stats.c), as the Android
+ * app's second screen shows one (StatsView): the same window and shared file, the page drawn here 4 times a second.
+ *
+ *   PNL_COMPANION=off         no companion page for this launch (the stats page still shows, unless PNL_BOTTOM_STATS=0)
+ *   PNL_BOTTOM_STATS=0        no stats page for a game without a companion: the bottom screen stays as it is
  *   PNL_BOTTOM_DIRECT=1       start peanuts-bottom directly, not through armada-run-bottom
  *   PNL_BOTTOM_DISPLAY=<n>    (desktop) the monitor to use; default: the smallest one that is
  *                             not the game's
@@ -27,6 +31,7 @@
 #include <unistd.h>
 
 #include "pnl_bottom.h"
+#include "pnl_stats.h"
 
 void nxhost_peanuts_frame_size(int *w, int *h);
 int nxhost_peanuts_frame(void *out_rgba, int w, int h);
@@ -49,6 +54,7 @@ static pid_t g_helper = -1;
 static atomic_int g_stop;
 static pthread_t g_thread;
 static int g_started;
+static int g_stats;   /* the bottom screen shows the stats page, not a companion's */
 atomic_int pnl_bottom_blank;   /* the in-game menu's Bottom screen: Hidden (pnl_menu.c): a black frame, fingers not passed on */
 int pnl_companion_active(void) { return g_started && g_map && (g_helper > 0 || g_helper == -2); }
 
@@ -121,20 +127,30 @@ static pid_t spawn_helper(int *via_armada) {
     return pid;
 }
 
+/* No companion page: the stats page, unless it is off (PNL_BOTTOM_STATS=0) or has no font */
+static int want_stats(const char *why) {
+    if (!env_on("PNL_BOTTOM_STATS", 1)) { NOTE("%s; the stats page is off, so the bottom screen stays as it is", why); return 0; }
+    if (!pnl_stats_init()) return 0;
+    NOTE("%s; the bottom screen shows the stats page", why);
+    return 1;
+}
+
 static void *companion_thread(void *arg) {
-    (void)arg;
-    /* 1. Wait for the host to decide whether this title has a companion package. */
+    /* 1. Wait for the host to decide whether this title has a companion package (not when companions are off for this launch). */
     int st = 0;
+    if (arg) { if (!want_stats("off for this game")) return NULL; g_stats = 1; }
     long long t0 = now_ms();
-    while (!atomic_load(&g_stop)) {
+    while (!g_stats && !atomic_load(&g_stop)) {
         st = nxhost_peanuts_rt_state();
         if (st != 0) break;
         if (now_ms() - t0 > 10 * 60 * 1000) { NOTE("no answer from the companion runtime"); return NULL; }
         sleep_ms(100);
     }
-    if (st == 2) { NOTE("none installed for this game; the bottom screen stays as it is"); return NULL; }
-    if (st == 3) { NOTE("the companion package was refused (see the 'peanuts' lines above for why)"); return NULL; }
-    if (st != 1) return NULL;
+    if (!g_stats) {
+        if (st == 2) { if (!want_stats("none installed for this game")) return NULL; g_stats = 1; }
+        else if (st == 3) { if (!want_stats("the companion package was refused (see the 'peanuts' lines above for why)")) return NULL; g_stats = 1; }
+        else if (st != 1) return NULL;
+    }
     if (!make_map()) return NULL;
     pnb_header *h = (pnb_header *)g_map;
 
@@ -145,7 +161,7 @@ static void *companion_thread(void *arg) {
     uint32_t ready_seen = 0, panel_w = 0, panel_h = 0, touch_tail = 0; int blank_sent = 0;
     int presented = 0;
     uint64_t seq = 0;
-    long long next_spawn = 0, last_log = 0;
+    long long next_spawn = 0, last_log = 0, next_stats = 0;
     while (!atomic_load(&g_stop)) {
         long long now = now_ms();
         if (g_helper == -1 && now >= next_spawn) {
@@ -173,7 +189,7 @@ static void *companion_thread(void *arg) {
         } else if (g_helper > 0 && child < 0 && kill(g_helper, 0) != 0 && errno == ESRCH) { g_helper = -3; NOTE("bottom screen window closed"); }
         if (g_helper == -3) {   /* gone: hide the page, try again a little later */
             g_helper = -1;
-            if (presented) { nxhost_peanuts_present(0); presented = 0; }
+            if (presented) { if (!g_stats) nxhost_peanuts_present(0); presented = 0; }
             ready_seen = PNB_LOAD32(&h->helper_ready);
             next_spawn = now + 1000LL * tries;
         }
@@ -182,14 +198,16 @@ static void *companion_thread(void *arg) {
         if (ready != ready_seen && g_helper > 0) {
             ready_seen = ready;
             tries = 1;   /* it came up: later closes start counting again */
-            if (!presented) { nxhost_peanuts_present(1); presented = 1; }
-            nxhost_peanuts_frame_again();
+            if (!presented) { if (!g_stats) nxhost_peanuts_present(1); presented = 1; }
+            if (!g_stats) nxhost_peanuts_frame_again();
+            next_stats = 0;
             NOTE("showing on %s (%ux%u)", h->where, PNB_LOAD32(&h->panel_w), PNB_LOAD32(&h->panel_h));
         }
         uint32_t pw = PNB_LOAD32(&h->panel_w), ph = PNB_LOAD32(&h->panel_h);
         if (presented && pw && ph && (pw != panel_w || ph != panel_h)) {
             panel_w = pw; panel_h = ph;
-            nxhost_peanuts_panel((int)pw, (int)ph);
+            if (!g_stats) nxhost_peanuts_panel((int)pw, (int)ph);
+            next_stats = 0;
         }
 
         /* Hidden from the in-game menu: one black frame, then nothing until it is shown again */
@@ -199,10 +217,22 @@ static void *companion_thread(void *arg) {
             PNB_STORE32(&h->frame_w, 64u); PNB_STORE32(&h->frame_h, 64u);
             seq++; PNB_STORE64(&h->frame_seq, seq); blank_sent = 1;
         }
-        if (!blank && blank_sent) { blank_sent = 0; nxhost_peanuts_frame_again(); }
+        if (!blank && blank_sent) { blank_sent = 0; if (g_stats) next_stats = 0; else nxhost_peanuts_frame_again(); }
+
+        /* The stats page: drawn here at the window's size, 4 times a second */
+        if (g_stats && presented && !blank && panel_w && panel_h && now >= next_stats) {
+            next_stats = now + 250;
+            int fw = (int)(panel_w > PNB_MAX_W ? PNB_MAX_W : panel_w), fh = (int)(panel_h > PNB_MAX_H ? PNB_MAX_H : panel_h);
+            if (pnl_stats_render(pnb_pixels(g_map, seq + 1), fw, fh)) {
+                PNB_STORE32(&h->frame_w, (uint32_t)fw);
+                PNB_STORE32(&h->frame_h, (uint32_t)fh);
+                seq++;
+                PNB_STORE64(&h->frame_seq, seq);
+            }
+        }
 
         /* Frames: the host counts these calls as the page being looked at. */
-        if (presented && !blank) {
+        if (!g_stats && presented && !blank) {
             int fw = 0, fh = 0;
             nxhost_peanuts_frame_size(&fw, &fh);
             if (fw > 0 && fh > 0 && fw <= PNB_MAX_W && fh <= PNB_MAX_H) {
@@ -226,24 +256,26 @@ static void *companion_thread(void *arg) {
             pnb_touch t = h->touch[touch_tail % PNB_TOUCH_RING];
             touch_tail++;
             static unsigned nf, nd;   // for the log: touches handed to the page, and dropped (window not shown yet, or the page hidden from the menu)
+            if (g_stats) { if (presented && !blank) { pnl_stats_finger(t.x, t.y, t.down); next_stats = 0; } continue; }
             if (presented && !blank) { nxhost_peanuts_touch(t.id, t.x, t.y, t.down); if (nf < 3 || nf % 200 == 0) NOTE("touch %u to the page: %s at %.0f,%.0f (panel %ux%u)", nf, t.down ? "down" : "up", t.x, t.y, panel_w, panel_h); nf++; }
             else { if (nd < 3) NOTE("touch dropped: %s", presented ? "the bottom screen is hidden from the in-game menu" : "the page is not shown yet"); nd++; }
         }
 
         /* Haptic pulses from the page go to the controller. */
         float amp = 0; int ms = 0, respect = 0, kind = 0;
-        while (nxhost_peanuts_haptic(&amp, &ms, &respect, &kind)) pnl_pad_pulse(amp, ms);
+        while (!g_stats && nxhost_peanuts_haptic(&amp, &ms, &respect, &kind)) pnl_pad_pulse(amp, ms);
 
         sleep_ms(16);
     }
-    if (presented) nxhost_peanuts_present(0);
+    if (presented && !g_stats) nxhost_peanuts_present(0);
     return NULL;
 }
 
 void pnl_companion_start(void) {
-    if (!env_on("PNL_COMPANION", 1)) { NOTE("off for this game"); return; }
+    int off = !env_on("PNL_COMPANION", 1);
+    if (off && !env_on("PNL_BOTTOM_STATS", 1)) { NOTE("off for this game"); return; }
     if (g_started) return;
-    if (pthread_create(&g_thread, NULL, companion_thread, NULL) == 0) { pthread_detach(g_thread); g_started = 1; }
+    if (pthread_create(&g_thread, NULL, companion_thread, off ? (void *)1 : NULL) == 0) { pthread_detach(g_thread); g_started = 1; }
 }
 
 /* Called from quit paths (may run right before _exit). */
