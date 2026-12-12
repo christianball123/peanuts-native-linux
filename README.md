@@ -38,7 +38,7 @@ gets a stats page on the bottom screen instead: the frame rate against the game'
 graph (the worst frame of each quarter second over 30 s; tap it for the live last 2 s, every frame), the frame time and 1% low, the GPU's load
 and clock, the CPU's load and main-core clock (and its cap when it is held down), the temperature (with this run's peak), the battery (watts and
 time left), the game's RAM and how long you have played. The page is black with a slow pixel shift, dims after 10 minutes without a touch and
-goes black after 30 (the Thor's bottom screen is AMOLED); a touch brings it back. Settings → *Stats on the bottom screen* turns it off; the
+goes black after 30 (the Thor's bottom screen is AMOLED); a touch brings it back. It is off by default: Settings → *Stats on the bottom screen* turns it on; the
 in-game menu's *Bottom screen* hides it for the moment (`runtime/src/pnl_stats.c`).
 
 **Steam shortcuts:** a built game's page has **Add to Steam**: Steam gets a shortcut that starts that game directly

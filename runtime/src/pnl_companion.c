@@ -8,8 +8,8 @@
  * A game with no companion (none installed, turned off in Game settings, or refused) gets the stats page instead (pnl_stats.c), as the Android
  * app's second screen shows one (StatsView): the same window and shared file, the page drawn here 4 times a second.
  *
- *   PNL_COMPANION=off         no companion page for this launch (the stats page still shows, unless PNL_BOTTOM_STATS=0)
- *   PNL_BOTTOM_STATS=0        no stats page for a game without a companion: the bottom screen stays as it is
+ *   PNL_COMPANION=off         no companion page for this launch (the stats page shows instead with PNL_BOTTOM_STATS=1)
+ *   PNL_BOTTOM_STATS=1        the stats page for a game without a companion (off by default: Settings › Stats on the bottom screen)
  *   PNL_BOTTOM_DIRECT=1       start peanuts-bottom directly, not through armada-run-bottom
  *   PNL_BOTTOM_DISPLAY=<n>    (desktop) the monitor to use; default: the smallest one that is
  *                             not the game's
@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -129,8 +130,9 @@ static pid_t spawn_helper(int *via_armada) {
 
 /* No companion page: the stats page, unless it is off (PNL_BOTTOM_STATS=0) or has no font */
 static int want_stats(const char *why) {
-    if (!env_on("PNL_BOTTOM_STATS", 1)) { NOTE("%s; the stats page is off, so the bottom screen stays as it is", why); return 0; }
+    if (!env_on("PNL_BOTTOM_STATS", 0)) { NOTE("%s; the stats page is off, so the bottom screen stays as it is", why); return 0; }
     if (!pnl_stats_init()) return 0;
+    setpriority(PRIO_PROCESS, (id_t)gettid(), 15);   /* drawing the page never takes CPU time from the game's threads */
     NOTE("%s; the bottom screen shows the stats page", why);
     return 1;
 }
@@ -273,7 +275,7 @@ static void *companion_thread(void *arg) {
 
 void pnl_companion_start(void) {
     int off = !env_on("PNL_COMPANION", 1);
-    if (off && !env_on("PNL_BOTTOM_STATS", 1)) { NOTE("off for this game"); return; }
+    if (off && !env_on("PNL_BOTTOM_STATS", 0)) { NOTE("off for this game"); return; }
     if (g_started) return;
     if (pthread_create(&g_thread, NULL, companion_thread, off ? (void *)1 : NULL) == 0) { pthread_detach(g_thread); g_started = 1; }
 }

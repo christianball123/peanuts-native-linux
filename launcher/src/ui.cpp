@@ -432,7 +432,7 @@ static void screen_game() {
         { std::string lab = companion_label(g);
           if (!lab.empty()) info_row("Bottom screen", C.game(g.tid, "bottom_screen", "1") == "1" ? lab : lab + " (off in Game settings)", C.game(g.tid, "bottom_screen", "1") == "1" ? C_OK : C_DIM);
           else if (g.cat->companion) info_row("Bottom screen", "Has an Eden Duo companion that is not bundled yet: import its .dsmod.zip in Game settings", C_DIM);
-          else if (C.on("bottom_stats", true)) info_row("Bottom screen", "Stats (no Eden Duo companion for this game)", C_DIM); }
+          else if (C.on("bottom_stats", false)) info_row("Bottom screen", "Stats (no Eden Duo companion for this game)", C_DIM); }
     } else info_row("Status", "Peanuts Native has no profile for this game yet. Supported games are listed on the Peanuts Native page.", C_DIM);
     if (!g.pack_dir.empty()) info_row("Build", g.state == GameState::Ready ? "ready, made from your " + version_label(g, g.version) : "made by an older release or from another update: build again", g.state == GameState::Ready ? C_OK : C_WARN);
     ImGui::Dummy(ImVec2(0, px(18)));
@@ -693,7 +693,7 @@ static void screen_settings() {
     if (toggle_row("Play in a window", "For Desktop Mode; F11 switches while playing", C.on("windowed", false), w)) C.set("windowed", C.on("windowed", false) ? "0" : "1");
     { std::string v = C.get("crt", "0");
       if (choice_row("CRT filter", "How every game's picture is drawn: as an old TV, a handheld's dots or an LCD's stripes (each game can pick its own)", {{"0", "Off"}, {"1", "Scanlines"}, {"2", "CRT"}, {"3", "Curved CRT"}, {"4", "Dot matrix"}, {"5", "LCD3x"}}, v, w)) C.set("crt", v); }
-    if (toggle_row("Stats on the bottom screen", "For a game with no Eden Duo companion (or with it turned off): the frame rate, frame times, GPU, CPU, temperature, battery and RAM on the bottom screen, as the Android app's second screen shows them", C.on("bottom_stats", true), w)) C.set("bottom_stats", C.on("bottom_stats", true) ? "0" : "1");
+    if (toggle_row("Stats on the bottom screen", "For a game with no Eden Duo companion (or with it turned off): the frame rate, frame times, GPU, CPU, temperature, battery and RAM on the bottom screen, as the Android app's second screen shows them. Off by default", C.on("bottom_stats", false), w)) C.set("bottom_stats", C.on("bottom_stats", false) ? "0" : "1");
     if (toggle_row("CRT filter on the bottom screen too", "The companion's page gets the game's CRT look as well", C.on("crt_bottom", false), w)) C.set("crt_bottom", C.on("crt_bottom", false) ? "0" : "1");
     { std::string v = C.get("bottom_video", "wayland");
       if (choice_row("Bottom screen window", "How the companion's window joins ArmadaOS's bottom screen. Wayland: the way ArmadaOS's own apps join it (touch works). X11: the old way", {{"x11", "X11"}, {"wayland", "Wayland"}}, v, w)) C.set("bottom_video", v); }

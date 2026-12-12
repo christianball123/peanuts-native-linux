@@ -318,6 +318,14 @@ static void rrect(uint32_t *px, int W, int H, float x, float y, float w, float h
     x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > W ? W : x1; y1 = y1 > H ? H : y1;
     for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) {
         float cx = i + .5f, cy = j + .5f;
+        /* inside, away from the corners and edges: full cover, no distance to work out (most of the page's pixels) */
+        if (cx - x >= rad + 1 && x + w - cx >= rad + 1 && cy - y >= 1 && y + h - cy >= 1) {
+            if (c.a >= 1 && g_dim >= 1) { uint32_t *d = &px[(size_t)j * W + i];
+                *d = (uint32_t)(c.r * 255 + .5f) | (uint32_t)(c.g * 255 + .5f) << 8 | (uint32_t)(c.b * 255 + .5f) << 16 | 0xff000000u; }
+            else blend(&px[(size_t)j * W + i], c, 1);
+            continue;
+        }
+        if (cy - y >= rad + 1 && y + h - cy >= rad + 1 && cx - x >= 1 && x + w - cx >= 1) { blend(&px[(size_t)j * W + i], c, 1); continue; }
         float qx = fmaxf(fmaxf(x + rad - cx, cx - (x + w - rad)), 0), qy = fmaxf(fmaxf(y + rad - cy, cy - (y + h - rad)), 0);
         float d = sqrtf(qx * qx + qy * qy) - rad;
         float cov = d <= -.5f ? 1 : d >= .5f ? 0 : .5f - d;

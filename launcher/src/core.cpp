@@ -557,7 +557,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // the bottom screen: the game's companion package in place, or off; a game without one gets the stats page (Settings › Stats on the bottom screen)
     if (!(C.game(g.tid, "bottom_screen", "1") == "1" && companion_install(g))) env.push_back("PN_COMPANION=off");
     env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log");
-    env.push_back("PNL_BOTTOM_STATS=" + C.get("bottom_stats", "1"));
+    env.push_back("PNL_BOTTOM_STATS=" + C.get("bottom_stats", "0"));
     std::string fw = P.data + "/firmware/fonts";
     if (is_file(fw + "/standard.ttf")) { env.push_back("DM_SHARED_FONT=" + fw + "/standard.ttf"); if (is_file(fw + "/nintendo_ext.ttf")) env.push_back("DM_SHARED_FONT_EXT=" + fw + "/nintendo_ext.ttf"); }
     if (is_file(P.data + "/firmware/miimodel/ShapeHigh.dat")) env.push_back("DM_MII_MODEL=" + P.data + "/firmware/miimodel");
