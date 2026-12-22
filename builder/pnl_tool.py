@@ -144,6 +144,13 @@ def profile_env(gt, main_build):
     if v: out.append(f'DM_DRS_FLOOR_ROWS={v}')
     v = join(('aspect_plan',), 5)
     if v and matches(v): out.append(f'DM_ASPECT_PLAN={v}')
+    # An option the profile recommends on every driver whose work is code words (option, option_patch, recommend): on, as Android starts it
+    # (Profile.buildOptionsEnv). Only the options named here: Luigi's Mansion 3 at a fixed docked resolution (its changing one filled the Thor's
+    # memory with images, 8 GB, and the game stalled: the profile's README)
+    for opt in ('DM_LM3_FIXED_RES',):
+        if ['recommend', 'any', f'option.{opt}=on'] not in [c[:3] for c in rows.get('recommend', [])]: continue
+        v = ';'.join(f'{c[2]},m{c[3]},{c[4]},{c[5]}' for c in rows.get('option_patch', []) if len(c) == 6 and c[1] == opt)
+        if v and matches(v): out += [f'{opt}=1', f'DM_OPTION_PATCHES={v}']
     # the frame rate (GameActivity.settingsEnv with no cap of the player's: 60 fps, or the profile's fps_limit; a 60 Hz display)
     GAME_OWNED = -2
     opt_in = present_only and fps_limit == 0 and not decoupled   # Profile.optInPresentRate

@@ -1152,6 +1152,9 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         "DM_VK_PLACE_PART_MB=0",
         // Its heap broke into pieces with large blocks on 64 KB boundaries, and a load never ended (a 98 MB block refused with 505 MB free). "DM_ALLOC_BIG_ALIGN=1": aligned
         "DM_ALLOC_BIG_ALIGN=0"}) env.push_back(e);
+    // Luigi's Mansion 3 froze at its first loading screen with nothing in the log: when no frame comes for 10 seconds, what each of the game's threads waits for is
+    // written to the log (at most three times a freeze; the game goes on). "DM_STALL_DUMP=0" in the extra environment: off
+    if (g.tid == "0100DCA0064A6000") env.push_back("DM_STALL_DUMP=10");
     // A build that kept Unreal's own allocator (its main's fixups table names no UE_MALLOC_VT: the constructor was not cut) gets a Switch-sized alias region, 65 GB of address space
     // (only address space: nothing is used until the game maps it), so the engine's 62 GB region, and the allocator's 38 GB inside it, are whole as on the Switch
     if (ue_own_malloc(g.tid)) {
