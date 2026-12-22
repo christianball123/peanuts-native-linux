@@ -206,9 +206,18 @@ EDITS = [
      '    while (lo <= hi) { int m = (lo + hi) / 2; if (g_pm[m].a > pg) hi = m - 1; else if (g_pm[m].b <= pg) lo = m + 1; else return &g_pm[m]; }\n'
      '    return NULL;\n'
      '}\n'
-     "static int pnl_maps_readable(uint64_t pg) {   // 1 ask the kernel, 0 not readable, -1 a device's memory it refuses\n"
+     '// The stretch of memory the last refused page of this thread lies in (a gap between mappings, or a mapping that is not readable): its other pages are refused without a look\n'
+     "// at the table until the next tick. Kirby's sweeps ask for 8,300 such pages a tick, one after the other\n"
+     'static __thread struct { uint32_t epoch; int rd; uint64_t a, b; } g_pnl_no;\n'
+     "static int pnl_maps_readable(uint64_t pg, uint32_t ep) {   // 1 ask the kernel, 0 not readable, -1 a device's memory it refuses\n"
      '    pthread_rwlock_rdlock(&g_pm_rw);\n'
-     '    pnl_map *m = pnl_maps_find(pg); int r = !m || !m->r ? 0 : atomic_load_explicit(&m->refused, memory_order_relaxed) ? -1 : 1;\n'
+     '    int lo = 0, hi = g_npm - 1, at = -1;\n'
+     '    while (lo <= hi) { int m = (lo + hi) / 2; if (g_pm[m].a > pg) hi = m - 1; else if (g_pm[m].b <= pg) lo = m + 1; else { at = m; break; } }\n'
+     '    int r = at < 0 || !g_pm[at].r ? 0 : atomic_load_explicit(&g_pm[at].refused, memory_order_relaxed) ? -1 : 1;\n'
+     '    if (r <= 0 && g_npm) {   // at < 0: hi is the mapping before the gap, lo the one after it\n'
+     '        g_pnl_no.a = at >= 0 ? g_pm[at].a : hi >= 0 ? g_pm[hi].b : 0; g_pnl_no.b = at >= 0 ? g_pm[at].b : lo < g_npm ? g_pm[lo].a : g_pm[g_npm - 1].b;\n'
+     '        g_pnl_no.rd = r; g_pnl_no.epoch = ep;\n'
+     '    }\n'
      '    pthread_rwlock_unlock(&g_pm_rw); return r;\n'
      '}\n'
      'static void pnl_maps_refused(uint64_t pg) {\n'
@@ -227,12 +236,13 @@ EDITS = [
      '    uint32_t ep = atomic_load(&g_pnl_pc_epoch); int r = 0; uint8_t *out = buf;\n'
      '    while (len) {\n'
      '        uint64_t pg = addr & ~0xfffull; size_t off = (size_t)(addr - pg), k = 4096 - off; if (k > len) k = len;\n'
+     '        if (g_pnl_no.epoch == ep && pg >= g_pnl_no.a && pg < g_pnl_no.b) { if (g_pnl_no.rd < 0) atomic_fetch_add_explicit(&g_pnl_pc_spared, 1, memory_order_relaxed); r = -1; break; }\n'
      '        pnl_pc_ent *e = &c->e[pnl_pc_slot(pg)];\n'
      '        if (e->pg != pg || e->epoch != ep) {\n'
      '            int64_t nowm = mono_ns() / 1000000, at = atomic_load(&g_pm_ms);\n'
      '            if (!at || nowm - at > 1000) pnl_maps_load();\n'
-     '            int rd = pnl_maps_readable(pg);\n'
-     '            if (!rd && nowm - atomic_load(&g_pm_ms) > 500) { pnl_maps_load(); rd = pnl_maps_readable(pg); }\n'
+     '            int rd = pnl_maps_readable(pg, ep);\n'
+     '            if (!rd && nowm - atomic_load(&g_pm_ms) > 500) { pnl_maps_load(); g_pnl_no.epoch = 0; rd = pnl_maps_readable(pg, ep); }\n'
      '            e->pg = pg; e->epoch = ep; e->ok = 0;\n'
      '            if (rd > 0) { e->ok = !plat_mem_read(pg, e->d, 4096); atomic_fetch_add_explicit(&g_pnl_pc_fills, 1, memory_order_relaxed); if (!e->ok) pnl_maps_refused(pg); }\n'
      '            else if (rd < 0) atomic_fetch_add_explicit(&g_pnl_pc_spared, 1, memory_order_relaxed);\n'
@@ -277,8 +287,71 @@ EDITS = [
      '        g_pnl_tick_thread = 1; pnl_pc_new_epoch();   // a new tick: every page is read again\n'
      '#endif\n'
      '        pn_rt_tick(g_rt);   // the frames come through the sink above\n'),
-    # The companion's thread (and the runtime's workers it starts, which inherit both) runs below the game: nice 10, on the slowest cores (the Thor's A510s). Kirby crashed
-    # whenever its companion's sweeps held three cores at 100 % beside the game. PNL_COMPANION_NICE / PNL_COMPANION_ANYCORE=1 change it
+    # The companion's thread runs below the game: nice 10, on the slowest cores (the Thor's A510s) while its ticks fit there; the threads it starts on every core but the fastest
+    ("dm/peanuts/peanuts.c",
+     'static void *rt_thread(void *arg) {\n',
+     "#ifdef PEANUTS_LINUX   // PNL (scripts/patch_upstream.py): which cores the companion's threads run on\n"
+     "// The slowest ones, below the game (nice 10), to begin with. That is enough for most pages, not for all: Kirby's Return to Dream Land Deluxe draws its page's pictures\n"
+     "// itself, on threads of its own (45 and 38 s of CPU a minute into the game on the Thor's slow cores), and the page waits for them. So the threads the companion starts\n"
+     "// may run on every core but the fastest, and the tick's own thread too once its ticks take more than half their 16.7 ms on average over a second. Still nice 10: a\n"
+     '// thread of the game that wants the core has it. PNL_COMPANION_CORES=slow keeps them all on the slowest cores, PNL_COMPANION_ANYCORE=1 leaves the choice to the system\n'
+     'static cpu_set_t g_pnl_wide; static int g_pnl_wide_n, g_pnl_tick_wide; static pid_t g_pnl_tick_tid;\n'
+     'static struct { pid_t tid; int seen; uint64_t cpu; } g_pnl_helper[32]; static int g_pnl_nhelper;\n'
+     'static void pnl_cores_start(int nic) {\n'
+     '    long ncpu = sysconf(_SC_NPROCESSORS_CONF), mx[64] = {0}, lo = 0, top = 0; int have = 0, fast = 0;\n'
+     '    if (ncpu > 64) ncpu = 64;\n'
+     '    for (int i = 0; i < ncpu; i++) {\n'
+     '        char pth[96]; snprintf(pth, sizeof pth, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i); FILE *f = fopen(pth, "r");\n'
+     '        if (f) { if (fscanf(f, "%ld", &mx[i]) != 1) mx[i] = 0; fclose(f); }\n'
+     '        if (mx[i] && (!lo || mx[i] < lo)) lo = mx[i];\n'
+     '        if (mx[i] > top) top = mx[i];\n'
+     '    }\n'
+     '    cpu_set_t cs; CPU_ZERO(&cs); CPU_ZERO(&g_pnl_wide);\n'
+     '    for (int i = 0; i < ncpu; i++) { if (lo && mx[i] == lo) { CPU_SET(i, &cs); have++; } fast += top && mx[i] == top; }\n'
+     '    if (have && have < ncpu) {\n'
+     '        sched_setaffinity(0, sizeof cs, &cs);\n'
+     '        const char *w = getenv("PNL_COMPANION_CORES");\n'
+     '        if (!(w && !strcmp(w, "slow"))) for (int i = 0; i < ncpu; i++) if (ncpu - fast <= have || mx[i] != top) { CPU_SET(i, &g_pnl_wide); g_pnl_wide_n++; }\n'
+     '    }\n'
+     '    __android_log_print(ANDROID_LOG_INFO, "peanuts", "companion thread: nice %d, on %d of %ld cores (the slowest, %ld kHz); its helpers, and itself when its ticks are long, on %d", nic, have && have < ncpu ? have : (int)ncpu, ncpu, lo, g_pnl_wide_n ? g_pnl_wide_n : have);\n'
+     '}\n'
+     'static uint64_t pnl_task_cpu(pid_t tid) {   // clock ticks\n'
+     '    char p[64], b[512]; snprintf(p, sizeof p, "/proc/self/task/%d/stat", (int)tid); int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;\n'
+     '    ssize_t n = read(fd, b, sizeof b - 1); close(fd); if (n <= 0) return 0;\n'
+     "    b[n] = 0; char *e = strrchr(b, ')'); unsigned long long ut = 0, st = 0;\n"
+     '    if (!e || sscanf(e + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &ut, &st) != 2) return 0;\n'
+     '    return ut + st;\n'
+     '}\n'
+     "// Once a second, on the tick's thread: threads with its name that are not it are the companion's (a thread takes the name and the cores of the one that starts it)\n"
+     'static void pnl_cores_tick(int64_t busy_ns, unsigned ticks) {\n'
+     '    if (g_pnl_wide_n && !g_pnl_tick_wide && ticks && busy_ns / ticks > 8000000) {\n'
+     '        g_pnl_tick_wide = 1; sched_setaffinity(0, sizeof g_pnl_wide, &g_pnl_wide);\n'
+     '        __android_log_print(ANDROID_LOG_INFO, "peanuts", "companion thread: its ticks take %.1f ms on the slowest cores: on %d cores from now on", busy_ns / 1e6 / ticks, g_pnl_wide_n);\n'
+     '    }\n'
+     '    DIR *d = opendir("/proc/self/task"); if (!d) return;\n'
+     '    for (int i = 0; i < g_pnl_nhelper; i++) g_pnl_helper[i].seen = 0;\n'
+     '    struct dirent *de;\n'
+     '    while ((de = readdir(d))) {\n'
+     '        pid_t t = (pid_t)atoi(de->d_name); if (t <= 0 || t == g_pnl_tick_tid) continue;\n'
+     '        int k = 0; while (k < g_pnl_nhelper && g_pnl_helper[k].tid != t) k++;\n'
+     '        if (k < g_pnl_nhelper) { g_pnl_helper[k].seen = 1; continue; }\n'
+     '        char p[64], nm[32] = ""; snprintf(p, sizeof p, "/proc/self/task/%d/comm", (int)t);\n'
+     '        int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) continue;\n'
+     '        ssize_t n = read(fd, nm, sizeof nm - 1); close(fd);\n'
+     '        if (n < 12 || strncmp(nm, "peanuts-tick", 12) || g_pnl_nhelper == 32) continue;\n'
+     '        g_pnl_helper[g_pnl_nhelper].tid = t; g_pnl_helper[g_pnl_nhelper].seen = 1; g_pnl_helper[g_pnl_nhelper++].cpu = 0;\n'
+     '        if (g_pnl_wide_n) sched_setaffinity(t, sizeof g_pnl_wide, &g_pnl_wide);\n'
+     '    }\n'
+     '    closedir(d);\n'
+     '    for (int i = 0; i < g_pnl_nhelper;) if (g_pnl_helper[i].seen) i++; else g_pnl_helper[i] = g_pnl_helper[--g_pnl_nhelper];\n'
+     '}\n'
+     'static void pnl_helpers_say(char *out, size_t n, double secs) {   // for the 30 s line: what the helpers used since the last one\n'
+     '    uint64_t sum = 0; long hz = sysconf(_SC_CLK_TCK);\n'
+     '    for (int i = 0; i < g_pnl_nhelper; i++) { uint64_t c = pnl_task_cpu(g_pnl_helper[i].tid); if (c > g_pnl_helper[i].cpu) { sum += c - g_pnl_helper[i].cpu; g_pnl_helper[i].cpu = c; } }\n'
+     '    snprintf(out, n, "; its %d helper threads used %.1f%% of one core", g_pnl_nhelper, hz > 0 && secs > 0 ? 100.0 * (double)sum / hz / secs : 0.0);\n'
+     '}\n'
+     '#endif\n'
+     'static void *rt_thread(void *arg) {\n'),
     ("dm/peanuts/peanuts.c",
      '    pthread_setname_np(pthread_self(), "peanuts-tick");\n',
      '    pthread_setname_np(pthread_self(), "peanuts-tick");\n'
@@ -286,15 +359,54 @@ EDITS = [
      '    { extern int setpriority(int, unsigned, int);\n'
      '      const char *nv = getenv("PNL_COMPANION_NICE"); int nic = nv ? atoi(nv) : 10;\n'
      '      setpriority(0 /* PRIO_PROCESS */, (unsigned)gettid(), nic);\n'
-     '      if (!getenv("PNL_COMPANION_ANYCORE")) {\n'
-     '          long ncpu = sysconf(_SC_NPROCESSORS_CONF); long mx[64]; long lo = 0; int have = 0;\n'
-     '          for (int i = 0; i < ncpu && i < 64; i++) { char pth[96]; snprintf(pth, sizeof pth, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i); FILE *f = fopen(pth, "r"); mx[i] = 0; if (f) { if (fscanf(f, "%ld", &mx[i]) != 1) mx[i] = 0; fclose(f); } if (mx[i] && (!lo || mx[i] < lo)) lo = mx[i]; }\n'
-     '          cpu_set_t cs; CPU_ZERO(&cs);\n'
-     '          for (int i = 0; i < ncpu && i < 64; i++) if (lo && mx[i] == lo) { CPU_SET(i, &cs); have++; }\n'
-     '          if (have && have < ncpu) sched_setaffinity(0, sizeof cs, &cs);\n'
-     '          __android_log_print(ANDROID_LOG_INFO, "peanuts", "companion thread: nice %d, on %d of %ld cores (the slowest, %ld kHz)", nic, have && have < ncpu ? have : (int)ncpu, ncpu, lo);\n'
-     '      } }\n'
+     '      g_pnl_tick_tid = gettid();\n'
+     '      if (!getenv("PNL_COMPANION_ANYCORE")) pnl_cores_start(nic);\n'
+     '    }\n'
      '#endif\n'),
+    ("dm/peanuts/peanuts.c",
+     '        busy += d; if (d > longest) longest = d; ticks++; hidden += !shown;\n',
+     '        busy += d; if (d > longest) longest = d; ticks++; hidden += !shown;\n'
+     '#ifdef PEANUTS_LINUX\n'
+     '        { static int64_t at, sum; static unsigned k; sum += d; k++; if (!at) at = t1; if (t1 - at >= 1000000000) { pnl_cores_tick(sum, k); at = t1; sum = 0; k = 0; } }   // PNL\n'
+     '#endif\n'),
+    ("dm/peanuts/peanuts.c",
+     '            char rds[1600]; rt_read_stats(rds, sizeof rds, ticks);\n',
+     '            char rds[1600]; rt_read_stats(rds, sizeof rds, ticks);\n'
+     '#ifdef PEANUTS_LINUX\n'
+     '            { size_t l = strlen(rds); pnl_helpers_say(rds + l, sizeof rds - l, (t1 - stat_at) / 1e9); }   // PNL\n'
+     '#endif\n'),
+    # A page of the game's memory outside the read cache handed out as a pointer: its page was just read (the validity check), so no two more system calls for it
+    ("dm/peanuts/peanuts.c",
+     '    if (plat_mem_read(addr, &b, 1) || plat_mem_read(addr + len - 1, &b, 1)) return NULL;',
+     '    if (PNL_KREAD(addr, &b, 1) || PNL_KREAD(addr + len - 1, &b, 1)) return NULL;'),
+    # The read cache's answer remembered per thread, in place of a lock and a search for each of Kirby's 18,000 reads a tick
+    ("dm/peanuts/peanuts.c",
+     'static int rt_range_has(uint64_t addr, size_t len) {   // [addr, addr+len) inside one cached readable range\n',
+     '#ifdef PEANUTS_LINUX   // PNL (scripts/patch_upstream.py): the range, or the gap between two, of the thread\'s last question, good until the cache is read again\n'
+     'static int rt_range_has(uint64_t addr, size_t len) {\n'
+     '    static __thread struct { uint32_t gen; int has; uint64_t a, b; } last;\n'
+     '    uint32_t gen = atomic_load_explicit(&g_pnl_rd_gen, memory_order_acquire);\n'
+     '    if (last.gen != gen || addr < last.a || addr >= last.b) {\n'
+     '        pthread_mutex_lock(&g_rd_mu);\n'
+     '        int lo = 0, hi = g_nrd - 1, at = -1;\n'
+     '        while (lo <= hi) { int mid = (lo + hi) / 2; if (g_rd[mid].a > addr) hi = mid - 1; else if (g_rd[mid].b <= addr) lo = mid + 1; else { at = mid; break; } }\n'
+     '        last.has = at >= 0; last.a = at >= 0 ? g_rd[at].a : hi >= 0 ? g_rd[hi].b : 0; last.b = at >= 0 ? g_rd[at].b : lo < g_nrd ? g_rd[lo].a : UINT64_MAX;\n'
+     '        last.gen = atomic_load_explicit(&g_pnl_rd_gen, memory_order_relaxed);\n'
+     '        pthread_mutex_unlock(&g_rd_mu);\n'
+     '    }\n'
+     '    return last.has && len <= last.b - addr;\n'
+     '}\n'
+     '__attribute__((unused)) static int rt_range_has_locked(uint64_t addr, size_t len) {\n'
+     '#else\n'
+     'static int rt_range_has(uint64_t addr, size_t len) {   // [addr, addr+len) inside one cached readable range\n'
+     '#endif\n'),
+    ("dm/peanuts/peanuts.c",
+     'static void rt_ranges_refresh(void) {\n',
+     'static _Atomic uint32_t g_pnl_rd_gen = 1;   // PNL: counts the refreshes (rt_range_has)\n'
+     'static void rt_ranges_refresh(void) {\n'),
+    ("dm/peanuts/peanuts.c",
+     'memcpy(g_rd, r, n * sizeof r[0]); g_nrd = n; pthread_mutex_unlock(&g_rd_mu);\n',
+     'memcpy(g_rd, r, n * sizeof r[0]); g_nrd = n; atomic_fetch_add(&g_pnl_rd_gen, 1); pthread_mutex_unlock(&g_rd_mu);\n'),
     # Read-only texel buffers over GPU stores not yet done (storage buffers, not only storage texel buffers): in place, not the CPU's stale copy
     ("dm/gfx/vk_android/vka_draw.c",
      '    if (gw) tbuf_gw_note(sh, r, addr, bytes, path, (uint32_t)(o % al), al);\n',

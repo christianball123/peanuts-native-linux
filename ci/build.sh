@@ -134,6 +134,7 @@ say "the Eden Duo companions (reader modules for linux-aarch64)"
 rm -rf "$W/edc" && git clone -q --filter=blob:none https://github.com/igawa6/eden-duo-companions.git "$W/edc"
 ( cd "$W/edc" && git checkout -q "${COMPANIONS_REF:-HEAD}" )
 python3 "$HERE/ci/edc/patch_ffr_minimap.py" "$W/edc"   # FINAL FANTASY RESONANCE: minimap presses that do not take stop after two
+python3 "$HERE/ci/edc/patch_kirby.py" "$W/edc"          # Kirby's Return to Dream Land Deluxe: the page's pictures drawn faster
 EDC=$(cd "$W/edc" && git rev-parse HEAD)
 [ -d "$W/eden" ] || git clone -q --depth 1 https://github.com/igawa6/eden-duo.git "$W/eden"
 C=$W/eden/.cache/cpm; mkdir -p "$C/fmt" "$C/nlohmann_json" "$C/zstd" "$C/lz4"
