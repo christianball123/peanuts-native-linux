@@ -1155,6 +1155,9 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // Luigi's Mansion 3 froze at its first loading screen with nothing in the log: when no frame comes for 4 seconds, what each of the game's threads waits for is
     // written to the log (four times a freeze; the game goes on), and every 2 s how much of its files it has read. "DM_STALL_DUMP=0" in the extra environment: off
     if (g.tid == "0100DCA0064A6000") env.push_back("DM_STALL_DUMP=4");
+    // Its archives are unpacked straight into a texture pool, memory the CPU does not cache here (DM_VK_GUEST_UNCACHED), read back a byte at a time: 35 s of a still
+    // picture at the start. Update 1.4.0's inflate goes through ordinary memory (patch_upstream.py PNL_INFLATE). "PNL_INFLATE=0" in the extra environment: off
+    if (g.tid == "0100DCA0064A6000") env.push_back("PNL_INFLATE=79e5950ffa85acf63e28c9aec051eac2,0x1bd80,0x103cd08");
     // A build that kept Unreal's own allocator (its main's fixups table names no UE_MALLOC_VT: the constructor was not cut) gets a Switch-sized alias region, 65 GB of address space
     // (only address space: nothing is used until the game maps it), so the engine's 62 GB region, and the allocator's 38 GB inside it, are whole as on the Switch
     if (ue_own_malloc(g.tid)) {
