@@ -40,9 +40,9 @@ stand-in for Android's C library (`runtime/src/pnl_bionic.c`). Its log: `…/log
 
 **Steam shortcuts:** a built game's page has **Add to Steam**: Steam gets a shortcut that starts that game directly
 (`PeanutsNative….AppImage --launch <title ID>`, with max clocks and the bottom screen), with library, wide and hero artwork made from the
-game's icon. Settings → *Add all built games to Steam* does every built game at once. Steam must be closed while shortcuts are added (it rewrites
-its list when it exits): do it from Desktop Mode — Peanuts Native offers to close Steam for you — and the games show in Game Mode under
-Library → Non-Steam. From a terminal: `PeanutsNative….AppImage --add-to-steam <title ID>`. If you move the AppImage, add the games again.
+game's icon. Settings → *Add all built games to Steam* does every built game at once. In Game Mode the running Steam adds the game itself
+(nothing to close; the artwork shows after Steam's next restart). In Desktop Mode Steam must be closed (it rewrites its list when it exits):
+Peanuts Native offers to close it for you. The games are under Library → Non-Steam. From a terminal: `PeanutsNative….AppImage --add-to-steam <title ID>`. If you move the AppImage, add the games again.
 
 **Mods:** Game settings → *Mods* → *Add a mod* takes a mod folder or `.zip` in the usual Atmosphère / Eden layout (`romfs`, `exefs`,
 `exefs_patches`, also inside `atmosphere/contents/<title ID>/`). Game-file mods (`romfs`) are layered over the game at every start, first one

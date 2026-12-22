@@ -463,9 +463,25 @@ static void add_to_steam(const std::vector<Game> &games) {
         if (games.size() == 1) message("Added to Steam", all);
         else message("Added to Steam", std::to_string(ok) + " games were added with their artwork. They show up the next time Steam starts: in Game Mode they are under Library → Non-Steam.");
     };
+    if (g_job && g_job->running) { message("Not now", "Peanuts Native is still busy (" + g_job->title + "). Add to Steam when that is done."); return; }
     if (steam_users().empty()) { message("Steam is not set up", "No Steam account was found on this handheld. Open Steam once and sign in, then try again."); return; }
     if (!steam_running()) { run(); return; }
-    if (steam_game_mode()) { std::string m; steam_add(games[0], m); message("Switch to Desktop Mode first", m); return; }
+    if (steam_game_mode()) {   // Steam has to keep running: it adds the games itself (a job: up to 20 seconds a game)
+        auto res = std::make_shared<std::string>();
+        g_job = start_job("Adding to Steam", P.logs + "/steam-" + now_stamp() + ".log", {[games, res](Job &j) {
+            int n = 0;
+            for (auto &g : games) {
+                if (j.cancelled) return 1;
+                j.set_phase("Adding " + g.name); if (games.size() > 1) j.progress = (float)n / games.size();
+                std::string m; int rc = steam_add_live(g, m, j.cancelled);
+                if (j.cancelled) return 1;
+                if (rc) { *res = m; j.add_line("[RED] " + m); if (n) j.add_line(std::to_string(n) + " of " + std::to_string(games.size()) + " games are in Steam"); return 1; }
+                j.add_line(g.name + ": in Steam"); *res = m; n++;
+            }
+            if (games.size() > 1) *res = std::to_string(n) + " games are in Steam now: Library → Non-Steam. Their artwork shows after Steam's next restart.";
+            return 0; }});
+        g_job_tid.clear(); g_steam_run = [res] { message("Added to Steam", *res); }; go(Screen::Build); g_focus_first = true; return;
+    }
     confirm("Close Steam first?", "Steam is open, and it rewrites its list of shortcuts when it closes, which would undo this. Peanuts Native can close Steam now, add the "
             + std::string(games.size() == 1 ? "game" : "games") + ", and you start Steam again afterwards (or switch back to Game Mode).", "Close Steam and add", [games, run] {
         g_job = start_job("Adding to Steam", P.logs + "/steam-" + now_stamp() + ".log", {[](Job &j) {
@@ -595,7 +611,7 @@ static void screen_build() {
         auto f = g_steam_run; g_steam_run = nullptr;
         if (ok) { g_job.reset(); back(); f(); return; }
     }
-    std::string ph = done ? (ok ? (g_job_tid.empty() ? "Done" : "Ready to play") : (g_job->cancelled ? "Stopped" : "The build stopped")) : g_job->get_phase();
+    std::string ph = done ? (ok ? (g_job_tid.empty() ? "Done" : "Ready to play") : (g_job->cancelled ? "Stopped" : g_job_tid.empty() ? "Not finished" : "The build stopped")) : g_job->get_phase();
     double el = (done ? g_job->ended : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()) - g_job->started;
     char tm[128]; snprintf(tm, sizeof tm, "%d:%02d", (int)el / 60, (int)el % 60);
     // Estimated time left in this step: from how fast the bar moved since the step began (a step's bar starts again at its own 0). Shown once the step has run
@@ -1642,11 +1658,11 @@ int main(int argc, char **argv) {
         printf("newest: %s (you have %s)%s\n%s\nsha256: %s\nsize: %llu\n", u.version.c_str(), P.version.c_str(), version_newer(u.version, P.version) ? ": an update" : "", u.url.c_str(), u.sha_url.c_str(), (unsigned long long)u.size);
         return 0;
     }
-    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--add-to-steam")) {   // from a terminal: peanuts-native --add-to-steam <title id> (Steam closed)
+    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--add-to-steam")) {   // from a terminal: peanuts-native --add-to-steam <title id> (a running Steam adds it itself)
         std::string tid = argv[i + 1]; for (auto &c : tid) c = (char)toupper((unsigned char)c);
         Game g; g.tid = tid; g.cat = CAT.find(tid); g.name = g.cat ? g.cat->name : tid; refresh_build(g);
         if (const char *n = getenv("PNL_STEAM_NAME")) g.name = n;
-        std::string msg; bool ok = steam_add(g, msg); printf("%s\n", msg.c_str()); return ok ? 0 : 1;
+        std::string msg; std::atomic<bool> stop{false}; bool ok = steam_running() ? steam_add_live(g, msg, stop) == 0 : steam_add(g, msg); printf("%s\n", msg.c_str()); return ok ? 0 : 1;
     }
     bool windowed = C.on("launcher_windowed", false);
     for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--windowed")) windowed = true; if (!strcmp(argv[i], "--fullscreen")) windowed = false; }

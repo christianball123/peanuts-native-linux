@@ -222,6 +222,7 @@ bool steam_game_mode();   // inside Steam's Game Mode session (gamescope)
 std::vector<std::string> steam_users();   // .../Steam/userdata/<id> folders
 // Adds (or updates) the game's shortcut, with artwork, for every Steam user here. Steam must be closed; it reads shortcuts when it starts
 bool steam_add(const Game &g, std::string &msg);
+int steam_add_live(const Game &g, std::string &msg, const std::atomic<bool> &stop);   // while Steam runs (Game Mode): 0 in Steam, 1 not added, 2 asked but not seen in its list
 bool steam_has(const Game &g);
 std::string launch_command_exe();   // what the shortcut runs: this AppImage
 
