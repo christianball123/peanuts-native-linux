@@ -328,6 +328,17 @@ static void update_check_async() {
         g_upd = u; g_upd_state = version_newer(u.version, P.version) ? 2 : 3;
     }).detach();
 }
+// ---------- online rooms ----------
+static std::atomic<int> g_onl_state{0};   // 0 not asked, 1 asking the router, 2 answered
+static OnlineRoom g_onl; static std::mutex g_onl_mu;
+static void online_check_async() {
+    if (g_onl_state.exchange(1) == 1) return;
+    std::string key = online_secret(), manual = C.get("online_address");
+    std::thread([key, manual] {
+        OnlineRoom o; if (key.empty()) o.note = "This device gave no random numbers for a code."; else o = online_check(key, manual);
+        { std::lock_guard<std::mutex> l(g_onl_mu); g_onl = o; } g_onl_state = 2;
+    }).detach();
+}
 static void restart_self() {
     const char *ai = getenv("APPIMAGE");
     if (!ai) return;
@@ -1491,11 +1502,33 @@ static void screen_game_settings() {
     { std::string v = gv("display", "0"); if (choice_row("Screen", nullptr, {{"0", "First"}, {"1", "Second"}}, v, w)) C.set(key("display"), v); }
     if (toggle_row("Play in a window", nullptr, gv("windowed", "0") == "1", w)) C.set(key("windowed"), gv("windowed", "0") == "1" ? "0" : "1");
     // Peanuts Local: the game's own local wireless play with other devices on the same Wi-Fi (core.cpp play_start writes the start lines)
-    { section("Local play (same Wi-Fi)");
+    { section("Local play and online rooms");
       std::string v = gv("local_play", "off");
-      if (choice_row("Local play", "Play the game's local wireless mode (Mario Kart 8 Deluxe: Wireless Play) with other devices running Peanuts Native on the same Wi-Fi or a phone's hotspot. Every device needs the same game version and the same mods",
+      if (choice_row("Local play", "Play the game's local wireless mode (Mario Kart 8 Deluxe: Wireless Play) with other devices running Peanuts Native, on the same Wi-Fi or over the internet. Every device needs the same game version and the same mods",
                      {{"off", "Off"}, {"host", "Host"}, {"join", "Join"}}, v, w)) C.set(key("local_play"), v);
-      if (v == "host") {
+      std::string reach = gv("local_reach", "wifi");
+      if (v == "host" && choice_row("Who can join", "Online: also friends anywhere, with a code you give them. Your device opens one port on your router while the game runs. The code holds your internet address, so give it only to people you trust. The game's traffic is encrypted",
+                                    {{"wifi", "This Wi-Fi"}, {"online", "Online"}}, reach, w)) C.set(key("local_reach"), reach);
+      if (v == "host" && reach == "online") {
+          if (g_onl_state == 0) online_check_async();
+          OnlineRoom o; { std::lock_guard<std::mutex> l(g_onl_mu); o = g_onl; }
+          if (g_onl_state != 2) detail_row("Your online code", "Asking your router...", w);
+          else {
+              detail_row("Your online code", o.ok ? o.code : std::string("None yet"), w);
+              detail_row("Connection", o.note, w);
+              if (o.ok) { std::string code = o.code; link_row("Copy the code", "To paste it in a message", w, [code] { ImGui::SetClipboardText(code.c_str()); message("Copied", "Send the code to your friends. They choose Join in this game's settings and paste it."); }); }
+              link_row("Check again", "Asks your router once more", w, [] { online_check_async(); });
+              if (o.ok) link_row("Make a new code", "The old code stops working", w, [] { confirm("Make a new code?", "Friends who have the old code need the new one to join.", "New code", [] { online_secret(true); online_check_async(); }); });
+          }
+          static char ab[32]; static bool abi = false; if (!abi) { abi = true; snprintf(ab, sizeof ab, "%s", C.get("online_address").c_str()); }
+          if (*ab || (g_onl_state == 2 && !o.router)) {
+              ImGui::PushFont(F_REG, px(26)); ImGui::SetNextItemWidth(w);
+              if (ImGui::InputTextWithHint("##onladdr", "Only if you opened port 47600 (TCP and UDP) yourself: your internet address", ab, sizeof ab)) C.set("online_address", ab);
+              if (ImGui::IsItemDeactivatedAfterEdit()) online_check_async();
+              ImGui::PopFont();
+          }
+          detail_row("How to host", "Start the game and create a room in its local play (Mario Kart 8 Deluxe: Wireless Play, then Create Room). Friends join while your game runs; Start + Select > Online room shows the code again", w);
+      } else if (v == "host") {
           auto ips = local_lan_ipv4s();
           if (ips.empty()) detail_row("Your room code", "Not on a Wi-Fi network: connect to the same Wi-Fi as the others (or a phone's hotspot) first", w);
           else { uint32_t ip = ips[0]; char a[32]; snprintf(a, sizeof a, "%u.%u.%u.%u", ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255);
@@ -1505,10 +1538,11 @@ static void screen_game_settings() {
           static char jb[64]; static std::string jfor;
           if (jfor != g.tid) { snprintf(jb, sizeof jb, "%s", gv("local_join", "").c_str()); jfor = g.tid; }
           ImGui::PushFont(F_REG, px(26)); ImGui::SetNextItemWidth(w);
-          if (ImGui::InputTextWithHint("##localjoin", "The host's room code (like C008M) or address", jb, sizeof jb)) C.set(key("local_join"), jb);
+          if (ImGui::InputTextWithHint("##localjoin", "The host's room code or online code", jb, sizeof jb)) C.set(key("local_join"), jb);
           ImGui::PopFont();
           std::string err = local_join_error(jb), h; int pt = 0;
           if (!err.empty()) detail_row("Join", err, w);
+          else if (std::string k; online_join_parse(jb, h, pt, k)) detail_row("Join online", "The code is complete. When the host's room is open, start the game, open its local play and pick the room (Mario Kart 8 Deluxe: Wireless Play)", w);
           else if (local_join_parse(jb, h, pt)) detail_row("Join", "The host at " + h + (pt == 47600 ? std::string() : ":" + std::to_string(pt)) + ". Start the game, open its local play and pick the host's room (Mario Kart 8 Deluxe: Wireless Play)", w);
       } }
     // saves: from and to Eden (and its relatives), as a .zip, and the backups made before each import

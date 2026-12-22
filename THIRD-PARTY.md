@@ -8,6 +8,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | Switch 1 starting profiles for Try it anyway (engine/pnl-cherry-s1: ci/s1_cherry.txt), imported by Cherry Native from Banana Native | github.com/skoghostz/cherry-native | GPL-3.0 |
 | Switch 2 game profiles (cherry-engine/dm/games: ci/s2_banana.txt) | git.eden-emu.dev/Wick3dPhant0m/BananaNative | MIT, Copyright (c) 2026 seedds |
 | Eden Duo companion packages and their reader modules (usr/share/peanuts-native/companions) | github.com/igawa6/eden-duo-companions | GPL-3.0 |
+| Online rooms' co-op module (runtime/online: peer connections, encryption, resume), by davdxpx, from the branch online/rooms-client (a230ee1f) | github.com/igawa6/peanuts-native | GPL-3.0-or-later; parts MIT (runtime/online/coop/LICENSE) |
 | SDL 3 | libsdl.org | zlib |
 | Dear ImGui | github.com/ocornut/imgui | MIT |
 | stb_image, stb_image_write, stb_truetype | github.com/nothings/stb | public domain / MIT |

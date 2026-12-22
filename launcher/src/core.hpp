@@ -229,10 +229,18 @@ std::string launch_command_exe();   // what the shortcut runs: this AppImage
 // Peanuts Local (a game's own local wireless play between devices on the same Wi-Fi; upstream's co-op module in peanuts-run, nothing else involved).
 // Room codes are upstream's (android dev.peanuts.local.RoomCode): a code from a phone running Peanuts Native works here and the other way round
 std::string local_room_code(uint32_t ip, int port);                      // ip as a.b.c.d in one big-endian number
-std::string local_join_error(const std::string &input);                  // "" when input is a room code or a LAN address, else what is wrong with it
+std::string local_join_error(const std::string &input);                  // "" when input is a room code (this Wi-Fi's or an online one) or a LAN address, else what is wrong with it
 bool local_join_parse(const std::string &input, std::string &host, int &port);
 std::vector<uint32_t> local_lan_ipv4s();                                 // this device's LAN addresses, the Wi-Fi's first
 std::string local_player_id();                                           // this device's player ID (DM_UID), made once and kept
 std::string local_mods_value(const std::string &tid);                    // DM_COOP_MODS: 16 zeros without mods (upstream's value), else a hash of the mods on
+
+// Online rooms (online.cpp): the same local wireless play over the internet, device to device. The code holds the host's address and the room's key
+struct OnlineRoom { bool ok = false, router = false; int port = 47600; std::string code, note; };   // ok: others can join with code; note: how, or why not
+std::string online_secret(bool fresh = false);                           // the room's key ("" when the system gives no random numbers)
+OnlineRoom online_check(const std::string &secret, const std::string &manual);        // asks the router; takes up to some seconds
+OnlineRoom online_host_begin(const std::string &secret, const std::string &manual);   // the same, and the port stays open until online_host_end
+void online_host_end();
+bool online_join_parse(const std::string &input, std::string &host, int &port, std::string &secret);   // a code from an online room
 
 }  // namespace pn

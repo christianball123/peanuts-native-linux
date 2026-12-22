@@ -1043,6 +1043,12 @@ static void live_shaders_start(pid_t pid, const Game &g, const std::string &dump
         g_live_busy = false;
     }).detach();
 }
+// A start line as the log shows it: logs get shared, so an online room's code, its key and the host's internet address stay out
+static std::string log_env_line(const std::string &e) {
+    for (const char *k : {"DM_COOP_ROOM=", "PNL_ONLINE_CODE="}) if (e.rfind(k, 0) == 0 && e.size() > strlen(k)) return std::string(k) + "(hidden)";
+    if (e.rfind("DM_COOP=join:", 0) == 0) return "DM_COOP=join:(hidden)";
+    return e;
+}
 pid_t play_start(const Game &g, std::string &log_path, std::string &error, const std::string &replay) {
     if (aw_mode(g)) return play_start_s2(g, log_path, error);
     const auto &source = g.direct_manifest.empty() ? g.nup : g.direct_manifest;
@@ -1210,11 +1216,17 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // Peanuts Local (Game settings › Local play): the start lines upstream's app writes (android dev.peanuts.local.ArmedStart.lines). Host: the game's own
     // local play makes the room; join: the host's room, by its room code or address. A DM_COOP line in the extra environment wins ("DM_COOP=off": none)
     { std::string lm = C.game(g.tid, "local_play", "off"), jh; int jp = 0;
-      bool ok = lm == "host" || (lm == "join" && local_join_parse(C.game(g.tid, "local_join", ""), jh, jp));
-      if (ok) {
-          env.push_back(lm == "host" ? std::string("DM_COOP=auto") : "DM_COOP=join:" + jh + ":" + std::to_string(jp));
+      std::string key; bool join = lm == "join" && local_join_parse(C.game(g.tid, "local_join", ""), jh, jp), net = join && online_join_parse(C.game(g.tid, "local_join", ""), jh, jp, key);
+      if (lm == "host" && C.game(g.tid, "local_reach", "wifi") == "online") {   // an online room (online.cpp): the port is opened on the router now and closed when the game ends (play_poll)
+          key = online_secret(); net = !key.empty();
+          bool off = false; for (auto &l : split(C.get(g.tid + ".env"), '\n')) if (trim(l).rfind("DM_COOP=", 0) == 0) off = true;   // the extra environment's own DM_COOP
+          if (net && !off) { OnlineRoom o = online_host_begin(key, C.get("online_address")); jp = o.port; env.push_back("PNL_ONLINE_CODE=" + o.code); env.push_back("PNL_ONLINE_NOTE=" + o.note); }
+      }
+      if (lm == "host" || join) {
+          env.push_back(lm == "host" ? "DM_COOP=auto" + (jp && jp != 47600 ? ":" + std::to_string(jp) : std::string()) : "DM_COOP=join:" + jh + ":" + std::to_string(jp));
           env.push_back("DM_COOP_DISCOVERY=0"); env.push_back("DM_UID=" + local_player_id()); env.push_back("DM_COOP_MODS=" + local_mods_value(g.tid));
-          env.push_back("DM_COOP_INTERNET=0"); env.push_back("DM_COOP_ROOM=");
+          env.push_back(net ? "DM_COOP_INTERNET=1" : "DM_COOP_INTERNET=0"); env.push_back("DM_COOP_ROOM=" + key);
+          if (net) env.push_back("DM_COOP_ACCESS=code");
       } }
     // Shaders made while the game runs (Game settings › Make missing shaders while playing, on by default): the host saves each shader its library lacks
     // (DM_NVN_SHDUMP: an experimental profile's .shdump folder, which Build again also reads, else data/shdump/<title ID>), the live shader worker translates them
@@ -1229,15 +1241,15 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (!replay.empty()) env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)
     log_path = P.logs + "/" + g.tid + (replay.empty() ? "-" : "-replay-") + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) { error = "Cannot write the log " + log_path; return -1; }
+    if (fd < 0) { error = "Cannot write the log " + log_path; online_host_end(); return -1; }
     std::string head = "Peanuts Native " + P.version + " (engine " + P.engine_version + ") — " + g.name + " [" + g.tid + "] " + version_display(g.version) + "\n";
-    for (auto &e : env) head += "  " + e + "\n";
+    for (auto &e : env) head += "  " + log_env_line(e) + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
     if (replay.empty() && C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     pid_t pid = spawn({P.bin + "/peanuts-run", g.pack_dir}, e2, fd, true);
     close(fd);
-    if (pid < 0) { error = "The game player did not start."; clocks(false); return -1; }
+    if (pid < 0) { error = "The game player did not start."; clocks(false); online_host_end(); return -1; }
     if (live_sh) { std::string dump = live_dump_dir(g); for (auto &e : env) if (e.rfind("DM_NVN_SHDUMP=", 0) == 0) dump = e.substr(14); live_shaders_start(pid, g, dump); }
     return pid;
 }
@@ -1246,6 +1258,7 @@ bool play_poll(pid_t pid, int &rc) {
     if (r == 0) return false;
     rc = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     clocks(false);
+    online_host_end();   // the router's port, when this game was an online host
     return true;
 }
 
@@ -1704,12 +1717,22 @@ std::string local_join_error(const std::string &input) {
     }
     std::string s;
     if (!local_normalize(t, s)) return "That code has a letter codes don't use. Check it with the host.";
-    if (s.size() == 16) return "That's an online room code. Online play is not available.";
+    if (s.size() == 16) return "That code is for the room server of Peanuts Native on Android, which this version can't use. Ask for a code made on Linux.";
+    { std::string h, k; if (online_join_parse(t, h, port, k)) return ""; }
+    if (s.size() > 16) return "That online code isn't right. It has 24 letters and digits (or 28). Check it with the host.";
     if (s.size() < 5 || s.size() > 12) return "Room codes have 5 to 12 characters.";
     if (!local_decode(s, ip, port)) return "That isn't a room code. Check it with the host.";
     return local_lan(ip) ? "" : "That address is on the internet, not on this Wi-Fi.";
 }
+bool online_join_parse(const std::string &input, std::string &host, int &port, std::string &secret) {   // the host's address as in a room code, then the room's 16 symbols
+    std::string s; uint32_t ip = 0;
+    if (input.find('.') != std::string::npos || !local_normalize(trim(input), s) || s.size() < 21 || s.size() > 28) return false;
+    if (!local_decode(s.substr(0, s.size() - 16), ip, port) || ip >> 24 == 0 || ip >> 24 == 127 || ip >> 28 >= 14) return false;
+    char b[32]; snprintf(b, sizeof b, "%u.%u.%u.%u", ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255); host = b;
+    secret = s.substr(s.size() - 16); return true;
+}
 bool local_join_parse(const std::string &input, std::string &host, int &port) {
+    { std::string k; if (online_join_parse(input, host, port, k)) return true; }
     if (!local_join_error(input).empty()) return false;
     std::string t = trim(input), s; uint32_t ip = 0;
     bool ok = t.find('.') != std::string::npos ? local_address(t, ip, port) : (local_normalize(t, s) && local_decode(s, ip, port));

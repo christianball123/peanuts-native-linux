@@ -43,7 +43,10 @@ __attribute__((weak)) size_t nxhost_peanuts_local_room(char *out, size_t cap);
 __attribute__((weak)) int nxhost_peanuts_local_hosts(const char *spec);
 __attribute__((weak)) void *dm_coop_node_made(void);
 static int local_on(void) { const char *c = getenv("DM_COOP"); return c && *c && strcmp(c, "off") && strcmp(c, "0") && nxhost_peanuts_local_room; }
-static int local_auto(void) { const char *c = getenv("DM_COOP"); return c && !strcmp(c, "auto"); }
+// An online room (the launcher's Who can join: Online; launcher/src/online.cpp): the code friends join with, or why there is none
+static int local_net(void) { const char *c = getenv("DM_COOP_INTERNET"); return c && !strcmp(c, "1"); }
+static const char *net_env(const char *k) { const char *c = getenv(k); return c ? c : ""; }
+static int local_auto(void) { const char *c = getenv("DM_COOP"); return c && !strncmp(c, "auto", 4); }
 // Room codes, as upstream's app writes them (android dev.peanuts.local.RoomCode; the launcher's core.cpp local_room_code): C 192.168.x.y, B 172.16-31.x.y, A 10.x.y.z,
 // D any other, in Crockford base32; 4 more characters when the port is not 47600
 static const char RC[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -272,7 +275,7 @@ void pnl_menu_redraw(void) {
     for (int r = 0; r < n; r++) {
         int it = items[r]; float ry = y + top + r * row; int on = M.sel == it;
         if (on) rrect(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
-        const char *label = it == IT_RESUME ? "Resume" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
+        const char *label = it == IT_RESUME ? "Resume" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
         char val[64] = "";
         if (it == IT_AMIIBO) { int sr = 0; char on[160] = ""; pnl_amiibo_status(&sr, on, sizeof on);
             if (*on) snprintf(val, sizeof val, "%.40s", on); else snprintf(val, sizeof val, "%s", sr ? "The game is looking" : "Choose one"); }
@@ -287,6 +290,7 @@ void pnl_menu_redraw(void) {
             if (!strcmp(ph, "open")) snprintf(val, sizeof val, "Hosting, %s playing", cnt);
             else if (!strcmp(ph, "joined")) snprintf(val, sizeof val, "In a room, %s playing", cnt);
             else if (!local_auto()) snprintf(val, sizeof val, "Joining the launcher's room");
+            else if (local_net()) snprintf(val, sizeof val, "%s", *net_env("PNL_ONLINE_CODE") ? "Show the code" : "Not reachable");
             else if (*code) snprintf(val, sizeof val, "Your code %s", code);
             else snprintf(val, sizeof val, "Not on Wi-Fi");
         }
@@ -331,13 +335,39 @@ static void redraw_amiibo(uint32_t *px, int W, int H, float s) {
     nxhost_overlay_set(0, px, W, H, W * 4);
 }
 
+static float text_wrap(uint32_t *px, int W, int H, float size, float x, float y, float w, const char *s, col c) {   // words on lines of at most w; the baseline after the last
+    char l[256] = ""; size_t n = 0;
+    while (*s) {
+        size_t k = strcspn(s, " "), m = n;
+        if (n + k + 2 > sizeof l) break;
+        if (n) l[m++] = ' ';
+        memcpy(l + m, s, k); l[m + k] = 0;
+        if (n && text_w(&M.reg, size, l) > w) { l[n] = 0; text(px, W, H, &M.reg, size, x, y, l, c); y += size * 1.4f; memcpy(l, s, k); l[k] = 0; m = 0; }
+        n = m + k; s += k; while (*s == ' ') s++;
+    }
+    if (n) { text(px, W, H, &M.reg, size, x, y, l, c); y += size * 1.4f; }
+    return y;
+}
+static void redraw_online(uint32_t *px, int W, int H, float s, float x, float y, float pw, const char *wifi) {   // the host's online room: its code, on the panel redraw_local drew
+    const col line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1};
+    const char *code = net_env("PNL_ONLINE_CODE"); float ph = 640 * s, in = pw - 88 * s, at;
+    text(px, W, H, &M.bold, 34 * s, x + 44 * s, y + 116 * s, *code ? "Your online code" : "Friends online can't reach this device", white);
+    if (*code) { float z = 50 * s, cw = text_w(&M.bold, z, code); if (cw > in) { z *= in / cw; cw = in; } text(px, W, H, &M.bold, z, x + (pw - cw) / 2, y + 200 * s, code, white); }
+    at = text_wrap(px, W, H, 24 * s, x + 44 * s, y + (*code ? 262 : 170) * s, in, net_env("PNL_ONLINE_NOTE"), dim) + 14 * s;
+    rrect(px, W, H, x + 44 * s, at - 18 * s, in, 2 * s, 0, line); at += 26 * s;
+    if (*code) at = text_wrap(px, W, H, 24 * s, x + 44 * s, at, in, "Create a room in the game's local play (Mario Kart 8 Deluxe: Wireless Play). Friends choose Join in this game's settings and type the code.", white) + 14 * s;
+    if (*wifi) { char t[160]; snprintf(t, sizeof t, "Friends on the same Wi-Fi join with the code %s.", wifi); text_wrap(px, W, H, 24 * s, x + 44 * s, at, in, t, dim); }
+    text(px, W, H, &M.reg, 22 * s, x + (pw - text_w(&M.reg, 22 * s, "B  Back")) / 2, y + ph - 38 * s, "B  Back", dim);
+    nxhost_overlay_set(0, px, W, H, W * 4);
+}
 static void redraw_local(uint32_t *px, int W, int H, float s) {
     float pw = 980 * s, ph = 640 * s, x = (W - pw) / 2, y = (H - ph) / 2;
     const col panel = {.105f, .114f, .141f, .97f}, line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1}, box = {1, 1, 1, .10f};
     col accent, dark; menu_accent(&accent, &dark);
     rrect(px, W, H, x, y, pw, ph, 28 * s, panel);
-    text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 58 * s, "LOCAL PLAY (SAME WI-FI)", dim);
+    text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 58 * s, local_net() ? "ONLINE ROOM" : "LOCAL PLAY (SAME WI-FI)", dim);
     char code[16] = "", t[200]; uint32_t ip = lan_ip(); if (ip) rc_encode(ip, code);
+    if (local_net()) { redraw_online(px, W, H, s, x, y, pw, code); return; }
     if (*code) snprintf(t, sizeof t, "Your room code: %s", code); else snprintf(t, sizeof t, "Not on a Wi-Fi network");
     text(px, W, H, &M.bold, 40 * s, x + 44 * s, y + 110 * s, t, white);
     text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 150 * s, "To host: create a room in the game's local play and tell the others this code.", dim);
@@ -414,6 +444,7 @@ int pnl_menu_input(int what) {
         pnl_menu_redraw();
         return PNL_MENU_NONE;
     }
+    if (M.mode == 2 && local_net()) { if (what != PNL_IN_BACK && what != PNL_IN_OK) return PNL_MENU_NONE; M.mode = 0; pnl_menu_redraw(); return PNL_MENU_NONE; }   // the online code's page
     if (M.mode == 2) {
         int i = M.cpos, first = i == 0;
         switch (what) {
