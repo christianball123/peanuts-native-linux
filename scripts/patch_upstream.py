@@ -1318,6 +1318,40 @@ DIFFS = [   # (diff, the file it changes, a text only the patched file has)
     # dm/tools/a32. Last, as it was made against the tree with every change above in it
     ('3decker_a32.diff', 'dm/host/main.c', 'a32_pack_is'),
 ]
+def lz5_worker(root):
+    # DRAGON QUEST XI S's paks are LZ5-compressed: upstream decodes them with the game's own code, which the PC builder cannot run, and the open-source worker reads Oodle only
+    # (build log 2026-12-23: 263,935 streams refused, "read no shader"). The worker takes LZ5 2.0 too now (ci/lz5); its output counts only when every shader key is the profile's
+    # (pack_android.py ooz_split_checked), as for Oodle
+    import shutil
+    z = root / 'dm/third_party/ooz'
+    if (z / 'lz5').exists():
+        shutil.rmtree(z / 'lz5')
+    shutil.copytree(Path(__file__).resolve().parent.parent / 'ci/lz5', z / 'lz5')
+    for name, old, new in (
+        ('unoodle.cpp', 'int Kraken_Decompress(const byte *src, size_t src_len, byte *dst, size_t dst_len);   // kraken.cpp\n',
+         'int Kraken_Decompress(const byte *src, size_t src_len, byte *dst, size_t dst_len);   // kraken.cpp\n'
+         'extern "C" int Lizard_decompress_safe(const char *src, char *dst, int src_len, int dst_cap);   // PNL (scripts/patch_upstream.py): lz5/, LZ5 2.0\n'),
+        ('unoodle.cpp', '    if (rn && cn && Kraken_Decompress(src, cn, dst, rn) == (int64_t)rn) got = rn;\n',
+         '    // PNL: no decoder of Oodle\'s ("other"), and a level of LZ5 2.0 (10 to 49) in front: LZ5\n'
+         '    if (rn && cn && *type_name(t) == \'o\' && src[0] >= 10 && src[0] <= 49) { if (Lizard_decompress_safe((const char *)src, (char *)dst, (int)cn, (int)rn) == (int64_t)rn) got = rn; }\n'
+         '    else if (rn && cn && Kraken_Decompress(src, cn, dst, rn) == (int64_t)rn) got = rn;\n'),
+        ('build.sh', 'cp "$Z/kraken.cpp" "$Z/stdafx.h" "$Z/unoodle.cpp" "$S/"\n', 'cp "$Z/kraken.cpp" "$Z/stdafx.h" "$Z/unoodle.cpp" "$S/"\ncp -r "$Z/lz5" "$S/"   # PNL\n'),
+        ('build.sh', '-o "$OUT.tmp" unoodle.cpp kraken.cpp )\n', '-I lz5 -o "$OUT.tmp" unoodle.cpp kraken.cpp -x c lz5/lizard_decompress.c lz5/entropy/huf_decompress.c lz5/entropy/fse_decompress.c lz5/entropy/entropy_common.c )\n'),
+    ):
+        p = z / name
+        s = p.read_text(encoding='utf-8')
+        if new in s:
+            continue
+        if s.count(old) != 1:
+            sys.exit(f'[RED] {p}: the text to patch is there {s.count(old)} times, not once (upstream changed):\n{old}')
+        p.write_text(s.replace(old, new), encoding='utf-8')
+    # the worker from the start, not after a first pass that reads both paks (13.8 GB) for nothing
+    b = root / 'dm/games/01006C300E9F0000/pc_build.tsv'
+    if not b.exists():
+        b.write_text("# PC builder facts for this game (written by peanuts-native-linux scripts/patch_upstream.py lz5_worker)\n"
+                     "decode\toodle\tDRAGON QUEST XI S (legacy Unreal paks, LZ5 2.0: the worker decodes it too)\n", encoding='utf-8')
+    print('patched the Oodle worker: LZ5 2.0')
+
 def apply_diffs(root, diffs):
     import subprocess
     pd = Path(__file__).resolve().parent.parent / 'patches'
@@ -1368,6 +1402,7 @@ def main():
     ryu_fmz(root)
     extra_games(root)
     runtime_shaders(root)
+    lz5_worker(root)
     apply_diffs(root, DIFFS)
 
 if __name__ == '__main__':

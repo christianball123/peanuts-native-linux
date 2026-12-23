@@ -15,6 +15,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | SDL 3 | libsdl.org | zlib |
 | Dear ImGui | github.com/ocornut/imgui | MIT |
 | stb_image, stb_image_write, stb_truetype | github.com/nothings/stb | public domain / MIT |
+| LZ5 2.0 / Lizard decoder | github.com/inikep/lizard (`ci/lz5`) | BSD-2-Clause |
 | FFmpeg (libavcodec, libavutil: H.264 and AAC decoders only) | ffmpeg.org | LGPL-2.1-or-later |
 | zlib | zlib.net | zlib |
 | Python 3.14 (python-build-standalone) | github.com/astral-sh/python-build-standalone | PSF and the licenses in usr/python |
