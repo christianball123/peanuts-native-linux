@@ -941,12 +941,18 @@ EDITS += [
     ('scripts/pack_android.py',
      '    if lost or more:\n        eg = lambda ks:',
      '    if lost or (more and not os.environ.get(\'PNL_NEW_PROFILE\')):   # PNL: a provisional profile\'s own tables came from the same decoder\n        eg = lambda ks:'),
-    # (after new-profile has run: it says whether the decoder was needed)
+    ('scripts/pack_android.py',
+     '    if ooz: ooz_split_checked(ooz, g, tmp, ver)',
+     '    if ooz and not ((pnl_mark := env.get(\'PNL_OOZ_NEW_PROFILE\')) and not Path(pnl_mark).exists()): ooz_split_checked(ooz, g, tmp, ver)   # (PNL: not a split it decoded nothing of)\n   '),
+    # Every provisional profile with shader tables gets the decoder (after new-profile has run), also one that came with its tables (3decker-NX's, Cherry's: no split of ours
+    # ran, so nothing said that the game is Oodle-compressed, and Bayonetta Origins' build found no shader). The mark file then says whether it decoded anything:
+    # only such a split is checked against the profile's keys (ooz_split_checked)
     ('peanuts/scripts/peanuts_build.py',
      "    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in C",
      "    pnl_ooz = REPO / 'peanuts/.build/ooz/unoodle'\n"
-     "    if os.environ.get('PNL_NEW_PROFILE') and app and 'DM_OODLE_OOZ' not in pc and not os.environ.get('DM_OODLE_OOZ') and pnl_ooz.is_file() and (Path(os.environ['PNL_NEW_PROFILE']) / app / 'oodle.used').is_file():\n"
-     "        pc['DM_OODLE_OOZ'] = str(pnl_ooz)   # PNL: the profile's shaders came through the bundled Oodle decoder, so the pack's split takes it too\n"
+     "    pnl_pd = Path(os.environ['PNL_NEW_PROFILE']) / app if os.environ.get('PNL_NEW_PROFILE') and app else None\n"
+     "    if pnl_pd and 'DM_OODLE_OOZ' not in pc and not os.environ.get('DM_OODLE_OOZ') and pnl_ooz.is_file() and (pnl_pd / 'shader_map.tsv').is_file():\n"
+     "        pc['DM_OODLE_OOZ'], pc['PNL_OOZ_NEW_PROFILE'] = str(pnl_ooz), str(pnl_pd / 'oodle.used')   # PNL: for the Oodle-compressed files of this game, if it has any\n"
      "    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in C"),
     # CopyCommands: a record that holds its own snapshot (the program of a BindProgram, the textures of SetRenderTargets, copies and clears) also holds the pointer to it.
     # Copied byte for byte, the pointer still named the snapshot in the source recording, which the game records over at once: Mario Golf: Super Rush takes each model's
