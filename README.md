@@ -129,7 +129,10 @@ Packs are made by upstream's own PC builder, unchanged, so a build here is the s
   The companions' reader modules are the eden-duo-companions sources built for `linux-aarch64` (`scripts/build_companions.py`).
 
 Not in this version: dump *folders* in the library
-(the builder takes them, the launcher lists only files), games the PC builder refuses (those that need a boot on the device to capture shaders).
+(the builder takes them, the launcher lists only files).
+
+Games that make some of their shaders while they run, with a compiler of their own (Crash Team Racing, Fire Emblem: Three Houses, Portal, The Binding of Isaac and others): Peanuts on
+Android boots them during Build to save those; here *Make missing shaders while playing* (on by default) makes them in the first run, so the first screens can stay black for a moment.
 
 ## Building
 

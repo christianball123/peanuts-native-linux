@@ -5,6 +5,7 @@ Every edit is marked PNL and guarded by PEANUTS_LINUX, so the Android build of t
 a changed upstream file stops the build here with the file and the text that moved, instead of building something half-patched.
   usage: patch_upstream.py <peanuts-native tree>
 """
+import re
 import sys
 from pathlib import Path
 
@@ -944,6 +945,29 @@ EDITS += [
     ('scripts/pack_android.py',
      '    if ooz: ooz_split_checked(ooz, g, tmp, ver)',
      '    if ooz and not ((pnl_mark := env.get(\'PNL_OOZ_NEW_PROFILE\')) and not Path(pnl_mark).exists()): ooz_split_checked(ooz, g, tmp, ver)   # (PNL: not a split it decoded nothing of)\n   '),
+    # Games that compile some of their shaders while they run, with their own GLSLC (Crash Team Racing: 2 of 1,947; #14). The Android app boots such a game during Build to
+    # save them, and the PC builder refused it. Here "Make missing shaders while playing" makes them in the first run, so the build goes on without them: runtime_shaders()
+    # below takes the rows out of a profile that has others; one of nothing else (The Binding of Isaac) keeps them, and its library is built empty, as the app's first pass does
+    ('peanuts/scripts/peanuts_build.py',
+     "        if var == 'DM_UE_SHADERS' and 'DM_UE_DECODE' in have: continue\n",
+     "        if var == 'DM_UE_SHADERS' and 'DM_UE_DECODE' in have: continue\n"
+     "        if var == 'DM_GLSLC_CAPTURE': say(f'{name or app}: it makes its shaders while it runs: Make missing shaders while playing translates them in the first run'); continue   # PNL\n"),
+    ('scripts/pack_android.py',
+     'def may_lack(g, ver=None, other=None):\n',
+     'def run_time_keys(g):   # PNL: the keys of the shaders only the running game makes (scripts/patch_upstream.py)\n'
+     '    f = g.dir / \'shader_map.tsv\'\n'
+     '    if not f.is_file() or os.environ.get(\'DM_GLSLC_CAPTURE\'): return set()\n'
+     '    return {c[3] for c in (l.split(\'\\t\') for l in f.read_text(encoding=\'utf-8\').splitlines()) if len(c) > 4 and c[4].startswith(\'/glslc_capture/\')}\n\n\n'
+     'def may_lack(g, ver=None, other=None):\n'),
+    ('scripts/pack_android.py',
+     '    return optional_keys(g) | (other_version_keys',
+     '    return optional_keys(g) | run_time_keys(g) | (other_version_keys'),
+    ('scripts/pack_android.py',
+     "    if not map_keys(tmp / 'shader_map.tsv') and not no_nvn_shaders(g): raise",
+     "    if not map_keys(tmp / 'shader_map.tsv') and not no_nvn_shaders(g) and not (run_time_keys(g) and map_keys(g.dir / 'shader_map.tsv') <= run_time_keys(g)): raise"),
+    ('dm/gfx/tools/shader_split.py',
+     "            print(f'[RED] main holds GLSL sources and imports glslcCompile, but there are no captured GLSLC outputs in {cap}: the shaders the game compiles at run time will have no translation', flush=True)",
+     "            print('main compiles some of its shaders while it runs: Make missing shaders while playing translates those', flush=True)   # PNL"),
     # Every provisional profile with shader tables gets the decoder (after new-profile has run), also one that came with its tables (3decker-NX's, Cherry's: no split of ours
     # ran, so nothing said that the game is Oodle-compressed, and Bayonetta Origins' build found no shader). The mark file then says whether it decoded anything:
     # only such a split is checked against the profile's keys (ooz_split_checked)
@@ -1303,6 +1327,25 @@ def apply_diffs(root, diffs):
             sys.exit(f'[RED] {diff} does not apply (upstream changed):\n{r.stderr}')
         print(f'applied {diff}')
 
+def runtime_shaders(root):
+    """The rows of the shaders only the running game makes (/glslc_capture/) go out of the profiles that have other shaders too: the split's tables are then the profile's
+    byte for byte, so only the files that hold shaders are read"""
+    for m in sorted((root / 'dm/games').glob('*/shader_map.tsv')):
+        rows = [l.split('\t') for l in m.read_text(encoding='utf-8').splitlines() if not l.startswith('#')]
+        rows = [c for c in rows if len(c) > 4 and c[0].endswith('.bin')]
+        keys = {c[3] for c in rows if c[4].startswith('/glslc_capture/')}
+        if not keys or len(keys) == len({c[3] for c in rows}):
+            continue
+        for n in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv', 'pso_manifest.tsv'):
+            f = m.parent / n
+            if not f.is_file():
+                continue
+            old = f.read_text(encoding='utf-8')
+            new = ''.join(l for l in old.splitlines(True) if l.startswith('#') or not keys & set(re.split(r'[\s,;:=]+', l)))
+            if new != old:
+                f.write_text(new, encoding='utf-8')
+        print(f'{m.parent.name}: {len(keys)} shaders of its own compiler left to the first run')
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -1322,6 +1365,7 @@ def main():
     ffr_patches(root)
     ryu_fmz(root)
     extra_games(root)
+    runtime_shaders(root)
     apply_diffs(root, DIFFS)
 
 if __name__ == '__main__':
