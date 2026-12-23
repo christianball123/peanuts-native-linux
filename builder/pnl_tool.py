@@ -1116,6 +1116,9 @@ def new_profile(nup_path, tid, out_root, name=''):
 def after_pack(pack_dir, tid, out_root):
     tid = tid.upper(); p = Path(out_root) / tid / 'game.tsv'
     if not p.is_file(): return   # not an experimental profile
+    try: a32 = any(l.split('\t')[:2] == ['arch', 'a32'] for l in (Path(pack_dir) / 'pack.tsv').read_text(encoding='utf-8').splitlines())
+    except OSError: a32 = False
+    if a32: return   # a 32-bit game: translated apart (no fixups tables to read), its profile's mem_used holds
     sys.path.insert(0, str(ENGINE / 'dm' / 'games'))
     import profile_guess as pg, game as gamemod
     os.environ['DM_GAMES_DIR'] = os.pathsep.join([str(Path(out_root))] + [d for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d])
