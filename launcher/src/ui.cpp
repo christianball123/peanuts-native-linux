@@ -304,6 +304,15 @@ static const char *state_text(const Game &g, ImU32 &fg, ImU32 &bg) {
     default: fg = C_DIM; bg = alpha(C_DIM, 0.14f); return "Not supported yet";
     }
 }
+// ---------- Rustendo: does the game play online ----------
+static ImU32 online_colour(RustendoState s) { return s == RustendoState::On ? C_OK : s == RustendoState::No ? C_FAINT : C_WARN; }
+static void online_icon(ImDrawList *dl, ImVec2 c, float r, RustendoState s) {   // a globe; struck through while online does not work for the game
+    ImU32 col = online_colour(s); float t = std::max(1.f, r * 0.15f);
+    dl->AddCircle(c, r, col, 32, t); dl->AddEllipse(c, ImVec2(r * 0.45f, r), col, 0, 24, t); dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), col, t);
+    if (s != RustendoState::No) return;
+    float d = r * 1.15f;
+    dl->AddLine(ImVec2(c.x - d, c.y + d), ImVec2(c.x + d, c.y - d), C_CARD, t * 4); dl->AddLine(ImVec2(c.x - d, c.y + d), ImVec2(c.x + d, c.y - d), C_DIM, t * 1.4f);
+}
 static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float rounding) {
     SDL_Texture *t = texture(g.icon_path);
     if (t) dl->AddImageRounded((ImTextureID)(intptr_t)t, a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding);
@@ -372,6 +381,10 @@ static void request_quit() {
 }
 static void screen_library() {
     if (g_upd_state == 2 && !g_upd_offered && !g_message_open && !(g_job && g_job->running)) { g_upd_offered = true; update_offer(); }
+    if (!g_message_open && !LIB.scanning) {   // Rustendo added a game: told once, when it is one of the player's
+        std::string names; for (auto &t : rustendo_new_games()) for (auto &g : LIB.snapshot()) if (g.tid == t) names += (names.empty() ? "" : "\n") + g.name;
+        if (!names.empty()) message("Online works now", "Rustendo added online play for:\n\n" + names + "\n\n" + (rustendo_signed_in() ? "It is on the next time you play." : "Sign in to Rustendo in Settings to use it."));
+    }
     std::string selected;
     char sub[96]; auto games = LIB.snapshot(); int nsup = 0, nready = 0; for (auto &g : games) { if (g.cat) nsup++; if (!g.pack_dir.empty()) nready++; }
     snprintf(sub, sizeof sub, "%d games · %d installed", (int)games.size(), nready); topbar(sub);
@@ -432,6 +445,13 @@ static void screen_library() {
             if (g_job && g_job->running && g_job_tid == g.tid) { st = "Building"; fg = C_ACCENT_SOFT; }
             gdl->AddCircleFilled(ImVec2(tx + px(5), b.y - px(23)), px(5), fg);
             text_at(gdl, F_SEMI, 19, ImVec2(tx + px(20), b.y - px(33)), fg, st);
+            { std::string on; RustendoState os = rustendo_state(g, &on);
+              online_icon(gdl, ImVec2(b.x - px(27), b.y - px(23)), px(11), os);
+              if (hov) {   // the card under the cursor says it in words, over its picture
+                  std::string t = os == RustendoState::No ? "Online doesn't work yet" : os == RustendoState::On ? "Online works" : os == RustendoState::SignIn ? "Online works: sign in" : os == RustendoState::Off ? "Online is off" : "Online needs another version";
+                  ImVec2 ts = text_size(F_SEMI, 18, t.c_str()), q(b.x - px(10) - ts.x - px(24), art_end.y - px(42));
+                  pill(gdl, q, t.c_str(), os == RustendoState::No ? C_TEXT : online_colour(os), alpha(IM_COL32(10, 13, 20, 255), 0.86f));
+              } }
             if (ImGui::IsItemFocused()) selected = g.name;
             if (pressed) { g_sel_tid = g.tid; go(Screen::Game); g_focus_first = true; }
             ImGui::PopID();
@@ -527,6 +547,8 @@ static void screen_game() {
     if (!g.is_nup) { for (auto &u : g.updates) files += ", " + version_label(g, u.version); if (!g.dlcs.empty()) files += ", " + std::to_string(g.dlcs.size()) + " DLC"; }
     info_row("Title ID", g.tid);
     info_row("Your files", files);
+    { std::string t; RustendoState os = rustendo_state(g, &t); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Online", "       " + t, os == RustendoState::No ? C_DIM : online_colour(os));
+      online_icon(ImGui::GetWindowDrawList(), ImVec2(p.x + px(270), p.y + px(13)), px(10), os); }
     if (!g.direct_manifest.empty()) info_row("Storage", "Direct · Keep original files and keys in place", C_ACCENT_SOFT);
     if (g.cat) {
         info_row("Supported", g.supported_versions().empty() ? "base game" : "update " + g.supported_versions());
@@ -833,12 +855,45 @@ static void link_row(const char *label, const std::string &value, float w, std::
 }
 static void section(const char *t, bool first = false) { if (!first) ImGui::Dummy(ImVec2(0, px(10))); ImGui::PushFont(F_SEMI, px(22)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_ACCENT_SOFT)); ImGui::TextUnformatted(t); ImGui::PopStyleColor(); ImGui::PopFont(); }
 
+// ---------- Settings › Online play: the Rustendo account ----------
+static void rustendo_settings(float w) {
+    section("Online play (Rustendo)");
+    std::string say; int st = rustendo_sign_state(&say);
+    if (!rustendo_app_builtin() && !rustendo_signed_in()) {
+        static char id[80]; static bool init = false; if (!init) { init = true; snprintf(id, sizeof id, "%s", C.get("rustendo_app_id").c_str()); }
+        detail_row("Rustendo app ID", "Rustendo gives each app an ID. On rustendo.network sign in, open Dashboard › Developer apps › New app, add the redirect http://127.0.0.1:53682/callback, tick identity, presence and game, and enter the client ID here", w);
+        ImGui::PushFont(F_REG, px(26)); ImGui::SetNextItemWidth(w);
+        if (ImGui::InputTextWithHint("##rapp", "The app's client ID", id, sizeof id)) C.set("rustendo_app_id", trim(id));
+        ImGui::PopFont();
+    }
+    if (rustendo_signed_in()) {
+        link_row("Rustendo account", rustendo_name() + " · press to sign out", w, [] { confirm("Sign out of Rustendo?", "Games play offline until you sign in again.", "Sign out", [] { rustendo_sign_out(); }); });
+        if (st == 3 && say != "Signed in.") detail_row("Online play", say, w);
+    } else if (st == 1 || st == 2) {
+        link_row("Stop signing in", say, w, [] { rustendo_sign_cancel(); });
+        if (st == 1) {
+            static char addr[1024]; detail_row("Did the browser end on a page that does not open?", "Copy that page's address and paste it here", w);
+            ImGui::PushFont(F_REG, px(26)); ImGui::SetNextItemWidth(w);
+            ImGui::InputTextWithHint("##rpaste", "http://127.0.0.1:…/callback?code=…", addr, sizeof addr);
+            if (ImGui::IsItemDeactivatedAfterEdit()) { rustendo_sign_paste(addr); addr[0] = 0; }
+            ImGui::PopFont();
+        }
+    } else link_row("Sign in to Rustendo", st == 4 ? say : "The free community server for Switch online play. Opens rustendo.network in the browser", w, [] { rustendo_sign_in(); });
+    static std::atomic<int> chk{0};   // 1 asking, 2 could not
+    long long at = rustendo_checked(); std::string when = "Not checked yet";
+    if (at) { long long m = std::max(0LL, ((long long)time(nullptr) - at) / 60); when = "Checked " + (m < 2 ? std::string("just now") : m < 120 ? std::to_string(m) + " minutes ago" : std::to_string(m / 60) + " hours ago"); }
+    int n = 0; for (auto &g : LIB.snapshot()) { RustendoState s = rustendo_state(g); if (s != RustendoState::No) n++; }
+    link_row("Games that work online", chk == 1 ? "Asking Rustendo…" : (chk == 2 ? "Rustendo could not be reached. " : "") + std::to_string(n) + " of your games · " + when + ", and again by itself every few hours", w, [] {
+        if (chk != 1) { chk = 1; std::thread([] { chk = rustendo_check(12) ? 0 : 2; }).detach(); } });
+}
+
 static void screen_settings() {
     topbar("Settings");
     ImVec2 ds = ImGui::GetIO().DisplaySize; float w = std::min(ds.x - px(112), px(1240));
     ImGui::SetCursorPos(ImVec2((ds.x - w) / 2, px(124)));
     ImGui::BeginChild("set", ImVec2(w + px(48), ds.y - px(124) - px(100)), 0, ImGuiWindowFlags_NoBackground);
     w -= px(4);
+    if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));   // screenshots of the lower rows
     section("Your files", true);
     link_row("Keys", C.get("keys"), w, [] { browse("Choose your prod.keys", C.get("keys").empty() ? home() : C.get("keys"), false, {".keys"}, [](const std::string &p) { C.set("keys", p); LIB.rescan(); }); });
     focus_here();
@@ -878,6 +933,7 @@ static void screen_settings() {
     if (toggle_row("CRT filter on the bottom screen too", "The companion's page gets the game's CRT look as well", C.on("crt_bottom", false), w)) C.set("crt_bottom", C.on("crt_bottom", false) ? "0" : "1");
     { std::string v = C.get("bottom_video", "wayland");
       if (choice_row("Bottom screen window", "How the companion's window joins ArmadaOS's bottom screen. Wayland: the way ArmadaOS's own apps join it (touch works). X11: the old way", {{"x11", "X11"}, {"wayland", "Wayland"}}, v, w)) C.set("bottom_video", v); }
+    rustendo_settings(w);
     section("Miis");
     link_row("Your Miis", "Make Miis that games list as the console's own (Mario Kart, Tomodachi Life, ...)", w, [] { g_miis_loaded = false; go(Screen::Miis); g_focus_first = true; });
     section("Steam");
@@ -1501,6 +1557,13 @@ static void screen_game_settings() {
     if (toggle_row("Rumble", nullptr, gv("rumble", "1") == "1", w)) C.set(key("rumble"), gv("rumble", "1") == "1" ? "0" : "1");
     { std::string v = gv("display", "0"); if (choice_row("Screen", nullptr, {{"0", "First"}, {"1", "Second"}}, v, w)) C.set(key("display"), v); }
     if (toggle_row("Play in a window", nullptr, gv("windowed", "0") == "1", w)) C.set(key("windowed"), gv("windowed", "0") == "1" ? "0" : "1");
+    // Online play on Rustendo (rustendo.cpp): by itself for each game its servers run
+    { section("Online play (Rustendo)");
+      std::string t; RustendoState os = rustendo_state(g, &t);
+      if (os == RustendoState::On || os == RustendoState::Off) {
+          if (toggle_row("Play online", (t + ". Everyone you meet needs the same game, so turn it off while you use mods that change how it plays").c_str(), os == RustendoState::On, w)) C.set(key("rustendo"), os == RustendoState::On ? "0" : "1");
+      } else detail_row(os == RustendoState::No ? "Online doesn't work yet" : "Online", os == RustendoState::No && !aw_mode(g) ? "Rustendo's servers do not run this game. This is checked every few hours, and online turns on by itself when they add it" : t, w);
+    }
     // Peanuts Local: the game's own local wireless play with other devices on the same Wi-Fi (core.cpp play_start writes the start lines)
     { section("Local play and online rooms");
       std::string v = gv("local_play", "off");
@@ -1726,6 +1789,7 @@ int main(int argc, char **argv) {
     else if (!keys_ok() || !is_dir(C.get("games_dir"))) go(Screen::Setup);
     else { go(Screen::Library); LIB.rescan(); }
     if (C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
+    if (!getenv("PNL_DEMO")) rustendo_watch();
     std::string why; if (!tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
     // ---- screenshot hooks for the build machine's checks: PNL_SHOT=<file.bmp> after PNL_SHOT_FRAMES frames; PNL_DEMO=1 fills the library with sample games ----
     const char *shot = getenv("PNL_SHOT"); int shot_frames = getenv("PNL_SHOT_FRAMES") ? atoi(getenv("PNL_SHOT_FRAMES")) : 30, frame = 0;

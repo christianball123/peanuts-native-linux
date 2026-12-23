@@ -164,6 +164,20 @@ std::string clocks_installer_path();              // writes the one-time install
 // ---------- Build and play ----------
 std::shared_ptr<Job> build_job(const Game &g, bool force);   // a game without a profile, or with an experimental one, is built with PNL_NEW_PROFILE (Try it anyway)
 struct PlayResult { int rc = 0; bool crashed = false; std::string log; double seconds = 0; };
+// ---------- Online play on Rustendo (rustendo.cpp) ----------
+struct RustendoGame { std::string tid, name, status; bool supported = false; int players = 0; };
+enum class RustendoState { No, Version, SignIn, Off, On };   // No: Rustendo does not run the game (yet)
+RustendoState rustendo_state(const Game &g, std::string *text = nullptr);   // text: one line for the player
+bool rustendo_check(int seconds);                 // reads Rustendo's list of games now
+void rustendo_watch();                            // in the background: now, and every few hours
+long long rustendo_checked();                     // when it was last read (Unix time, 0 never)
+std::vector<std::string> rustendo_new_games();    // title IDs that began to work since the last call
+std::string rustendo_app_id(); bool rustendo_app_builtin();
+bool rustendo_signed_in(); std::string rustendo_name(); void rustendo_sign_in(); void rustendo_sign_out(); void rustendo_sign_cancel();
+int rustendo_sign_state(std::string *text);       // 0 nothing, 1 waiting for the browser, 2 talking to Rustendo, 3 signed in, 4 not
+std::string rustendo_sign_url(); void rustendo_sign_paste(const std::string &address);
+std::string rustendo_play_begin(const Game &g, std::vector<std::string> &env); void rustendo_play_tick(); void rustendo_play_end();
+
 // Starts the game; the launcher waits on it with play_wait
 pid_t play_start(const Game &g, std::string &log_path, std::string &error, const std::string &replay = "");   // replay: a debug capture to replay (PNL_REPLAY) instead of playing
 std::string latest_capture(const std::string &tid);   // the newest debug capture of the game (captures/<title>-*.nvncap), or ""

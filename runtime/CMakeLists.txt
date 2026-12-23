@@ -42,6 +42,17 @@ list(APPEND HOST_C ${HOST_ANDROID_C})
 foreach(f peanuts peanuts_nup peanuts_services peanuts_graph peanuts_frametime peanuts_audiosync peanuts_audiovoice peanuts_gpufloor peanuts_amiibo peanuts_shaderwatch peanuts_local)
   list(APPEND HOST_C ${ROOT}/dm/peanuts/${f}.c)
 endforeach()
+# ---- Rustendo (online play): dm/peanuts/net with Mbed TLS, as the Android build has them; its hooks answer only when the launcher starts a game online (PN_ONLINE=1) ----
+file(GLOB PN_NET_C CONFIGURE_DEPENDS ${ROOT}/dm/peanuts/net/*.c)
+file(GLOB PN_MBEDTLS_C CONFIGURE_DEPENDS ${ROOT}/dm/peanuts/third_party/mbedtls/library/*.c)
+set(PN_MBEDTLS_INC ${ROOT}/dm/peanuts/third_party/mbedtls/include ${ROOT}/dm/peanuts/net)
+set_source_files_properties(${PN_NET_C} PROPERTIES INCLUDE_DIRECTORIES "${PN_MBEDTLS_INC}" COMPILE_DEFINITIONS "MBEDTLS_USER_CONFIG_FILE=\"pn_mbedtls_config.h\"")
+list(APPEND HOST_C ${PN_NET_C})
+add_library(pn_mbedtls STATIC ${PN_MBEDTLS_C})
+target_include_directories(pn_mbedtls PRIVATE ${PN_MBEDTLS_INC})
+target_compile_options(pn_mbedtls PRIVATE -O2 -w -fvisibility=hidden -fPIC)
+target_compile_definitions(pn_mbedtls PRIVATE _GNU_SOURCE "MBEDTLS_USER_CONFIG_FILE=\"pn_mbedtls_config.h\"")
+
 set(NSP_C ${ROOT}/dm/peanuts/peanuts_nsp.c ${ROOT}/dm/peanuts/import/nx_nca.c ${ROOT}/dm/peanuts/import/nx_crypto.c ${ROOT}/dm/peanuts/import/nx_lz4.c)
 set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)
 list(APPEND HOST_C ${NSP_C})
@@ -147,7 +158,7 @@ target_include_directories(peanuts-run PRIVATE ${SHIM} ${PNL} ${HOST}/android ${
 target_compile_options(peanuts-run PRIVATE -O2 -g -Wall)
 set_target_properties(peanuts-run PROPERTIES LINKER_LANGUAGE CXX)
 target_link_directories(peanuts-run PRIVATE ${PNL_PREFIX}/lib)
-target_link_libraries(peanuts-run PRIVATE -Wl,--whole-archive nxhost -Wl,--no-whole-archive pnl_shim peanuts_rt vpx dav1d zstddec ${PNL_PREFIX}/lib/libavcodec.a ${PNL_PREFIX}/lib/libavutil.a SDL3
+target_link_libraries(peanuts-run PRIVATE -Wl,--whole-archive nxhost -Wl,--no-whole-archive pn_mbedtls pnl_shim peanuts_rt vpx dav1d zstddec ${PNL_PREFIX}/lib/libavcodec.a ${PNL_PREFIX}/lib/libavutil.a SDL3
   ${PNL_PREFIX}/lib/libz.a m dl pthread)
 # Every exported entry point of the host stays (the generic host's weak symbols and tables are reached by name); the program's own libraries next to it
 target_link_options(peanuts-run PRIVATE -Wl,--no-undefined -Wl,-z,noexecstack -Wl,--build-id -Wl,-rpath,$ORIGIN/../lib -rdynamic)

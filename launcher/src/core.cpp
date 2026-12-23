@@ -1043,9 +1043,9 @@ static void live_shaders_start(pid_t pid, const Game &g, const std::string &dump
         g_live_busy = false;
     }).detach();
 }
-// A start line as the log shows it: logs get shared, so an online room's code, its key and the host's internet address stay out
+// A start line as the log shows it: logs get shared, so an online room's code, its key, the host's internet address and the Rustendo player stay out
 static std::string log_env_line(const std::string &e) {
-    for (const char *k : {"DM_COOP_ROOM=", "PNL_ONLINE_CODE="}) if (e.rfind(k, 0) == 0 && e.size() > strlen(k)) return std::string(k) + "(hidden)";
+    for (const char *k : {"DM_COOP_ROOM=", "PNL_ONLINE_CODE=", "PN_NEXTENDO_PID=", "PN_NEXTENDO_COUNTRY=", "PN_NEXTENDO_TOKEN="}) if (e.rfind(k, 0) == 0 && e.size() > strlen(k)) return std::string(k) + "(hidden)";
     if (e.rfind("DM_COOP=join:", 0) == 0) return "DM_COOP=join:(hidden)";
     return e;
 }
@@ -1228,6 +1228,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
           env.push_back(net ? "DM_COOP_INTERNET=1" : "DM_COOP_INTERNET=0"); env.push_back("DM_COOP_ROOM=" + key);
           if (net) env.push_back("DM_COOP_ACCESS=code");
       } }
+    // Online play on Rustendo (rustendo.cpp), for a game its servers run, with an account signed in: the engine's online code gets its token, addresses and keys
+    std::string online_off; if (replay.empty()) online_off = rustendo_play_begin(g, env);
     // Shaders made while the game runs (Game settings › Make missing shaders while playing, on by default): the host saves each shader its library lacks
     // (DM_NVN_SHDUMP: an experimental profile's .shdump folder, which Build again also reads, else data/shdump/<title ID>), the live shader worker translates them
     // (live_shaders_start, pnl_tool.py live-shaders) and the host opens what it makes from PNL_LIVE_SHLIB_DIR within a few seconds (scripts/patch_upstream.py)
@@ -1241,24 +1243,26 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (!replay.empty()) env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)
     log_path = P.logs + "/" + g.tid + (replay.empty() ? "-" : "-replay-") + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) { error = "Cannot write the log " + log_path; online_host_end(); return -1; }
+    if (fd < 0) { error = "Cannot write the log " + log_path; online_host_end(); rustendo_play_end(); return -1; }
     std::string head = "Peanuts Native " + P.version + " (engine " + P.engine_version + ") — " + g.name + " [" + g.tid + "] " + version_display(g.version) + "\n";
     for (auto &e : env) head += "  " + log_env_line(e) + "\n";
+    if (!online_off.empty()) head += "[RED] Rustendo: this game plays offline this time. " + online_off + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
     if (replay.empty() && C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     pid_t pid = spawn({P.bin + "/peanuts-run", g.pack_dir}, e2, fd, true);
     close(fd);
-    if (pid < 0) { error = "The game player did not start."; clocks(false); online_host_end(); return -1; }
+    if (pid < 0) { error = "The game player did not start."; clocks(false); online_host_end(); rustendo_play_end(); return -1; }
     if (live_sh) { std::string dump = live_dump_dir(g); for (auto &e : env) if (e.rfind("DM_NVN_SHDUMP=", 0) == 0) dump = e.substr(14); live_shaders_start(pid, g, dump); }
     return pid;
 }
 bool play_poll(pid_t pid, int &rc) {
     int st = 0; pid_t r = waitpid(pid, &st, WNOHANG);
-    if (r == 0) return false;
+    if (r == 0) { rustendo_play_tick(); return false; }
     rc = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     clocks(false);
     online_host_end();   // the router's port, when this game was an online host
+    rustendo_play_end();
     return true;
 }
 
