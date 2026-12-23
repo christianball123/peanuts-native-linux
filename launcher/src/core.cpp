@@ -1116,6 +1116,10 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // Every game: a memory pool of up to 1.25 GB is placed whole. By parts (upstream's way from 1 GB on), the parts are joined into new memory when a buffer lies across
     // two of them, and that is what burst Xenoverse 2's models. Larger pools stay in parts: whole, a 3.4 GB pool (Pokopia) does not fit a handheld with 12 GB
     if (!aw) env.push_back("DM_VK_PLACE_PART_MB=1280");
+    // Every game: an acquired window image means the frame presented after it is done on the GPU, as on the Switch (scripts/patch_upstream.py PNL_ACQUIRE_STRICT). Without it
+    // Xenoverse 2 and Mystery Dungeon DX wrote over command lists still being read, and their models burst. With three window images the frame waited for is two back, done by
+    // then as a rule; with two it is the last one, which can cost a heavy 60 fps game speed: Game settings › Finish each frame first turns it off for a game
+    if (!aw && C.game(g.tid, "acquire_strict", "1") == "1") env.push_back("PNL_ACQUIRE_STRICT=1");
     // FINAL FANTASY RESONANCE: the game profile recommends DM_VK_IMG_FLOAT on every driver (its lighting volumes wrote NaN on Turnip: the picture and the HUD strobed,
     // upstream issue #489). The profile's "recommend" rows are not read by this launcher, so it is set here; "DM_VK_IMG_FLOAT=0" in the game's extra environment turns it off
     if (g.tid == "0100606026F12000") env.push_back("DM_VK_IMG_FLOAT=1");
@@ -1164,9 +1168,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         // Its heap broke into pieces with large blocks on 64 KB boundaries, and a load never ended (a 98 MB block refused with 505 MB free). "DM_ALLOC_BIG_ALIGN=1": aligned
         "DM_ALLOC_BIG_ALIGN=0",
         // They came back after 1 h 55 min (v1.3.241), a list of draw commands recorded over before the replay thread had read it: the game's thread replays it itself, at once
-        // (the same 30 fps in v1.3.188), and an acquired window image means the last frame is done on the GPU, as on the Switch (scripts/patch_upstream.py PNL_ACQUIRE_STRICT)
-        "DM_VK_WORKER=0", "PNL_ACQUIRE_STRICT=1"}) env.push_back(e);
-    if (!aw && g.tid == "01003D200BAA2000") env.push_back("PNL_ACQUIRE_STRICT=1");   // Mystery Dungeon DX: the same list cut, with the replay thread on
+        // (the same 30 fps in v1.3.188); and PNL_ACQUIRE_STRICT above
+        "DM_VK_WORKER=0"}) env.push_back(e);
     // Game settings › Fix broken models: every remedy found so far for models that burst and scrambled textures, for a game that has no fix of its own yet: pools of up to
     // 2 GB placed whole, shader-code pools placed at once, the replay on the game's own thread, the last frame done before the next one starts, and copies into textures not mirrored into their storage (or, in the games
     // that lose text or models without the mirror, only repeated ones not). It costs speed and memory, so it is off by default
