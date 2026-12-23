@@ -947,6 +947,39 @@ EDITS += [
      "    if os.environ.get('PNL_NEW_PROFILE') and app and 'DM_OODLE_OOZ' not in pc and not os.environ.get('DM_OODLE_OOZ') and pnl_ooz.is_file() and (Path(os.environ['PNL_NEW_PROFILE']) / app / 'oodle.used').is_file():\n"
      "        pc['DM_OODLE_OOZ'] = str(pnl_ooz)   # PNL: the profile's shaders came through the bundled Oodle decoder, so the pack's split takes it too\n"
      "    if 'DM_UE_DECODE' in pc:   # the folder"),
+    # CopyCommands: a record that holds its own snapshot (the program of a BindProgram, the textures of SetRenderTargets, copies and clears) also holds the pointer to it.
+    # Copied byte for byte, the pointer still named the snapshot in the source recording, which the game records over at once: Mario Golf: Super Rush takes each model's
+    # set-up out of one scratch recording that way, and its draws were skipped ("program memory that holds no program") or took another model's program
+    ('dm/gfx/nvn/hle_nvn.c',
+     'enum { CMD_COPY_REC_MAX = (64 << 10) + 64 };\n',
+     'enum { CMD_COPY_REC_MAX = (64 << 10) + 64 };\n'
+     '// PNL (scripts/patch_upstream.py): the pointers of the record copied from s to d that name a snapshot inside s itself, moved to the copy\'s own\n'
+     'static void cmd_copy_rebase(uint8_t *d, const uint8_t *s, uint32_t op, uint32_t size) {\n'
+     '    size_t at[9]; int n = 0;\n'
+     '    switch (op) {\n'
+     '        case OP_BIND_PROGRAM: at[n++] = offsetof(p_bind_program, prog); break;\n'
+     '        case OP_SET_RT: for (int i = 0; i < 8; i++) at[n++] = offsetof(p_set_rt, color) + 8 * (size_t)i; at[n++] = offsetof(p_set_rt, depth); break;\n'
+     '        case OP_COPY_B2T: case OP_COPY_T2B: at[n++] = offsetof(p_copy_b2t, tex); break;\n'
+     '        case OP_COPY_T2T: at[n++] = offsetof(p_copy_t2t, src); at[n++] = offsetof(p_copy_t2t, dst); break;\n'
+     '        case OP_CLEAR_TEX: at[n++] = offsetof(p_clear_tex, tex); break;\n'
+     '        case OP_DLSS: for (int i = 0; i < DLSS_TEXTURES; i++) at[n++] = offsetof(p_dlss, tex) + 8 * (size_t)i; break;\n'
+     '        default: return;\n'
+     '    }\n'
+     '    for (int i = 0; i < n; i++) {\n'
+     '        if (8 + at[i] + 8 > size) continue;\n'
+     '        uint64_t v; memcpy(&v, d + 8 + at[i], 8);\n'
+     '        if (v - (uint64_t)(uintptr_t)s >= size) continue;   // NULL, or the game\'s own object\n'
+     '        v = v - (uint64_t)(uintptr_t)s + (uint64_t)(uintptr_t)d; memcpy(d + 8 + at[i], &v, 8);\n'
+     '        static _Atomic int once; if (!atomic_exchange(&once, 1)) LOG("[nvn] PNL: CopyCommands: a copied record uses its own program and textures, not the source recording\'s");\n'
+     '    }\n'
+     '}\n'),
+    ('dm/gfx/nvn/hle_nvn.c',
+     '        memcpy(cmd_alloc(o, h.size), s, h.size);\n',
+     '        { uint8_t *d = cmd_alloc(o, h.size); memcpy(d, s, h.size); cmd_copy_rebase(d, s, h.op, h.size); }   // PNL\n'),
+    ('dm/gfx/nvn/hle_nvn.c',
+     "    *(buf_t *)buf = (buf_t){.magic = MAGIC('B', 'U', 'F', 0), .pool = bb->pool, .off = bb->off, .size = bb->size};\n",
+     "    *(buf_t *)buf = (buf_t){.magic = MAGIC('B', 'U', 'F', 0), .pool = bb->pool, .off = bb->off, .size = bb->size};\n"
+     '    if (bb->pool->vmode == 2) ONCE_LOG("[RED] PNL: a buffer in a sparse virtual pool (pool %p offset %#llx size %#llx): its pages are not mapped here, the GPU reads nothing there", (const void *)bb->pool, (unsigned long long)bb->off, (unsigned long long)bb->size);\n'),
 ]
 
 def online_rooms(root):
