@@ -70,3 +70,6 @@ https://github.com/3decker/3decker-NX.git 19c973f4af3e9e99f916c22efed763b565b4e4
 0100E5D00CC0C000	Unravel Two
 0100F0C011A68000	Tales from the Borderlands
 0100FD401AB0E000	SHIN MEGAMI TENSEI V: Vengeance (Asian release)
+0100EA80032EA000	New Super Mario Bros. U Deluxe
+0100F4C009322000	Pikmin 3 Deluxe
+010048701995E000	Luigi's Mansion 2 HD

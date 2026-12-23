@@ -1282,6 +1282,9 @@ DIFFS = [   # (diff, the file it changes, a text only the patched file has)
     # Sparus42/peanuts-native b240d88: learn each accelerometer's own 1 G (the AYN Thor's reads about 1.14 G at rest through InputPlumber, so the gyro's rest offset
     # was never taken off and the tilt correction never acted: the aim drifted)
     ('pad_motion_scale.diff', 'dm/host/android/pad_motion.h', 'PAD_MOTION_SCALE_W'),
+    # 32-bit games (New Super Mario Bros. U Deluxe, Pikmin 3 Deluxe, Luigi's Mansion 2 HD): 3decker-NX abda7060 (by Kyss007) with its later fixes to dm/host/a32 and
+    # dm/tools/a32. Last, as it was made against the tree with every change above in it
+    ('3decker_a32.diff', 'dm/host/main.c', 'a32_pack_is'),
 ]
 def apply_diffs(root, diffs):
     import subprocess

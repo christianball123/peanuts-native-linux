@@ -73,6 +73,11 @@ if [ "$(git -C "$DKS" rev-parse HEAD 2>/dev/null)" != "$DKREF" ]; then
   { git -C "$DKS" init -q && git -C "$DKS" remote add origin "$DKURL" && git -C "$DKS" sparse-checkout set --no-cone $(for i in $IDS; do echo "/dm/games/$i/"; done) &&
     git -C "$DKS" fetch -q --depth 1 --filter=blob:none origin "$DKREF" && git -C "$DKS" checkout -q FETCH_HEAD; } || { echo "(3decker-NX's Switch 1 profiles could not be fetched)"; rm -rf "$DKS"; }
 fi
+# the 32-bit games' profiles, as this engine takes them: its newest set of default switches is 3, and Luigi's Mansion 2 HD's two shaders that only its own compiler makes
+# while it runs (saved on a phone by a scripted run) are left to "Make missing shaders while playing"
+L2=$DKS/dm/games/010048701995E000
+for i in 0100EA80032EA000 0100F4C009322000 010048701995E000; do [ ! -f "$DKS/dm/games/$i/game.tsv" ] || sed -i 's/^baseline\t4$/baseline\t3/' "$DKS/dm/games/$i/game.tsv"; done
+[ ! -d "$L2" ] || { sed -i '/glslc_capture/d; /^capture_keys\t/d' "$L2/game.tsv" "$L2/shader_map.tsv"; sed -i '/d3ff93e32f2f20dc/d; /5295c34e7179442e/d' "$L2"/*.tsv; }
 n=0; mkdir -p "$E/pnl-3decker-s1"
 for i in $IDS; do if [ ! -d "$E/dm/games/$i" ] && [ ! -d "$E/pnl-cherry-s1/$i" ] && [ -f "$DKS/dm/games/$i/game.tsv" ]; then
   tar -C "$DKS/dm/games" --sort=name --owner=0 --group=0 --mtime=@0 -cf - "$i" | xz -T0 -6 > "$E/pnl-3decker-s1/$i.tar.xz"; n=$((n + 1)); fi; done

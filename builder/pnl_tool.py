@@ -1046,7 +1046,7 @@ def new_profile(nup_path, tid, out_root, name=''):
         if not (out / 'game.tsv').is_file():
             print(f'survey: the code modules and RomFS of {"update v" + str(ver) if ver else "the base game"} (no game files are written)', flush=True)
             pack_dump.exefs(exefs, work / 'ExeFS')
-            if not pg.aarch64(work / 'ExeFS' / 'main.npdm'): fail('this game is a 32-bit ARM program: Peanuts Native runs 64-bit game code only, so it cannot be ported')
+            if not pg.aarch64(work / 'ExeFS' / 'main.npdm'): fail('this is a 32-bit game, and only New Super Mario Bros. U Deluxe, Pikmin 3 Deluxe and Luigi\'s Mansion 2 HD are set up among those so far')
             n = 0
             with open(work / 'romfs_manifest.tsv', 'w', encoding='utf-8') as f:   # path, size and the first 32 bytes of each RomFS file (what pg.facts_of reads)
                 f.write('# path\tbytes\tfirst 32 bytes (hex)\n')

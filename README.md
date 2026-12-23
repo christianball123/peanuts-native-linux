@@ -76,6 +76,9 @@ game keeps on an amiibo stays with it, per game.
 (`dm/games/<id>/mod_ports/`, its Java `ModPort`, run on a small bundled Java runtime) lays it out for this version with its 16 extra cups, without its
 32-bit code. Build the game first, so the port can read the game's own text and pictures.
 
+**32-bit games (experimental):** New Super Mario Bros. U Deluxe (update 1.0.2), Pikmin 3 Deluxe (update 1.2.0) and Luigi's Mansion 2 HD (1.0.0) can be built with
+Try it anyway: their 32-bit code is translated to 64-bit once, while building, which takes several minutes more. Not yet tried on the AYN Thor with this port.
+
 **Upscaler:** per game, SGSR 1 (the default, as in the Android app), FSR 1 (with its sharpness), bilinear, nearest or the game's own.
 
 **Updates:** when Peanuts Native (igawa6/peanuts-native), the Eden Duo companions or this port change, GitHub Actions builds a new

@@ -34,6 +34,17 @@ endforeach()
 
 # ---- The host's C sources: android/host/CMakeLists.txt's list, with front_android.c and the JNI bindings replaced ----
 file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
+# 32-bit games (dm/host/a32): the runtime of the code dm/tools/a32 translates. Its assembly is ELF already; the bridge places arguments by the kinds hostsigs.py reads
+# from the host's own declarations
+file(GLOB HOST_A32_C CONFIGURE_DEPENDS ${HOST}/a32/*.c)
+list(APPEND HOST_C ${HOST_A32_C} ${GEN}/a32/a32_hostsigs.h)
+list(APPEND ASM_OUT ${HOST}/a32/a32_entry.S ${HOST}/a32/a32_hostcall.S)
+file(GLOB_RECURSE A32_SIG_SRC CONFIGURE_DEPENDS ${HOST}/*.c ${GFX}/nvn/*.c)
+add_custom_command(OUTPUT ${GEN}/a32/a32_hostsigs.h
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${GEN}/a32
+  COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${ROOT}/dm/tools ${Python3_EXECUTABLE} -m a32.hostsigs ${GEN}/a32/a32_hostsigs.h
+  DEPENDS ${A32_SIG_SRC} ${ROOT}/dm/tools/a32/hostsigs.py ${ROOT}/dm/gfx/nvn/nvn_protos.h ${ROOT}/dm/gfx/nvn/include/nvn.h ${ROOT}/dm/gfx/nvn/names.txt)
+set_source_files_properties(${HOST}/a32/a32_host_app.c PROPERTIES OBJECT_DEPENDS ${GEN}/a32/a32_hostsigs.h INCLUDE_DIRECTORIES ${GEN}/a32)
 list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: movie_avc_android.c (over pnl_mediacodec.c) stands in
 list(APPEND HOST_C ${HOST}/plat/plat_android.c ${HOST}/plat/movie_avc_android.c ${PNL}/front_linux.c)
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
