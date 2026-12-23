@@ -171,7 +171,10 @@ static void topbar(const char *subtitle) {
     draw_peanut(dl, ImVec2(o.x + px(79), o.y + px(59)), px(28), C_ACCENT);
     std::string meta = "Peanuts Native   /   " + P.version;
     ImVec2 vs = text_size(F_SEMI, 23, meta.c_str());
-    float right = o.x + w - px(56) - vs.x;
+    SDL_Texture *me = texture(rustendo_picture());   // signed in to Rustendo: the player's profile picture, in the corner
+    float edge = o.x + w - px(56) - (me ? px(78) : 0), right = edge - vs.x;
+    if (me) { ImVec2 c(o.x + w - px(56) - px(29), o.y + px(59)); float r = px(29);
+              dl->AddImageRounded((ImTextureID)(intptr_t)me, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, r); dl->AddCircle(c, r, alpha(C_ACCENT, 0.8f), 48, px(2)); }
     text_at(dl, F_SEMI, 23, ImVec2(right, o.y + px(48)), C_DIM, meta.c_str());
     dl->PushClipRect(o, ImVec2(right - px(32), o.y + px(100)), true);
     text_at(dl, F_DISP, 46, ImVec2(o.x + px(124), o.y + px(34)), C_TEXT, heading);

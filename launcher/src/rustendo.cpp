@@ -171,8 +171,9 @@ bool rustendo_game(const std::string &tid, RustendoGame &out) {
 }
 long long rustendo_checked() { std::lock_guard<std::mutex> l(g_mu); games_load(); return g_games_at; }
 std::vector<std::string> rustendo_new_games() { std::lock_guard<std::mutex> l(g_mu); auto r = g_new; g_new.clear(); return r; }
+static void picture_check();
 void rustendo_watch() {   // the launcher's: now, then every three hours while it is open (ten minutes after a try that failed)
-    std::thread([] { for (;;) { bool ok = rustendo_check(12); sleep(ok ? 3 * 3600 : 600); } }).detach();
+    std::thread([] { for (;;) { bool ok = rustendo_check(12); picture_check(); sleep(ok ? 3 * 3600 : 600); } }).detach();
 }
 // The version Rustendo runs a game at, where it runs just one: another version cannot meet the players there. "" when it names none
 static bool version_fits(const std::string &tid, const std::string &have, std::string &want) {
@@ -216,9 +217,24 @@ static bool account_write(const Account &a) {
 static Account account() { std::lock_guard<std::mutex> l(g_mu); if (!g_acc_loaded) { g_acc = account_read(); g_acc_loaded = true; } return g_acc; }
 bool rustendo_signed_in() { return !account().refresh.empty(); }
 std::string rustendo_name() { Account a = account(); return a.name + (a.code.empty() ? "" : " · friend code " + a.code); }
+// The player's profile picture. Rustendo's website draws it from the profile's background, character and frame (or the name's initials on a colour, as on the
+// site) at an address that spells those out, so a new choice is a new address: the file's name is that address's hash. picture.txt names the one in use
+static std::string g_pic; static bool g_pic_loaded = false;
+static std::string picture_name() { return dir() + "/picture" + tag() + ".txt"; }
+static void picture_set(const std::string &file) {   // "" none
+    std::string old; { std::lock_guard<std::mutex> l(g_mu); old = g_pic_loaded ? g_pic : trim(read_file(picture_name(), 256)); g_pic = file; g_pic_loaded = true; }
+    if (file.empty()) unlink(picture_name().c_str()); else write_private(picture_name(), file + "\n");
+    if (old != file && old.rfind("picture-", 0) == 0 && old.find('/') == std::string::npos) unlink((dir() + "/" + old).c_str());
+}
+std::string rustendo_picture() {   // its file, "" with nobody signed in or none yet
+    if (!rustendo_signed_in()) return "";
+    std::lock_guard<std::mutex> l(g_mu);
+    if (!g_pic_loaded) { g_pic = trim(read_file(picture_name(), 256)); g_pic_loaded = true; }
+    return g_pic.rfind("picture-", 0) || g_pic.find('/') != std::string::npos ? "" : dir() + "/" + g_pic;
+}
 void rustendo_sign_out() {
     Account a = account(); { std::lock_guard<std::mutex> l(g_mu); g_acc = Account(); g_acc_loaded = true; }
-    unlink(account_file().c_str());
+    unlink(account_file().c_str()); picture_set("");
     if (!a.refresh.empty()) std::thread([t = a.refresh] { http("POST", "/oauth/revoke", "", "token=" + t); }).detach();
 }
 static std::string pct(const std::string &s) { std::string o; char b[4]; for (unsigned char c : s) if (isalnum(c) || strchr("-._~", c)) o += (char)c; else { snprintf(b, sizeof b, "%%%02X", c); o += b; } return o; }
@@ -304,10 +320,29 @@ static std::string page(const char *title, const char *text) {
     std::string b = std::string("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Peanuts Native</title><body style='font:20px sans-serif;background:#0c121e;color:#eceff4;text-align:center;padding-top:20vh'><h1>") + title + "</h1><p>" + text;
     return "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + std::to_string(b.size()) + "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + b;
 }
-static void account_details(const std::string &tok, Account &a) {   // the name, friend code, country and player number behind a sign-in
+static JV account_details(const std::string &tok, Account &a) {   // the name, friend code, country and player number behind a sign-in
     JV v = json(http("GET", "/api/me", tok).body);
     a.name = v["display_name"].str(); if (a.name.empty()) a.name = v["username"].str(); if (a.name.empty()) a.name = "Rustendo player";
-    a.code = v["friend_code"].str(); a.country = v["country"].str(); a.pid = strtoull(v["pid"].str().c_str(), nullptr, 10);
+    a.code = v["friend_code"].str(); a.country = v["country"].str(); a.pid = strtoull(v["pid"].str().c_str(), nullptr, 10); return v;
+}
+static void picture_fetch(const JV &me, unsigned long long pid) {   // me: /api/me's answer
+    std::string name = me["display_name"].str(); if (name.empty()) name = me["username"].str(); if (name.empty()) return;
+    const JV &av = me["avatar"]; auto part = [&](const char *k) { std::string v = av[k].str(); return v.empty() || v == "null" ? std::string("null") : quoted(v); };
+    std::string spec = "{\"b\":" + part("background") + ",\"i\":" + part("icon") + ",\"f\":" + part("frame") + ",\"n\":" + quoted(name) + "}";
+    uint8_t h[32]; sha256(server() + spec, h); char hex[33]; for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+    std::string file = std::string("picture-") + hex + ".jpg", path = dir() + "/" + file;
+    if (!is_file(path)) {
+        Answer r = http("GET", "/icons/avatar/256/" + b64url((const uint8_t *)spec.data(), spec.size()));
+        if (r.status != 200 || r.body.size() < 64 || (r.body.compare(0, 2, "\xff\xd8") && r.body.compare(0, 4, "\x89PNG"))) return;   // the one there was stays
+        if (!write_private(path, r.body)) return;
+    }
+    if (account().pid == pid) picture_set(file); else unlink(path.c_str());   // signed out, or in as another player, meanwhile
+}
+static void picture_check() {
+    if (!rustendo_signed_in()) return;
+    std::string why, tok = access_token(why); if (tok.empty()) return;
+    unsigned long long pid = account().pid; JV me = json(http("GET", "/api/me", tok).body);
+    if (pid && strtoull(me["pid"].str().c_str(), nullptr, 10) == pid) picture_fetch(me, pid);
 }
 static void sign_in_run() {
     uint8_t rnd[48], h[32];
@@ -345,8 +380,9 @@ static void sign_in_run() {
     sign_say(2, "Signing in…");
     Account acc; Answer r = http("POST", "/oauth/token", "", "grant_type=authorization_code&code=" + pct(code) + "&code_verifier=" + verifier + "&redirect_uri=" + pct(redirect) + "&client_id=" + pct(rustendo_app_id()), 20);
     if (!tokens_from(r, acc) || acc.refresh.empty()) return sign_say(4, refusal(r));
-    account_details(acc.access, acc);
+    JV me = account_details(acc.access, acc);
     if (!account_write(acc)) return sign_say(4, "The sign-in could not be saved in " + dir() + ".");
+    picture_fetch(me, acc.pid);
     // a game token is asked for right away: Rustendo gives none until the account's email address is confirmed, which is better told now than at a game's start
     Answer t = http("GET", "/api/game/id-token", acc.access);
     sign_say(3, t.status == 200 ? "Signed in." : "Signed in, but games can't go online yet. " + refusal(t));

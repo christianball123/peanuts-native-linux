@@ -173,7 +173,7 @@ void rustendo_watch();                            // in the background: now, and
 long long rustendo_checked();                     // when it was last read (Unix time, 0 never)
 std::vector<std::string> rustendo_new_games();    // title IDs that began to work since the last call
 std::string rustendo_app_id(); bool rustendo_app_builtin();
-bool rustendo_signed_in(); std::string rustendo_name(); void rustendo_sign_in(); void rustendo_sign_out(); void rustendo_sign_cancel();
+bool rustendo_signed_in(); std::string rustendo_name(); std::string rustendo_picture(); void rustendo_sign_in(); void rustendo_sign_out(); void rustendo_sign_cancel();
 int rustendo_sign_state(std::string *text);       // 0 nothing, 1 waiting for the browser, 2 talking to Rustendo, 3 signed in, 4 not
 std::string rustendo_sign_url(); void rustendo_sign_paste(const std::string &address);
 std::string rustendo_play_begin(const Game &g, std::vector<std::string> &env); void rustendo_play_tick(); void rustendo_play_end();
