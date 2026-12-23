@@ -3,6 +3,9 @@
 #define main launcher_main
 #include "../launcher/src/ui.cpp"
 #undef main
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#include "stb_image_write.h"
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
@@ -57,7 +60,7 @@ static void test_players(const std::string &base) {
     check(player_ask() && player_now().id.empty(), "asks; the first until another is picked");
     check(player_clean(std::string(31, 'a') + "\u00eb") == std::string(31, 'a'), "cut between characters");
     check(!player_edit("x", "ZOE", 2, why) && player_edit("x", "Max", 5, why) && players()[2].colour == 5 && players()[2].name == "Max" && players()[2].id == "x", "rename keeps the folder");
-    write_file(P.python, "#!/bin/sh\necho DM_ROMFS=x\n"); write_file(P.bin + "/peanuts-run", "#!/bin/sh\nenv | grep -E '^DM_(SAVE|USERS|USER)=' | sort > " + out + ".t; mv " + out + ".t " + out + "\n");
+    write_file(P.python, "#!/bin/sh\necho DM_ROMFS=x\n"); write_file(P.bin + "/peanuts-run", "#!/bin/sh\nenv | grep -E '^DM_(SAVE|USERS|USER|USER_IMAGES)=' | sort > " + out + ".t; mv " + out + ".t " + out + "\n");
     chmod(P.python.c_str(), 0755); chmod((P.bin + "/peanuts-run").c_str(), 0755);
     Game g; g.tid = "0100000000000009"; g.name = "T"; g.pack_dir = base; g.nup = base + "/t.nup"; write_file(g.nup, "x");
     auto ran = [&] {
@@ -75,11 +78,46 @@ static void test_players(const std::string &base) {
     check(player_edit("", "Ann", 7, why) && players()[0].colour == 7 && players()[0].name == "Ann" && player_data() == P.data && read_file(P.data + "/saves/01/a") == "first's", "the first player renamed: same saves");
 }
 
+static void test_pictures(const std::string &base) {   // after test_players: the first player and three others
+    std::string why; Picture a, b;
+    check(avatar_names().empty(), "no firmware, no pictures");
+    const std::string dir = P.data + "/firmware/avatar/chara"; mkdirs(dir);
+    // 256 x 256 of one colour, half see-through: a literal pixel, then references 4 back
+    std::string z("Yaz0\0\4\0\0\0\0\0\0\0\0\0\0", 16); size_t left = PICTURE_SIZE * PICTURE_SIZE * 4 - 4; z += (char)0xF0; z += "\x10\x20\x30\x80"; int bits = 4;
+    while (left) { if (!bits) { z += '\0'; bits = 8; } size_t n = std::min<size_t>(left, 273); check(n >= 18, "fixture"); z += '\0'; z += '\3'; z += (char)(n - 18); left -= n; bits--; }
+    write_file(dir + "/b.szs", z); write_file(dir + "/a.szs", z.substr(0, z.size() / 2)); write_file(dir + "/c.szs", std::string("Yaz0\0\4\0\0\0\0\0\0\0\0\0\0\0\x10\0\0", 20)); write_file(dir + "/readme", "x");
+    check(avatar_names() == std::vector<std::string>({"a.szs", "b.szs", "c.szs"}), "the pictures' names");
+    check(avatar_load("b.szs", a) && a.rgba[0] == 0x10 && a.rgba[4 * 65535 + 3] == 0x80, "a picture of the console's");
+    check(!avatar_load("a.szs", b) && !avatar_load("c.szs", b) && !avatar_load("../chara/b.szs", b) && !avatar_load("none.szs", b), "a cut or wrong one is refused");
+    std::string f = picture_keep(a); check(!f.empty() && player_picture("", f), "kept"); C.set("player", "");
+    Player p = player_now(); check(p.picture == f && picture_read(player_picture_path(p), b) && b.rgba == a.rgba, "read back as it was");
+    std::string d = player_image_dir(p, "u"), j = read_file(d + "/u.jpg"); int w, h, n; check(j.size() > 100 && j.size() <= 128 << 10 && stbi_info_from_memory((const uint8_t *)j.data(), (int)j.size(), &w, &h, &n) && w == 256 && h == 256 && n == 3, "a game's JPEG");
+    std::string f2 = picture_keep(a); check(f2 != f && player_picture("", f2) && !is_file(P.data + "/profiles/pictures/" + f) && is_file(P.data + "/profiles/pictures/" + f2), "a new one replaces the old");
+    check(player_edit("", players()[0].name.empty() ? "One" : players()[0].name, 3, why) && players()[0].picture == f2, "a rename keeps it");
+    check(player_picture("", "") && players()[0].picture.empty() && !is_file(P.data + "/profiles/pictures/" + f2) && player_image_dir(player_now(), "u").empty(), "none again");
+    // an alone, unnamed player with a picture
+    const std::string was = read_file(P.data + "/profiles.tsv"); unlink((P.data + "/profiles.tsv").c_str());
+    f = picture_keep(a); check(player_picture("", f) && players().size() == 1 && players()[0].picture == f && players()[0].name.empty(), "one player's picture");
+    player_picture("", ""); write_file(P.data + "/profiles.tsv", was);
+    // photos: a 40 x 20 one, red on its left half, turned each way a camera can write
+    std::string ppm; { std::vector<uint8_t> px(40 * 20 * 3); for (int i = 0; i < 800; i++) { px[i * 3] = i % 40 < 20 ? 250 : 5; px[i * 3 + 2] = i % 40 < 20 ? 5 : 250; }
+        stbi_write_jpg_to_func([](void *c, void *q, int k) { ((std::string *)c)->append((char *)q, k); }, &ppm, 40, 20, 3, px.data(), 95); }
+    const char *red[] = {"", "left", "right", "right", "left", "top", "top", "bottom", "bottom"};
+    for (int t = 1; t <= 8; t++) {
+        std::string e("\xFF\xE1\0\x22" "Exif\0\0MM\0*\0\0\0\10\0\1\1\x12\0\3\0\0\0\1\0?\0\0\0\0\0\0", 36); e[29] = (char)t;
+        write_file(base + "/t.jpg", ppm.substr(0, 2) + e + ppm.substr(2)); check(photo_load(base + "/t.jpg", b, why), why.c_str());
+        check(t >= 5 ? b.w == 20 && b.h == 40 : b.w == 40 && b.h == 20, "a turned photo's shape");
+        auto r = [&](int x, int y) { return b.rgba[(y * b.w + x) * 4] > 128; }; int m = b.w - 3, l = b.h - 3;
+        std::string at = r(2, 2) ? (r(m, 2) ? "top" : "left") : (r(m, 2) ? "right" : "bottom"); check(at == red[t] && r(m, l) == (at == "right" || at == "bottom"), "a turned photo's side");
+    }
+    b = picture_cut(b, 0, 0, 20, PICTURE_SIZE); check(b.w == 256 && b.rgba.size() == 256 * 256 * 4 && b.rgba[3] == 255, "cut");
+    write_file(base + "/bad.png", "not a picture"); check(!photo_load(base + "/bad.png", b, why) && !why.empty() && !photo_load(base + "/none.png", b, why), "a broken photo is refused");
+}
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

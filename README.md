@@ -82,7 +82,8 @@ Try it anyway: their 32-bit code is translated to 64-bit once, while building, w
 **Players:** Settings › Players: up to 8, each with a name, a colour and saves of their own in every game. With more than one, *Who's playing?* comes up before
 a game starts, also from Steam (it can be turned off). To tie a Steam shortcut to one player, add `--profile <name>` to its launch options
 (`--launch <title ID> --profile Anna`). The first player keeps the saves that were there; another's are in `…/profiles/<player>/saves/<title ID>`. A removed
-player's saves are moved to `…/profiles/removed`, not deleted.
+player's saves are moved to `…/profiles/removed`, not deleted. A player's picture can be a photo (JPG, PNG, BMP or GIF),
+one of the Switch's own profile pictures (read from the firmware added in Settings) or their initial; games that show the user's picture are given it.
 
 **Upscaler:** per game, SGSR 1 (the default, as in the Android app), FSR 1 (with its sharpness), bilinear, nearest or the game's own.
 

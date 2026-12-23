@@ -127,7 +127,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -164,12 +164,23 @@ static void browse(const std::string &title, const std::string &start, bool dirs
 }
 
 // ---------- a player's picture: a disc of their colour with their initial ----------
-static ImU32 player_colour(int i) {
-    static const ImU32 c[PLAYERS_MAX] = {IM_COL32(232, 160, 60, 255), IM_COL32(79, 156, 249, 255), IM_COL32(240, 98, 146, 255), IM_COL32(76, 190, 130, 255),
-                                         IM_COL32(158, 122, 240, 255), IM_COL32(238, 98, 84, 255), IM_COL32(48, 188, 200, 255), IM_COL32(152, 166, 186, 255)};
-    return c[(i % PLAYERS_MAX + PLAYERS_MAX) % PLAYERS_MAX];
+static ImU32 player_colour(int i) { uint32_t c = player_rgb(i); return IM_COL32(c >> 16 & 255, c >> 8 & 255, c & 255, 255); }
+struct Face { SDL_Texture *big = nullptr, *small = nullptr; };   // a picture for discs of any size: a small one drawn from the big would sparkle
+static std::vector<SDL_Texture *> g_tex_gone;   // freed once the frame that may still draw them is out
+static SDL_Texture *texture_of(const Picture &p) {
+    SDL_Texture *t = SDL_CreateTexture(R, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, p.w, p.h);
+    if (t) { SDL_UpdateTexture(t, nullptr, p.rgba.data(), p.w * 4); SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); }
+    return t;
 }
-static void draw_player(ImDrawList *dl, ImVec2 c, float r, const std::string &name, int colour) {
+static Face face_of(const Picture &p) { return {texture_of(p), texture_of(picture_cut(p, 0, 0, (float)p.w, 72))}; }
+static void face_free(Face &f) { if (f.big) g_tex_gone.push_back(f.big); if (f.small) g_tex_gone.push_back(f.small); f = Face(); }
+static const Face *player_face(const Player &p) {
+    static std::map<std::string, Face> have; if (p.picture.empty()) return nullptr;
+    auto it = have.find(p.picture);
+    if (it == have.end()) { Picture a; Face f; if (picture_read(player_picture_path(p), a)) f = face_of(a); it = have.emplace(p.picture, f).first; }
+    return it->second.big ? &it->second : nullptr;
+}
+static void draw_player(ImDrawList *dl, ImVec2 c, float r, const std::string &name, int colour, const Face *face) {
     const ImU32 col = player_colour(colour), lo = mix(col, IM_COL32(0, 0, 0, 255), 0.34f), hi = mix(col, IM_COL32(255, 255, 255, 255), 0.16f);
     int seg = r > px(40) ? 96 : 48, v0 = dl->VtxBuffer.Size;
     dl->AddCircleFilled(c, r, IM_COL32_WHITE, seg);
@@ -177,11 +188,16 @@ static void draw_player(ImDrawList *dl, ImVec2 c, float r, const std::string &na
         ImDrawVert &v = dl->VtxBuffer[i]; float t = std::clamp(((v.pos.x - c.x) * 0.4f + (v.pos.y - c.y)) / (r * 2.2f) + 0.5f, 0.f, 1.f);
         v.col = (mix(hi, lo, t) & 0x00FFFFFF) | (v.col & 0xFF000000);
     }
+    if (face && face->big) {
+        SDL_Texture *t = r < 48 && face->small ? face->small : face->big;
+        dl->AddImageRounded((ImTextureID)(intptr_t)t, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, r); return;
+    }
     size_t n = 1; while (n < name.size() && ((unsigned char)name[n] & 0xC0) == 0x80) n++;
     std::string in = name.empty() ? "?" : name.substr(0, n); if (in.size() == 1) in[0] = (char)toupper((unsigned char)in[0]);
     float sz = r / std::max(S, 0.01f) * 1.02f; ImVec2 ts = text_size(F_DISP, sz, in.c_str());
     text_at(dl, F_DISP, sz, ImVec2(c.x - ts.x / 2, c.y - ts.y / 2), IM_COL32(255, 255, 255, 245), in.c_str());
 }
+static void draw_player(ImDrawList *dl, ImVec2 c, float r, const Player &p) { draw_player(dl, c, r, p.label(), p.colour, player_face(p)); }
 static std::string fit_text(ImFont *f, float size, std::string s, float w) {   // cut with an ellipsis where it is too long
     if (text_size(f, size, s.c_str()).x <= w) return s;
     while (!s.empty() && text_size(f, size, (s + "\u2026").c_str()).x > w) { do s.pop_back(); while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80); if (!s.empty() && (unsigned char)s.back() >= 0xC0) s.pop_back(); }
@@ -203,7 +219,7 @@ static void topbar(const char *subtitle) {
     if (library && players().size() > 1) {   // several players: whose saves games start with, beside the version
         Player who = player_now(); std::string n = fit_text(F_SEMI, 23, who.label(), px(260)); ImVec2 ns = text_size(F_SEMI, 23, n.c_str());
         float cw = ns.x + px(78), x1 = right - px(24), x0 = x1 - cw;
-        dl->AddRectFilled(ImVec2(x0, o.y + px(34)), ImVec2(x1, o.y + px(84)), C_CARD, px(25)); draw_player(dl, ImVec2(x0 + px(26), o.y + px(59)), px(20), who.label(), who.colour);
+        dl->AddRectFilled(ImVec2(x0, o.y + px(34)), ImVec2(x1, o.y + px(84)), C_CARD, px(25)); draw_player(dl, ImVec2(x0 + px(26), o.y + px(59)), px(20), who);
         text_at(dl, F_SEMI, 23, ImVec2(x0 + px(56), o.y + px(59) - ns.y / 2), C_TEXT, n.c_str()); right = x0; meta_x = edge - vs.x; }
     text_at(dl, F_SEMI, 23, ImVec2(meta_x, o.y + px(48)), C_DIM, meta.c_str());
     dl->PushClipRect(o, ImVec2(right - px(32), o.y + px(100)), true);
@@ -587,7 +603,7 @@ static void screen_game() {
     info_row("Title ID", g.tid);
     info_row("Your files", files);
     if (players().size() > 1) { Player who = player_now(); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Player", "       " + who.label());
-        draw_player(ImGui::GetWindowDrawList(), ImVec2(p.x + px(272), p.y + px(14)), px(14), who.label(), who.colour); }
+        draw_player(ImGui::GetWindowDrawList(), ImVec2(p.x + px(272), p.y + px(14)), px(14), who); }
     { std::string t; RustendoState os = rustendo_state(g, &t); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Online", "       " + t, os == RustendoState::No ? C_DIM : online_colour(os));
       online_icon(ImGui::GetWindowDrawList(), ImVec2(p.x + px(270), p.y + px(13)), px(10), os); }
     if (!g.direct_manifest.empty()) info_row("Storage", "Direct · Keep original files and keys in place", C_ACCENT_SOFT);
@@ -1740,8 +1756,10 @@ static void screen_game_settings() {
 // ---------- players: "Who's playing?", the list and one player (issue #13) ----------
 static bool g_launch_mode = false, g_launch_go = false, g_launch_end = false;   // --launch: only the question is shown
 static std::string g_pl_id; static bool g_pl_new = false; static char g_pl_name[64]; static int g_pl_colour = 0;
+static int g_pl_pic = 0; static Picture g_pl_photo; static Face g_pl_face; static Player g_pl_was;   // the picture while editing. 0: the one they have, 1: none, 2: g_pl_photo
+static void player_pic(int what, const Picture *p = nullptr) { face_free(g_pl_face); g_pl_photo = p ? *p : Picture(); if (p) g_pl_face = face_of(*p); g_pl_pic = what; }
 static void player_open(const Player *p, int n) {
-    g_pl_new = !p; g_pl_id = p ? p->id : ""; g_pl_colour = p ? p->colour : player_free_colour();
+    g_pl_new = !p; g_pl_id = p ? p->id : ""; g_pl_colour = p ? p->colour : player_free_colour(); g_pl_was = p ? *p : Player(); player_pic(0);
     snprintf(g_pl_name, sizeof g_pl_name, "%s", p ? p->label().c_str() : ("Player " + std::to_string(n + 1)).c_str());
     go(Screen::PlayerEdit); g_focus_first = true;
 }
@@ -1772,7 +1790,7 @@ static bool player_card(const Player *p, const char *under, ImVec2 size, bool ma
     float r = size.y * 0.235f * (1 + 0.06f * t); ImVec2 c(a.x + size.x / 2, a.y + size.y * 0.36f);
     if (p) {
         if (mark) dl->AddCircle(c, r + px(9), alpha(col, 0.55f), 96, px(4));
-        draw_player(dl, c, r, p->label(), p->colour);
+        draw_player(dl, c, r, *p);
     } else {
         dl->AddCircle(c, r, mix(C_FAINT, C_ACCENT, t), 96, px(4)); float k = r * 0.38f; ImU32 pc = mix(C_DIM, C_ACCENT_SOFT, t);
         dl->AddRectFilled(ImVec2(c.x - k, c.y - px(3)), ImVec2(c.x + k, c.y + px(3)), pc, px(3)); dl->AddRectFilled(ImVec2(c.x - px(3), c.y - k), ImVec2(c.x + px(3), c.y + k), pc, px(3));
@@ -1836,6 +1854,98 @@ static void screen_players() {
     else if (back_pressed()) back();
     hints({{"A", "Change"}, {"B", "Back"}});
 }
+// The player's picture: a photo, one of the console's own, or their initial
+static void read_firmware(const std::string &from) {   // (again): a firmware read by an old version gave its fonts only
+    C.set("firmware", from); g_job = extract_fonts_job(from); g_job_tid.clear();
+    g_steam_run = [] { if (avatar_names().empty()) message("No pictures in this firmware", "The Switch's own profile pictures were not found in it. Choose a whole firmware dump (the folder or .zip with all its .nca files)."); };
+    go(Screen::Build); g_focus_first = true;
+}
+static Picture g_cut; static SDL_Texture *g_cut_tex = nullptr; static float g_cut_x, g_cut_y, g_cut_zoom;   // the photo being placed, the middle of the view and how close
+static void photo_open(const std::string &file) {
+    std::string why; Picture a;
+    if (!photo_load(file, a, why)) { message("This photo cannot be used", why); return; }
+    g_cut = std::move(a); if (g_cut_tex) g_tex_gone.push_back(g_cut_tex);
+    g_cut_tex = texture_of(g_cut); g_cut_x = g_cut.w / 2.f; g_cut_y = g_cut.h > g_cut.w ? g_cut.h * 0.42f : g_cut.h / 2.f; g_cut_zoom = 1;   // faces sit above a tall photo's middle
+    go(Screen::PhotoCut); g_focus_first = true;
+}
+static std::string photo_start() { std::string at = C.get("photo_dir"); for (auto &d : {at, home() + "/Pictures", home() + "/Downloads"}) if (!d.empty() && is_dir(d)) return d; return home(); }
+static void screen_pictures() {
+    topbar("Choose a picture");
+    float w = page_begin("pictures"); ImDrawList *dl = ImGui::GetWindowDrawList();
+    static std::map<std::string, Face> faces; static std::vector<std::string> names; static double seen = -1; double t = ImGui::GetTime();
+    if (t - seen > 0.5 || seen < 0) { for (auto &f : faces) face_free(f.second); faces.clear(); names = avatar_names(); }   // opened (again)
+    seen = t;
+    const int per = 7; const float gap = px(18), cell = std::floor((w - gap * (per - 1)) / per), x0 = ImGui::GetCursorPosX(); int at = 0, load = 0; const ImU32 col = player_colour(g_pl_colour);
+    auto tile = [&](const char *id, const std::function<void(ImVec2, float, bool)> &draw) {
+        if (at % per) ImGui::SameLine(0, 0); else if (at) ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + gap);
+        ImGui::SetCursorPosX(x0 + (at % per) * (cell + gap)); at++;
+        ImGui::PushID(id); ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + cell, a.y + cell); bool hit = nav_button("tile", ImVec2(cell, cell)), hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        dl->AddRectFilled(a, b, hov ? C_CARD_HI : C_CARD, px(20)); if (hov) dl->AddRect(a, b, col, px(20), 0, px(4));
+        if (ImGui::IsItemVisible()) draw(ImVec2(a.x + cell / 2, a.y + cell / 2), cell * 0.40f, hov);
+        focus_here(); ImGui::PopID(); return hit;
+    };
+    int act = 0; std::string pick;
+    if (tile("/photo", [&](ImVec2 c, float r, bool hov) {   // a picture frame with a hill and a sun
+            ImU32 k = hov ? C_ACCENT_SOFT : C_DIM; float a = r * 0.62f, y = c.y - r * 0.26f; ImVec2 lo(c.x - a, y - a * 0.72f), hi(c.x + a, y + a * 0.72f);
+            dl->AddRect(lo, hi, k, px(8), 0, px(4)); dl->AddCircleFilled(ImVec2(c.x - a * 0.45f, y - a * 0.24f), a * 0.15f, k, 24);
+            ImVec2 pts[] = {{lo.x + px(7), hi.y - px(7)}, {c.x - a * 0.30f, y + a * 0.14f}, {c.x - a * 0.02f, y + a * 0.38f}, {c.x + a * 0.34f, y - a * 0.16f}, {hi.x - px(7), y + a * 0.34f}, {hi.x - px(7), hi.y - px(7)}};
+            dl->AddConcavePolyFilled(pts, 6, k); text_mid(dl, F_SEMI, 22, ImVec2(c.x, c.y + r * 0.56f), C_TEXT, "Your photo"); })) act = 1;
+    if (tile("/initial", [&](ImVec2 c, float r, bool) { draw_player(dl, c, r, player_clean(g_pl_name), g_pl_colour, nullptr); })) act = 2;
+    if (names.empty()) {
+        ImGui::Dummy(ImVec2(0, px(6)));
+        std::string fw = C.get("firmware"); bool have = !fw.empty() && access(fw.c_str(), R_OK) == 0;
+        link_row("Get the Switch's own pictures", have ? "Reads them from the firmware you added: " + basename_of(fw) : "From your Switch's firmware (a folder or .zip)", w, [have, fw] {
+            if (have) read_firmware(fw); else browse("Choose your firmware folder or .zip", home(), false, {".zip", "/"}, [](const std::string &p) { read_firmware(p); }); });
+    }
+    for (auto &n : names) if (tile(n.c_str(), [&](ImVec2 c, float r, bool) {
+            auto it = faces.find(n);
+            if (it == faces.end() && load < 6) { load++; Picture a; it = faces.emplace(n, avatar_load(n, a) ? face_of(a) : Face()).first; }   // a few a frame, as they scroll into view
+            dl->AddCircleFilled(c, r, col, 64); if (it != faces.end() && it->second.big) draw_player(dl, c, r, "", g_pl_colour, &it->second); })) { act = 3; pick = n; }
+    ImGui::Dummy(ImVec2(0, px(40)));
+    ImGui::EndChild();
+    if (act == 1) browse("Choose a photo", photo_start(), false, {".jpg", ".jpeg", ".png", ".bmp", ".gif"}, [](const std::string &p) { C.set("photo_dir", dirname_of(p)); photo_open(p); });
+    else if (act == 2) { player_pic(1); back(); }
+    else if (act == 3) { Picture a; if (avatar_load(pick, a)) { player_pic(2, &a); back(); } else message("This picture cannot be read", "Add your firmware again in Settings, then try once more."); }
+    else if (back_pressed()) back();
+    hints({{"A", "Choose"}, {"B", "Back"}});
+}
+static void screen_photo_cut() {   // no list here: the controller moves the photo itself
+    topbar("Place your photo");
+    ImGuiIO &io = ImGui::GetIO(); ImVec2 ds = io.DisplaySize, o = ImGui::GetWindowPos(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 a(o.x + px(56), o.y + px(124)), b(o.x + ds.x - px(56), o.y + ds.y - px(112)), c((a.x + b.x) / 2, (a.y + b.y) / 2); float r = std::min((b.y - a.y) / 2 - px(36), px(400));
+    float minside = (float)std::min(g_cut.w, g_cut.h); auto side = [&] { return minside / g_cut_zoom; };
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::SetCursorScreenPos(a); ImGui::SetNextItemAllowOverlap(); ImGui::InvisibleButton("photo", ImVec2(b.x - a.x, b.y - a.y));
+    float dx = 0, dy = 0, dz = 0, dt = std::min(io.DeltaTime, 0.05f); auto down = [](ImGuiKey k) { return ImGui::GetKeyData(k)->AnalogValue > 0 || ImGui::IsKeyDown(k) ? std::max(ImGui::GetKeyData(k)->AnalogValue, ImGui::IsKeyDown(k) ? 0.35f : 0.f) : 0.f; };
+    if (!g_message_open) {
+        dx = std::max({down(ImGuiKey_GamepadDpadRight), down(ImGuiKey_GamepadLStickRight), down(ImGuiKey_GamepadRStickRight), down(ImGuiKey_RightArrow)}) - std::max({down(ImGuiKey_GamepadDpadLeft), down(ImGuiKey_GamepadLStickLeft), down(ImGuiKey_GamepadRStickLeft), down(ImGuiKey_LeftArrow)});
+        dy = std::max({down(ImGuiKey_GamepadDpadDown), down(ImGuiKey_GamepadLStickDown), down(ImGuiKey_GamepadRStickDown), down(ImGuiKey_DownArrow)}) - std::max({down(ImGuiKey_GamepadDpadUp), down(ImGuiKey_GamepadLStickUp), down(ImGuiKey_GamepadRStickUp), down(ImGuiKey_UpArrow)});
+        dz = std::max({down(ImGuiKey_GamepadR1), down(ImGuiKey_GamepadR2), down(ImGuiKey_PageUp)}) - std::max({down(ImGuiKey_GamepadL1), down(ImGuiKey_GamepadL2), down(ImGuiKey_PageDown)});
+    }
+    g_cut_x += dx * dt * side() * 0.7f; g_cut_y += dy * dt * side() * 0.7f; g_cut_zoom *= std::exp(dz * dt * 1.6f);
+    if (ImGui::IsItemActive()) { g_cut_x -= io.MouseDelta.x * side() / (2 * r); g_cut_y -= io.MouseDelta.y * side() / (2 * r); }
+    if (ImGui::IsItemHovered() && io.MouseWheel) g_cut_zoom *= std::exp(io.MouseWheel * 0.12f);
+    auto keep = [&] { g_cut_zoom = std::clamp(g_cut_zoom, 1.f, 8.f); float sd = side(); g_cut_x = std::clamp(g_cut_x, sd / 2, g_cut.w - sd / 2); g_cut_y = std::clamp(g_cut_y, sd / 2, g_cut.h - sd / 2); };
+    keep();
+    // the whole photo, dark, and over it the part that is taken, in its disc on the player's colour
+    { float sd = side(), k = 2 * r / sd; ImVec2 p0(c.x - g_cut_x * k, c.y - g_cut_y * k), p1(p0.x + g_cut.w * k, p0.y + g_cut.h * k); ImTextureID t = (ImTextureID)(intptr_t)g_cut_tex;
+      dl->AddRectFilled(a, b, C_PANEL, px(24)); dl->PushClipRect(a, b, true); if (g_cut_tex) dl->AddImage(t, p0, p1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 70)); dl->PopClipRect();
+      dl->AddRect(ImVec2(a.x - px(12), a.y - px(12)), ImVec2(b.x + px(12), b.y + px(12)), C_BG, px(34), 0, px(24));
+      dl->AddCircleFilled(c, r, player_colour(g_pl_colour), 128);
+      if (g_cut_tex) dl->AddImageRounded(t, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ImVec2((g_cut_x - sd / 2) / g_cut.w, (g_cut_y - sd / 2) / g_cut.h), ImVec2((g_cut_x + sd / 2) / g_cut.w, (g_cut_y + sd / 2) / g_cut.h), IM_COL32_WHITE, r);
+      dl->AddCircle(c, r + px(4), IM_COL32(255, 255, 255, 230), 128, px(5)); }
+    float bs = px(76), by = c.y - bs / 2;   // for touch
+    ImGui::PushFont(F_DISP, px(38)); ImGui::PushStyleColor(ImGuiCol_Button, v4(alpha(C_CARD_HI, 0.92f)));
+    ImGui::SetCursorScreenPos(ImVec2(c.x - r - px(60) - bs, by)); if (ImGui::Button("\u2212##out", ImVec2(bs, bs))) g_cut_zoom /= 1.2f;
+    ImGui::SetCursorScreenPos(ImVec2(c.x + r + px(60), by)); if (ImGui::Button("+##in", ImVec2(bs, bs))) g_cut_zoom *= 1.2f;
+    ImGui::PopStyleColor(); ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(b.x - px(36 + 260), b.y - px(36 + 68))); bool use = big_button("Use photo", px(260), true);
+    ImGui::PopItemFlag();
+    keep(); float sd = side();
+    if (use || pad_pressed(ImGuiKey_GamepadFaceDown) || pad_pressed(ImGuiKey_Enter)) { Picture q = picture_cut(g_cut, g_cut_x - sd / 2, g_cut_y - sd / 2, sd, PICTURE_SIZE); player_pic(2, &q); back(); back(); }
+    else if (back_pressed()) back();
+    hints({{"A", "Use photo"}, {"L", "Smaller"}, {"R", "Larger"}, {"B", "Back"}});
+}
 static void screen_player_edit() {
     topbar(g_pl_new ? "New player" : "Edit player");
     float w = page_begin("player", 150);
@@ -1843,11 +1953,15 @@ static void screen_player_edit() {
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), C_CARD, px(24));
     ImU32 col = player_colour(g_pl_colour); std::string shown = player_clean(g_pl_name);
     dl->AddRectFilled(p, ImVec2(p.x + side, p.y + h), alpha(col, 0.12f), px(24), ImDrawFlags_RoundCornersLeft);
-    ImVec2 c(p.x + side / 2, p.y + h * 0.42f); dl->AddCircle(c, px(134), alpha(col, 0.45f), 96, px(4)); draw_player(dl, c, px(120), shown, g_pl_colour);
-    text_mid(dl, F_SEMI, 34, ImVec2(c.x, p.y + h * 0.73f), C_TEXT, fit_text(F_SEMI, 34, shown.empty() ? "?" : shown, side - px(40)));
+    ImVec2 c(p.x + side / 2, p.y + px(190)); dl->AddCircle(c, px(134), alpha(col, 0.45f), 96, px(4)); draw_player(dl, c, px(120), shown, g_pl_colour, g_pl_pic == 2 ? &g_pl_face : g_pl_pic == 0 ? player_face(g_pl_was) : nullptr);
+    text_mid(dl, F_SEMI, 34, ImVec2(c.x, p.y + px(342)), C_TEXT, fit_text(F_SEMI, 34, shown.empty() ? "?" : shown, side - px(40)));
     float x = side + px(44), iw = w - x - px(44); ImVec2 at = ImGui::GetCursorPos();
     auto head = [&](const char *t) { ImGui::SetCursorPosX(at.x + x); ImGui::PushFont(F_SEMI, px(22)); ImGui::TextColored(v4(C_ACCENT_SOFT), "%s", t); ImGui::PopFont(); ImGui::SetCursorPosX(at.x + x); };
-    ImGui::SetCursorPosY(at.y + px(40));
+    ImGui::SetCursorPos(ImVec2(at.x + px(40), at.y + h - px(68 + 40)));
+    ImGui::PushStyleColor(ImGuiCol_Button, v4(alpha(col, 0.28f))); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, v4(alpha(col, 0.42f)));
+    if (big_button("Change picture", side - px(80))) { go(Screen::Pictures); g_focus_first = true; }
+    ImGui::PopStyleColor(2);
+    ImGui::SetCursorPos(ImVec2(at.x, at.y + px(40)));
     head("Name");
     ImGui::PushStyleColor(ImGuiCol_FrameBg, v4(C_BG)); ImGui::PushFont(F_REG, px(28)); ImGui::SetNextItemWidth(iw); ImGui::InputTextWithHint("##plname", "Name", g_pl_name, sizeof g_pl_name); ImGui::PopFont(); ImGui::PopStyleColor();
     ImGui::SetCursorPosX(at.x + x); ImGui::PushFont(F_REG, px(20)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::PushTextWrapPos(at.x + x + iw);
@@ -1869,6 +1983,10 @@ static void screen_player_edit() {
     if (big_button(g_pl_new ? "Add player" : "Save", bw, true)) {
         std::string why; leave = g_pl_new ? player_add(g_pl_name, why, g_pl_colour) : player_edit(g_pl_id, g_pl_name, g_pl_colour, why);
         if (!leave) message("Not saved", why);
+        else if (g_pl_pic) {
+            std::string id = g_pl_new ? players().back().id : g_pl_id, f = g_pl_pic == 2 ? picture_keep(g_pl_photo) : "";
+            if ((g_pl_pic == 2 && f.empty()) || !player_picture(id, f)) { picture_drop(f); message("The picture was not saved", "It could not be written to " + P.data + "."); }
+        }
     }
     focus_here();
     if (!g_pl_new && !g_pl_id.empty()) {
@@ -2021,6 +2139,8 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "who")) { g_who_game = LIB.games[0].name; go(Screen::Who); }
         if (sc && !strcmp(sc, "players")) go(Screen::Players);
         if (sc && !strcmp(sc, "player")) { auto v = players(); player_open(&v.back(), (int)v.size()); }
+        if (sc && !strcmp(sc, "pictures")) { auto v = players(); go(Screen::Players); player_open(&v.back(), (int)v.size()); go(Screen::Pictures); }
+        if (sc && !strcmp(sc, "photo") && getenv("PNL_DEMO_PHOTO")) { auto v = players(); player_open(&v.back(), (int)v.size()); go(Screen::Pictures); photo_open(getenv("PNL_DEMO_PHOTO")); }
         if (sc && !strcmp(sc, "miis")) go(Screen::Miis);
         if (sc && !strcmp(sc, "miiedit")) { g_miis = mii_load(); g_miis_loaded = true; if (g_miis.empty()) { g_miis.push_back(mii_default(0, "Christian")); g_miis.push_back(mii_random("Rex")); } g_mii_at = 0;
                                             mii_edit_open(0, g_miis[0]);
@@ -2100,6 +2220,8 @@ int main(int argc, char **argv) {
         case Screen::Who: screen_who(); break;
         case Screen::Players: screen_players(); break;
         case Screen::PlayerEdit: screen_player_edit(); break;
+        case Screen::Pictures: screen_pictures(); break;
+        case Screen::PhotoCut: screen_photo_cut(); break;
         }
         // A removed item falls back to the page default on the next frame.
         restore_id = 0;
@@ -2125,6 +2247,8 @@ int main(int argc, char **argv) {
             quit = true;
         }
         SDL_RenderPresent(R);
+        for (auto *t : g_tex_gone) SDL_DestroyTexture(t);
+        g_tex_gone.clear();
         if (g_launch_go || g_launch_end) quit = true;
     }
     if (g_job && g_job->running) g_job->cancel();

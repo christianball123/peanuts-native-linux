@@ -207,7 +207,8 @@ bool save_exists(const std::string &tid);
 // Each has saves and save backups of their own. The first is the one every earlier version had: id "", its saves stay where they were (<data>/saves), and it cannot be
 // removed. Another's are in <data>/profiles/<id>/. Kept in <data>/profiles.tsv
 const int PLAYERS_MAX = 8;   // as on a console; also how many colours there are
-struct Player { std::string id, name; int colour = 0; std::string label() const { return name.empty() ? "Player 1" : name; } };
+struct Player { std::string id, name; int colour = 0; std::string picture;   // a file of <data>/profiles/pictures, "" for the initial
+                 std::string label() const { return name.empty() ? "Player 1" : name; } };
 std::vector<Player> players();                       // never empty
 Player player_now();                                 // who games start as: --profile's, else the last one picked
 bool player_pick(const std::string &id);             // the one games start as from now on
@@ -216,6 +217,19 @@ std::string player_clean(const std::string &name);   // as a console keeps it: o
 bool player_add(const std::string &name, std::string &why, int colour = -1);   // -1: one nobody has
 bool player_edit(const std::string &id, const std::string &name, int colour, std::string &why);
 int player_free_colour();
+bool player_picture(const std::string &id, const std::string &file);   // file: picture_keep's, "" for none; the one before goes
+// ---------- pictures (pictures.cpp) ----------
+const int PICTURE_SIZE = 256;   // a console's
+struct Picture { int w = 0, h = 0; std::vector<uint8_t> rgba; };
+uint32_t player_rgb(int colour);
+std::string player_picture_path(const Player &p);
+std::vector<std::string> avatar_names();             // the console's own pictures, from the firmware; empty when none was read
+bool avatar_load(const std::string &name, Picture &out);
+bool photo_load(const std::string &path, Picture &out, std::string &why);
+Picture picture_cut(const Picture &a, float x, float y, float side, int n);
+bool picture_read(const std::string &path, Picture &out);
+std::string picture_keep(const Picture &p); void picture_drop(const std::string &name);
+std::string player_image_dir(const Player &p, const char *uid);   // DM_USER_IMAGES
 bool player_remove(const std::string &id, std::string &kept);   // kept: where their saves were put (they are never deleted)
 std::string player_data();                           // the folder that holds the current player's saves/ and save-backups/
 bool player_ask();                                   // whether to ask "Who's playing?" before a game

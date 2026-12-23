@@ -951,19 +951,20 @@ static void aw_layer_start(pid_t pid, const Game &g) {
 // ---------- players (core.hpp) ----------
 static std::string g_player_forced; static bool g_player_is_forced = false;
 std::vector<Player> players() {
-    std::vector<Player> r = {{"", "", 0}};
+    std::vector<Player> r = {{"", "", 0, ""}};
     for (auto &l : split(read_file(P.data + "/profiles.tsv"), '\n')) {
-        auto f = split(l, '\t'); if (f.size() < 2) continue;   // id, name, colour
+        auto f = split(l, '\t'); if (f.size() < 2) continue;   // id, name, colour, picture
+        std::string pic = f.size() > 3 && f[3].find('/') == std::string::npos && f[3][0] != '.' ? f[3] : "";
         std::string id = f[0], name = player_clean(f[1]); int col = f.size() > 2 ? (atoi(f[2].c_str()) % PLAYERS_MAX + PLAYERS_MAX) % PLAYERS_MAX : (int)r.size() % PLAYERS_MAX;
-        if (id.empty()) { r[0].name = name; r[0].colour = f.size() > 2 ? col : 0; continue; }
+        if (id.empty()) { r[0].name = name; r[0].colour = f.size() > 2 ? col : 0; r[0].picture = pic; continue; }
         if (id.find('/') != std::string::npos || id[0] == '.' || name.empty()) continue;
         bool dup = false; for (auto &p : r) dup |= p.id == id;
-        if (!dup && (int)r.size() < PLAYERS_MAX) r.push_back({id, name, col});
+        if (!dup && (int)r.size() < PLAYERS_MAX) r.push_back({id, name, col, pic});
     }
     return r;
 }
 static bool players_write(const std::vector<Player> &v) {
-    std::string s; for (auto &p : v) s += p.id + "\t" + p.name + "\t" + std::to_string(p.colour) + "\n";
+    std::string s; for (auto &p : v) s += p.id + "\t" + p.name + "\t" + std::to_string(p.colour) + "\t" + p.picture + "\n";
     std::string f = P.data + "/profiles.tsv";   // whole or not at all: a cut list would hide someone's saves
     return write_file(f + ".new", s) && read_file(f + ".new") == s && rename((f + ".new").c_str(), f.c_str()) == 0;
 }
@@ -1001,11 +1002,11 @@ bool player_add(const std::string &name, std::string &why, int colour) {
     if (!player_name_ok(v, "\n", n, why)) return false;
     std::string base; for (char c : lower(n)) if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) base += c; else if (!base.empty() && base.back() != '-') base += '-';
     while (!base.empty() && base.back() == '-') base.pop_back();
-    if (base.empty() || base == "removed") base = "player";
+    if (base.empty() || base == "removed" || base == "pictures" || base == "image") base = "player";
     std::string id = base;   // a folder nobody has, whatever is in there already
     auto taken = [&](const std::string &x) { for (auto &p : v) if (p.id == x) return true; return is_dir(P.data + "/profiles/" + x); };
     for (int i = 2; taken(id); i++) id = base + "-" + std::to_string(i);
-    v.push_back({id, n, colour < 0 ? player_free_colour() : colour % PLAYERS_MAX});
+    v.push_back({id, n, colour < 0 ? player_free_colour() : colour % PLAYERS_MAX, ""});
     if (!mkdirs(P.data + "/profiles/" + id + "/saves") || !players_write(v)) { why = "The player could not be written to " + P.data + "."; return false; }
     return true;
 }
@@ -1016,6 +1017,13 @@ bool player_edit(const std::string &id, const std::string &name, int colour, std
     if (!players_write(v)) { why = "The change could not be written to " + P.data + "."; return false; }
     return true;
 }
+bool player_picture(const std::string &id, const std::string &file) {
+    auto v = players(); std::string old; bool any = false;
+    for (auto &p : v) if (p.id == id) { old = p.picture; p.picture = file; any = true; }
+    if (!any || !players_write(v)) return false;
+    if (old != file) picture_drop(old);
+    return true;
+}
 bool player_remove(const std::string &id, std::string &kept) {
     if (id.empty()) return false;
     auto v = players(), w = v; w.erase(std::remove_if(w.begin(), w.end(), [&](const Player &p) { return p.id == id; }), w.end());
@@ -1023,6 +1031,7 @@ bool player_remove(const std::string &id, std::string &kept) {
     std::string from = P.data + "/profiles/" + id; kept = P.data + "/profiles/removed/" + id + "-" + now_stamp();
     if (is_dir(from)) { mkdirs(P.data + "/profiles/removed"); if (rename(from.c_str(), kept.c_str())) return false; } else kept.clear();
     if (!players_write(w)) { if (!kept.empty()) rename(kept.c_str(), from.c_str()); return false; }
+    for (auto &p : v) if (p.id == id) picture_drop(p.picture);
     if (C.get("player", "") == id) C.set("player", "");
     return true;
 }
@@ -1031,9 +1040,12 @@ bool player_ask() { return !g_player_is_forced && C.get("player_ask", "1") == "1
 // The name games show for the player (nn::account's nickname). One user only, the host's fixed one, whoever plays: each player's save folder is a console of its own to the
 // game, so what a game keeps for the whole console (Animal Crossing's island, Mario Kart 8's common save) is each player's own too. Nobody named: "Player", as before
 static void player_env(std::vector<std::string> &env) {
-    Player p = player_now(); if (p.name.empty() && p.id.empty()) return;
+    static const char *const UID = "78626c000000000153574e4154495645";   // the host's fixed user (hle_account.c k_uid)
+    Player p = player_now();
+    if (std::string d = player_image_dir(p, UID); !d.empty()) env.push_back("DM_USER_IMAGES=" + d);
+    if (p.name.empty() && p.id.empty()) return;
     std::string n; char b[4]; for (unsigned char c : p.name) if (isalnum(c)) n += (char)c; else { snprintf(b, sizeof b, "%%%02X", c); n += b; }
-    env.push_back("DM_USERS=78626c000000000153574e4154495645:" + n);
+    env.push_back(std::string("DM_USERS=") + UID + ":" + n);
 }
 
 static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &error) {
