@@ -6,6 +6,7 @@
 #   - a picture's textures were unpacked again whenever more than three archives were in use: up to 24 archives (192 MB) and 192 MB of pictures stay
 #   - four drawing threads instead of two
 #   - the compiler rounds with one instruction in place of a call (-fno-math-errno, for these files)
+#   - the stage script it looks for in every stage is looked for a slice of the heap a tick, not all 4 GiB every tick
 #   - a picture that took 250 ms or more is named in the log (the first 60)
 #   patch_kirby.py <eden-duo-companions checkout>
 # Each part goes in on its own; one whose place the companion changed is left out.
@@ -96,6 +97,48 @@ PARTS = [
 ''')]),
  ('decoded pictures kept', 'kirby_assets.h', [('image_budget = 64 * 1024 * 1024', 'image_budget = 192 * 1024 * 1024')]),
  ('four drawing threads', '01006B601380E000.cpp', [('    std::array<std::thread, 2> files_workers;\n', '    std::array<std::thread, 4> files_workers;\n')]),
+ ('the stage script looked for a slice at a time', '01006B601380E000.cpp', [(
+'''    // all or nothing: every word must read as expected before any is written
+    bool BasilPatch(''',
+'''    // Peanuts Native for Linux (ci/edc/patch_kirby.py): the same search in slices, for the caller that asks every tick of a stage. While the
+    // file was not found each tick walked the heap's whole 4 GiB region: 150 ms a tick, the page at 6 a second (log 72d983f2)
+    u64 step_cursor{}, step_retry{}, step_pages{};
+    int step_passes{};
+    bool FindStepFileSlice(const EdenDsmodHostApi& host, u64 tick) {
+        if (StepFileValid(host, step_file))
+            return true;
+        step_file = 0;
+        if (tick < step_retry)
+            return false;
+        const u64 begin = host.get_heap_begin(host.userdata) & ~u64{0xFFF}, end = host.get_heap_end(host.userdata);
+        if (step_cursor < begin || step_cursor >= end)
+            step_cursor = begin, step_pages = 0;
+        for (int n = 0; n < 4096 && step_cursor < end; ++n, step_cursor += 0x1000) {
+            const u8* p = host.get_read_pointer(host.userdata, step_cursor, sizeof StepHeader);
+            if (!p)
+                continue;
+            ++step_pages;
+            if (std::memcmp(p, StepHeader, sizeof StepHeader) == 0) {
+                step_file = step_cursor;
+                break;
+            }
+        }
+        if (!step_file && step_cursor < end)
+            return false;
+        if (++step_passes <= 4 && host.log)
+            host.log(host.userdata, EDEN_DSMOD_LOG_INFO,
+                     ("Kirby DSMod stage script " + (step_file ? "at " + KirbyHex(step_file) : std::string{"not found"}) + " after " +
+                      std::to_string(step_pages) + " readable pages").c_str());
+        step_cursor = 0;
+        if (!step_file)
+            step_retry = tick + 600;
+        return step_file != 0;
+    }
+
+    // all or nothing: every word must read as expected before any is written
+    bool BasilPatch('''), (
+'(smoke_easy_type && SmokeReady(host)) || !FindStepFile(host))',
+'(smoke_easy_type && SmokeReady(host)) || !FindStepFileSlice(host, smoke_tick))')]),
  ('slow pictures named in the log', '01006B601380E000.cpp', [(
 '''            std::scoped_lock lock{files_mutex};
             files_cache[key] = image ? std::make_shared<const KirbyAssets::Image>(std::move(*image)) : nullptr;

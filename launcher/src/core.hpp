@@ -97,6 +97,9 @@ std::shared_ptr<Job> start_job(const std::string &title, const std::string &log_
 // One process as a job step: its output goes to the job (and its log), a line filter may set the progress
 int job_run(Job &j, const std::vector<std::string> &argv, const std::vector<std::string> &env, std::function<void(Job &, const std::string &)> on_line = nullptr);
 
+// Finish each frame first (PNL_ACQUIRE_STRICT) when the player has not set it. Off for Kirby's Return to Dream Land Deluxe: two window images, the wait took 13 ms of nearly
+// every frame (39 fps where it ran at 50 to 60, log 72d983f2), and its runs without it had no broken command record
+inline const char *strict_default(const std::string &tid) { return tid == "01006B601380E000" ? "0" : "1"; }
 // ---------- The supported games (catalog.tsv, made from peanuts/games.json) ----------
 // provisional: an experimental profile made on this handheld (Try it anyway: pnl_tool.py new-profile into provisional_dir()), not one Peanuts Native ships
 struct CatalogEntry { std::string tid, name; std::vector<std::pair<std::string, uint32_t>> builds; bool companion = false, provisional = false, s2 = false, unlisted = false; };   // unlisted: a profile Peanuts Native has but does not list as released yet; s2: a Switch 2 game, built and played with Cherry Native's engine

@@ -1225,7 +1225,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // Every game: an acquired window image means the frame presented after it is done on the GPU, as on the Switch (scripts/patch_upstream.py PNL_ACQUIRE_STRICT). Without it
     // Xenoverse 2 and Mystery Dungeon DX wrote over command lists still being read, and their models burst. With three window images the frame waited for is two back, done by
     // then as a rule; with two it is the last one, which can cost a heavy 60 fps game speed: Game settings › Finish each frame first turns it off for a game
-    if (!aw && C.game(g.tid, "acquire_strict", "1") == "1") env.push_back("PNL_ACQUIRE_STRICT=1");
+    // (strict_default: off for the games it slowed that never burst without it)
+    if (!aw && C.game(g.tid, "acquire_strict", strict_default(g.tid)) == "1") env.push_back("PNL_ACQUIRE_STRICT=1");
     // New Super Mario Bros. U Deluxe and Pikmin 3 Deluxe (32-bit games): what 3decker-NX's profiles recommend. Turnip tore the corners of buttons and dialogs without the
     // first; New Super Mario Bros. U Deluxe closed on less than its full memory without the second (it does nothing where the memory is there)
     if (g.tid == "0100EA80032EA000" || g.tid == "0100F4C009322000") env.push_back("IR3_SHADER_DEBUG=noearlypreamble");
