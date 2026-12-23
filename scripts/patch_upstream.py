@@ -928,6 +928,25 @@ EDITS += [
      '            VRED("command record of size %u at %p (op %u): the list is cut here (depth %d, frame %llu, fences done %llu / handed out %llu; now there: %016llx %016llx %016llx %016llx %016llx %016llx)", h.size, (const void *)p, h.op, depth,\n'
      '                 (unsigned long long)g_frame, (unsigned long long)vka_done(), (unsigned long long)vka_fence_last(), (unsigned long long)w_[0], (unsigned long long)w_[1], (unsigned long long)w_[2], (unsigned long long)w_[3], (unsigned long long)w_[4], (unsigned long long)w_[5]);\n'
      '            return 0; }\n'),
+    # Try it anyway for a game whose files are Oodle-compressed (Bayonetta Origins' .pkz archives): there is no shader_map.tsv to check the bundled ooz decoder against
+    # while the profile is being made (pnl_tool.py new-profile), and no other decoder here, so its output is taken; the mark file says it was used, and the pack's own
+    # split then decodes with it too. A shader decoded wrongly has another key than the game asks for and is not drawn, as one that is missing
+    ('dm/gfx/tools/ooz_split.py',
+     '    if not os.path.isfile(profile_map):\n',
+     '    pnl_new = os.environ.get(\'PNL_OOZ_NEW_PROFILE\', \'\')   # PNL (scripts/patch_upstream.py): the mark file of a profile being made\n'
+     '    if not os.path.isfile(profile_map) and not pnl_new:\n'),
+    ('dm/gfx/tools/ooz_split.py',
+     "    marks = [_RUN] + (",
+     "    marks = [_RUN] + ([pnl_new] if pnl_new else []) + ("),
+    ('scripts/pack_android.py',
+     '    if lost or more:\n        eg = lambda ks:',
+     '    if lost or (more and not os.environ.get(\'PNL_NEW_PROFILE\')):   # PNL: a provisional profile\'s own tables came from the same decoder\n        eg = lambda ks:'),
+    ('peanuts/scripts/peanuts_build.py',
+     "    if 'DM_UE_DECODE' in pc:   # the folder",
+     "    pnl_ooz = REPO / 'peanuts/.build/ooz/unoodle'\n"
+     "    if os.environ.get('PNL_NEW_PROFILE') and app and 'DM_OODLE_OOZ' not in pc and not os.environ.get('DM_OODLE_OOZ') and pnl_ooz.is_file() and (Path(os.environ['PNL_NEW_PROFILE']) / app / 'oodle.used').is_file():\n"
+     "        pc['DM_OODLE_OOZ'] = str(pnl_ooz)   # PNL: the profile's shaders came through the bundled Oodle decoder, so the pack's split takes it too\n"
+     "    if 'DM_UE_DECODE' in pc:   # the folder"),
 ]
 
 def online_rooms(root):

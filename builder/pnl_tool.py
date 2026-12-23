@@ -1079,10 +1079,16 @@ def new_profile(nup_path, tid, out_root, name=''):
         env.pop('DM_SPLIT_TARGETED', None)
         if saved: env['DM_NVN_SHDUMP_DIR'] = str(shd)
         else: env.pop('DM_NVN_SHDUMP_DIR', None)
+        # Oodle-compressed game files (Bayonetta Origins' .pkz): decoded with the bundled open-source ooz worker, which touches the mark file when it is used
+        ooz, mark = ENGINE / 'peanuts/.build/ooz/unoodle', out / 'oodle.used'
+        mark.unlink(missing_ok=True)
+        if 'DM_OODLE_OOZ' not in env and ooz.is_file(): env['DM_OODLE_OOZ'] = str(ooz)
+        env['PNL_OOZ_NEW_PROFILE'] = str(mark)
         print('shaders: the full split of every RomFS file (a few minutes to an hour for a big game)', flush=True)
         r = subprocess.run([sys.executable, str(ENGINE / 'dm/gfx/tools/shader_split.py'), str(rom), str(exefs / 'main'), str(work / 'pkg'),
                             *[str(work / f) for f in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')], *(['\x1f'.join(aoc)] if aoc else [])], env=env)
         if r.returncode: fail(f'the shader split stopped (exit code {r.returncode})')
+        if mark.is_file(): print('shaders: some of the game\'s files are Oodle-compressed: decoded with the bundled Oodle decoder', flush=True)
         rows = sum(1 for l in (work / 'shader_map.tsv').read_text(encoding='utf-8', errors='replace').splitlines() if l.split('\t')[0].endswith('.bin'))
         for f in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv', 'shader_files.tsv'):
             if (work / f).is_file(): shutil.copyfile(work / f, out / f)
