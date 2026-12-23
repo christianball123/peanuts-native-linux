@@ -25,7 +25,7 @@
 namespace pn {
 
 // This port's app on Rustendo (its Dashboard › Developer apps). Public, not a secret: an app that signs in with PKCE has none. Empty: Settings asks for one
-static const char *const APP_ID = "";
+static const char *const APP_ID = "764dd1f6afb0a112";
 static const char *const SCOPES = "identity presence game";
 
 static std::string server() {   // another server: rustendo_server=https://... in settings.ini (a self-hosted Rustendo)
