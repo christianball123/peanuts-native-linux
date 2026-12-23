@@ -29,7 +29,7 @@ and both go back to normal when the game ends. On by default; per game in Game s
 run `sudo sh ~/.local/share/peanuts-native/install-max-clocks.sh` once in Konsole in Desktop Mode.
 
 **Bottom screen (Eden Duo companions):** games with an Eden Duo companion show it on the Thor's bottom screen, with touch, while the game
-plays on the top screen — the same pages as Eden Duo. 24 companions come with the AppImage (Persona 5 Royal, Mario Odyssey, Mario Wonder,
+plays on the top screen — the same pages as Eden Duo. About 60 companions come with the AppImage, every one eden-duo-companions has that needs no pictures made from a dump (Breath of the Wild, Diablo III, Final Fantasy I to VI, Persona 5 Royal, Mario Odyssey, Mario Wonder,
 Mario Kart 8 Deluxe, Metroid Dread, Pokémon Legends Z-A, Sword/Shield, Brilliant Diamond/Shining Pearl, Animal Crossing, Fire Emblem Three Houses,
 Echoes of Wisdom, Persona 3 Portable, Link's Awakening, Cult of the Lamb and more); the game's page says when one is there. In Game Mode the window goes through ArmadaOS's
 `armada-run-bottom` onto the bottom screen and claims it above ArmadaLive (as the Thor builds of Eden Duo do); in Desktop Mode it opens

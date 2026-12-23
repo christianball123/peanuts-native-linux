@@ -137,6 +137,7 @@ python3 "$HERE/ci/edc/patch_ffr_minimap.py" "$W/edc"   # FINAL FANTASY RESONANCE
 python3 "$HERE/ci/edc/patch_kirby.py" "$W/edc"          # Kirby's Return to Dream Land Deluxe: the page's pictures drawn faster
 python3 "$HERE/ci/edc/patch_echoes.py" "$W/edc"         # Echoes of Wisdom: the tabs work whenever they are shown
 EDC=$(cd "$W/edc" && git rev-parse HEAD)
+sed -i 's/;-Werror\b//g; s/-Werror;//g; s/ -Werror\b//g' "$W/edc/native/modules/CMakeLists.txt"   # another compiler's warnings are no reason to leave a companion out (FANTASY LIFE i)
 [ -d "$W/eden" ] || git clone -q --depth 1 https://github.com/igawa6/eden-duo.git "$W/eden"
 C=$W/eden/.cache/cpm; mkdir -p "$C/fmt" "$C/nlohmann_json" "$C/zstd" "$C/lz4"
 [ -d "$C/fmt/12.1.0" ] || git clone -q --depth 1 --branch 12.1.0 https://github.com/fmtlib/fmt.git "$C/fmt/12.1.0"
@@ -148,6 +149,7 @@ CC=gcc CXX=g++ cmake -S "$W/edc/native/modules" -B "$W/dsm" -G Ninja -DCMAKE_BUI
   -DEDEN_SOURCE_ROOT="$W/eden" -DCMAKE_C_FLAGS="-ffile-prefix-map=$W/=/src/" -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$W/=/src/" >/dev/null
 T=$(ninja -C "$W/dsm" -t targets all | grep -o "^dsmod-[a-z0-9-]*:" | sort -u | tr -d ':' | grep -v -- "-tool$\|-lib$" | tr '\n' ' ')
 ninja -C "$W/dsm" -k 0 $T || echo "(some companion modules did not build; their packages are left out)"
+bash "$HERE/ci/edc/build_extra.sh" "$W/edc" "$W/eden" "$W/dsm"   # the companions with build scripts of their own (FINAL FANTASY I to V, Sea of Stars, Star Ocean, Belmont's Curse)
 rm -rf "$W/companions"
 USER=x LOGNAME=x STRIP=strip python3 -I "$HERE/scripts/build_companions.py" "$W/edc" "$W/dsm" "$W/companions" | tee "$W/companions.txt"
 

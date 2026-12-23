@@ -1084,7 +1084,8 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     // The bottom screen: the same companion package Peanuts uses (Game settings › Companion package; converted Android modules run on libpnl_bionic.so, which
     // LD_LIBRARY_PATH below finds), put in place as for Peanuts and shown by Asterwake on the Thor's lower panel (linux/host/companion_panel.c: Gamescope's lease)
     { bool on = C.game(g.tid, "bottom_screen", "1") == "1"; std::string why;
-      if (on && companion_install(g, &why)) { env.push_back("NX_COMPANION=" + g.build_dir + "/" + g.tid + "-work/peanuts/DualScreen-" + g.tid); env.push_back("NX_COMPANION_PANEL=auto"); }
+      if (on && companion_install(g, &why)) { env.push_back("NX_COMPANION=" + g.build_dir + "/" + g.tid + "-work/peanuts/DualScreen-" + g.tid); env.push_back("NX_COMPANION_PANEL=auto"); 
+          if (C.get("bottom_stats", "1") == "1") env.push_back("PNL_BOTTOM_STATS=1"); }   // (the stats page when it does not load)
       else if (on && C.get("bottom_stats", "1") == "1") { env.push_back("PNL_BOTTOM_STATS=1"); env.push_back("NX_COMPANION_PANEL=auto"); }   // no companion: the stats page there, as on Peanuts (ci/aw/pnl_aw_stats.c)
       else { env.push_back("NX_COMPANION_PANEL=0"); if (on) fprintf(stderr, "[launcher] %s: no companion on Asterwake: %s\n", g.tid.c_str(), why.c_str()); } }
     // Shaders while it plays: the run-time layer (aw_layer_start builds what the host asks for), and the shaders it lacked saved for the next build (aw_dump_dir)
@@ -1181,8 +1182,10 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     { std::string ov; for (auto &m : mods_of(g.tid)) if (m.enabled && m.romfs && m.dir.find(':') == std::string::npos) ov += (ov.empty() ? "" : ":") + m.dir + "/romfs";
       if (!ov.empty()) env.push_back("DM_ROMFS_OVERLAY=" + ov); }
     // the bottom screen: the game's companion package in place, or off
-    if (C.game(g.tid, "bottom_screen", "1") == "1" && companion_install(g)) env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log");
-    else {
+    if (C.game(g.tid, "bottom_screen", "1") == "1" && companion_install(g)) {
+        env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log");
+        if (C.get("bottom_stats", "1") == "1") env.push_back("PNL_BOTTOM_STATS=1");   // a companion that does not load: the stats page in its place, not an empty screen
+    } else {
         env.push_back("PN_COMPANION=off");
         // no companion: the stats page there instead (Settings > Bottom screen stats; the game's own Bottom screen switch off leaves the screen alone)
         if (C.game(g.tid, "bottom_screen", "1") == "1" && C.get("bottom_stats", "1") == "1") {

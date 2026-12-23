@@ -41,6 +41,7 @@ int nxhost_peanuts_haptic(float *amplitude, int *ms, int *respect_system, int *k
 
 void pnl_pad_pulse(float amplitude, int ms);   /* pnl_run.c */
 int pnl_stats_init(void);                      /* pnl_stats.c */
+int pn_ft_read(float *out_ms, int n);          /* dm/peanuts/peanuts_frametime.c: the game's newest frame times */
 void pnl_stats_draw(uint32_t *px, int w, int h);
 void pnl_stats_touch(void);
 
@@ -129,17 +130,24 @@ static pid_t spawn_helper(int *via_armada) {
 static void *companion_thread(void *arg) {
     (void)arg;
     /* 1. Wait for the host to decide whether this title has a companion package. */
-    int st = 0;
-    long long t0 = now_ms();
+    /* A 32-bit game (dm/host/a32) has no 64-bit main module, so the runtime never starts and never answers: Luigi's Mansion 2 HD's bottom screen stayed empty.
+     * Its frames tell that it runs: with companions off (none installed) the answer is known at the first ones, and one that is installed cannot load without the
+     * runtime: 90 s of play with no answer (a pack's main.orig.bin being made holds the runtime up to 60) */
+    int st = 0; float ft[2];
+    const char *pc = getenv("PN_COMPANION"); int none = pc && !strcmp(pc, "off");
+    long long t0 = now_ms(), t_frames = 0;
     while (!atomic_load(&g_stop)) {
         st = nxhost_peanuts_rt_state();
         if (st != 0) break;
-        if (now_ms() - t0 > 10 * 60 * 1000) { NOTE("no answer from the companion runtime"); return NULL; }
+        if (!t_frames && pn_ft_read(ft, 2) == 2) t_frames = now_ms();
+        if (t_frames && now_ms() - t_frames > (none ? 1000 : 90 * 1000)) { NOTE("the companion runtime did not start for this game (a 32-bit game has none)"); st = none ? 2 : 3; break; }
+        if (now_ms() - t0 > 10 * 60 * 1000) { NOTE("no answer from the companion runtime"); st = none ? 2 : 3; break; }
         sleep_ms(100);
     }
+    if (atomic_load(&g_stop)) return NULL;
     int stats = 0;   /* no companion: the stats page (pnl_stats.c), when the launcher asks for it */
     if (st == 2 || st == 3) {
-        if (st == 3) NOTE("the companion package was refused (see the 'peanuts' lines above for why)");
+        if (st == 3) NOTE("the companion package did not load (see the 'peanuts' lines above for why)");
         if (!env_on("PNL_BOTTOM_STATS", 0)) { if (st == 2) NOTE("none installed for this game; the bottom screen stays as it is"); return NULL; }
         if (!pnl_stats_init()) return NULL;
         NOTE("%s: the bottom screen shows the stats page", st == 2 ? "none for this game" : "none to show");
