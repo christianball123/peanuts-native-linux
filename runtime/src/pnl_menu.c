@@ -405,7 +405,9 @@ static void local_join(void) {
 void pnl_menu_open(void) {
     if (!M.ok || M.open) return;
     M.open = 1; M.sel = IT_RESUME; M.mode = 0; M.toast = 0; cap_refresh();
-    fprintf(stderr, "[peanuts-run] in-game menu opened\n");
+    long av = -1, sw = -1; FILE *mf = fopen("/proc/meminfo", "r");   // players open the menu when something looks wrong: the memory left then goes to the log
+    if (mf) { char l[128]; while (fgets(l, sizeof l, mf)) { sscanf(l, "MemAvailable: %ld", &av); sscanf(l, "SwapFree: %ld", &sw); } fclose(mf); }
+    fprintf(stderr, "[peanuts-run] in-game menu opened (%ld MiB of memory available, %ld MiB of swap free)\n", av < 0 ? av : av >> 10, sw < 0 ? sw : sw >> 10);
     pnl_menu_redraw();
 }
 void pnl_menu_close(void) {
