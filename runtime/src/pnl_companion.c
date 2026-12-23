@@ -191,16 +191,21 @@ static void *companion_thread(void *arg) {
         } else if (g_helper > 0 && child < 0 && kill(g_helper, 0) != 0 && errno == ESRCH) { g_helper = -3; NOTE("bottom screen window closed"); }
         if (g_helper == -3) {   /* gone: hide the page, try again a little later */
             g_helper = -1;
-            if (presented) { if (!stats) nxhost_peanuts_present(0); presented = 0; }
+            presented = 0;   // the companion follows the game all the same (below)
             ready_seen = PNB_LOAD32(&h->helper_ready);
             next_spawn = now + 1000LL * tries;
         }
+
+        /* The companion follows the game from its first screen on, with the window up or not: the host takes these calls for the page being looked at, and does not run a
+         * companion whose page nobody looks at. Kirby's Return to Dream Land Deluxe (log 1765f88e): the window crashed as it started and came 22 s into the game; the
+         * companion had not seen the file being chosen, and stayed on the title for the whole game. The same went for a page hidden from the in-game menu */
+        if (!stats) { int aw = 0, ah = 0; nxhost_peanuts_frame_size(&aw, &ah); }
 
         uint32_t ready = PNB_LOAD32(&h->helper_ready);
         if (ready != ready_seen && g_helper > 0) {
             ready_seen = ready;
             tries = 1;   /* it came up: later closes start counting again */
-            if (!presented) { if (!stats) nxhost_peanuts_present(1); presented = 1; }
+            presented = 1;
             if (!stats) nxhost_peanuts_frame_again(); else next_stats = 0;
             NOTE("showing on %s (%ux%u)", h->where, PNB_LOAD32(&h->panel_w), PNB_LOAD32(&h->panel_h));
         }
@@ -264,7 +269,7 @@ static void *companion_thread(void *arg) {
 
         sleep_ms(16);
     }
-    if (presented && !stats) nxhost_peanuts_present(0);
+    if (!stats) nxhost_peanuts_present(0);
     return NULL;
 }
 
