@@ -902,6 +902,32 @@ EDITS += [
     ('dm/peanuts/net/pn_trust.c',
      't->redirected ? "Nextendo Network\'s CA"',
      't->redirected ? "Rustendo\'s CA"'),
+    # The acquire of a window image as on the Switch. There it returns once that image is off the screen, so the frame presented after it is shown and the GPU is done with that
+    # frame: with two images, the game's last frame. Upstream's acquire hands out a sync for the image's own last present, a frame older. A game that counts on the Switch's
+    # rule writes over command lists, vertices and textures the replay and the GPU still read: DRAGON BALL XENOVERSE 2's models burst after up to two hours ("command record of
+    # size 0" just before: its command memory recorded over), Pokemon Mystery Dungeon DX the same. PNL_ACQUIRE_STRICT=1 (launcher/src/core.cpp): wait for that frame here
+    ('dm/gfx/nvn/hle_nvn.c',
+     '    if (tk) { uint64_t w0 = now_ns(); mtl_present_wait(tk); g_pq_wait_ns += now_ns() - w0; }\n',
+     '    if (tk) { uint64_t w0 = now_ns(); mtl_present_wait(tk); g_pq_wait_ns += now_ns() - w0; }\n'
+     '#ifdef PEANUTS_LINUX\n'
+     '    {   static int strict = -1; if (strict < 0) { const char *e = getenv("PNL_ACQUIRE_STRICT"); strict = e && atoi(e); if (strict) LOG("PNL: an acquired window image means the frame after it is done on the GPU, as on the Switch (PNL_ACQUIRE_STRICT=1)"); }\n'
+     '        uint64_t pf = strict && o->ntex >= 1 && o->ntex <= 4 ? o->pfence[(*idx + 1) % o->ntex] : 0;\n'
+     '        if (pf && !mtl_wait_acq(pf, 0)) {\n'
+     '            static uint64_t n, late, ns, max; uint64_t w0 = now_ns(); int ok = mtl_wait_acq(pf, 500000000ull); uint64_t w = now_ns() - w0;\n'
+     '            n++; ns += w; if (w > max) max = w;\n'
+     '            if (!ok && (++late <= 8 || !(late & 63))) LOG("[RED] PNL: the frame before was not done on the GPU after %.0f ms: the acquire goes on (%llu times)", w / 1e6, (unsigned long long)late);\n'
+     '            if (n <= 4 || !(n & (n - 1))) LOG("PNL: acquire waited %.1f ms for the GPU to finish the frame before (%llu waits by frame %llu, %.1f ms each, longest %.1f)", w / 1e6, (unsigned long long)n, (unsigned long long)g_frame, ns / 1e6 / (double)n, max / 1e6);\n'
+     '        }\n'
+     '    }\n'
+     '#endif\n'),
+    # A list cut at a broken record says what lies there, and whether its submission was replayed late
+    ('dm/gfx/vk_android/vka_exec.c',
+     '        if (h.size < 8) { VRED("command record of size %u at %p (op %u): the list is cut here", h.size, (const void *)p, h.op); return 0; }\n',
+     '        if (h.size < 8) {\n'
+     '            uint64_t w_[6] = {0}; size_t wn_ = 4096 - ((uintptr_t)p & 4095); memcpy(w_, p, wn_ < sizeof w_ ? wn_ : sizeof w_);   // (not past the page)\n'
+     '            VRED("command record of size %u at %p (op %u): the list is cut here (depth %d, frame %llu, fences done %llu / handed out %llu; now there: %016llx %016llx %016llx %016llx %016llx %016llx)", h.size, (const void *)p, h.op, depth,\n'
+     '                 (unsigned long long)g_frame, (unsigned long long)vka_done(), (unsigned long long)vka_fence_last(), (unsigned long long)w_[0], (unsigned long long)w_[1], (unsigned long long)w_[2], (unsigned long long)w_[3], (unsigned long long)w_[4], (unsigned long long)w_[5]);\n'
+     '            return 0; }\n'),
 ]
 
 def online_rooms(root):

@@ -1162,13 +1162,17 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         // pool placed whole there is nothing to join (about 450 MiB more memory): 70 minutes without one. "DM_VK_PLACE_PART_MB=1024" in the extra environment: by parts
         "DM_VK_PLACE_PART_MB=0",
         // Its heap broke into pieces with large blocks on 64 KB boundaries, and a load never ended (a 98 MB block refused with 505 MB free). "DM_ALLOC_BIG_ALIGN=1": aligned
-        "DM_ALLOC_BIG_ALIGN=0"}) env.push_back(e);
+        "DM_ALLOC_BIG_ALIGN=0",
+        // They came back after 1 h 55 min (v1.3.241), a list of draw commands recorded over before the replay thread had read it: the game's thread replays it itself, at once
+        // (the same 30 fps in v1.3.188), and an acquired window image means the last frame is done on the GPU, as on the Switch (scripts/patch_upstream.py PNL_ACQUIRE_STRICT)
+        "DM_VK_WORKER=0", "PNL_ACQUIRE_STRICT=1"}) env.push_back(e);
+    if (!aw && g.tid == "01003D200BAA2000") env.push_back("PNL_ACQUIRE_STRICT=1");   // Mystery Dungeon DX: the same list cut, with the replay thread on
     // Game settings › Fix broken models: every remedy found so far for models that burst and scrambled textures, for a game that has no fix of its own yet: pools of up to
-    // 2 GB placed whole, shader-code pools placed at once, the replay on the game's own thread, and copies into textures not mirrored into their storage (or, in the games
+    // 2 GB placed whole, shader-code pools placed at once, the replay on the game's own thread, the last frame done before the next one starts, and copies into textures not mirrored into their storage (or, in the games
     // that lose text or models without the mirror, only repeated ones not). It costs speed and memory, so it is off by default
     if (!aw && C.game(g.tid, "safe_gfx", "0") == "1") {
         bool needs_mirror = g.tid == "01008CF01BAAC000" || g.tid == "010078D000F88000" || g.tid == "0100D9F01D474000" || g.tid == "010085500130A000";
-        for (const char *e : {"DM_VK_SB_GW=1", "DM_VK_WORKER=0", "DM_VK_PLACE_SHADER_POOLS=1"}) env.push_back(e);
+        for (const char *e : {"DM_VK_SB_GW=1", "DM_VK_WORKER=0", "PNL_ACQUIRE_STRICT=1", "DM_VK_PLACE_SHADER_POOLS=1"}) env.push_back(e);
         if (g.tid != "010078D000F88000") env.push_back("DM_VK_PLACE_PART_MB=2048");
         env.push_back(needs_mirror ? "PNL_B2T_REPEAT_FRAMES=60" : "DM_VK_B2T_MIRROR=0");
     }
