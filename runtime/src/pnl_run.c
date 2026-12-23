@@ -352,6 +352,7 @@ void pnl_pad_pulse(float amplitude, int ms) {
     for (int i = 0; i < MAXPAD; i++) if (g_pads[i].gp && g_pads[i].rumble) SDL_RumbleGamepad(g_pads[i].gp, (Uint16)(amplitude * 65535.f), (Uint16)(amplitude * 65535.f), (Uint32)ms);
 }
 void pnl_companion_start(void);
+void pnl_cores_begin(void);
 void pnl_companion_stop(void);
 
 // ---- Quitting ----
@@ -463,6 +464,7 @@ int main(int argc, char **argv) {
     pthread_t th; if (pthread_create(&th, &a, host_thread, NULL)) { note("[RED] cannot start the game thread"); return 7; }
     pthread_attr_destroy(&a);
     { char gd[16]; snprintf(gd, sizeof gd, "%d", di); setenv("PNL_GAME_DISPLAY", gd, 1); }
+    pnl_cores_begin();   // the game's busy threads and the fast cores (pnl_cores.c)
     pnl_companion_start();   // the bottom screen, once the game's companion package has loaded
     signal(SIGTERM, on_term); signal(SIGHUP, on_term);
 

@@ -1355,6 +1355,9 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // Luigi's Mansion 3 froze at its first loading screen with nothing in the log: when no frame comes for 4 seconds, what each of the game's threads waits for is
     // written to the log (four times a freeze; the game goes on), and every 2 s how much of its files it has read. "DM_STALL_DUMP=0" in the extra environment: off
     if (g.tid == "0100DCA0064A6000") env.push_back("DM_STALL_DUMP=4");
+    // Kirby's Return to Dream Land Deluxe dropped to 44-55 frames a second in stages with the GPU at 6 ms a frame: every frame waits for the game's own worker threads. They
+    // keep to the fast cores (runtime/src/pnl_cores.c), and the log says where they ran and which code took the time. "PNL_FAST_CORES=0" in the extra environment: off
+    if (!aw && g.tid == "01006B601380E000") { env.push_back("PNL_FAST_CORES=1"); env.push_back("PNL_HOTSPOTS=1"); }
     // Its archives are unpacked straight into a texture pool, memory the CPU does not cache here (DM_VK_GUEST_UNCACHED), read back a byte at a time: 35 s of a still
     // picture at the start. Update 1.4.0's inflate goes through ordinary memory (patch_upstream.py PNL_INFLATE). "PNL_INFLATE=0" in the extra environment: off
     if (g.tid == "0100DCA0064A6000") env.push_back("PNL_INFLATE=79e5950ffa85acf63e28c9aec051eac2,0x1bd80,0x103cd08");
