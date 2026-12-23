@@ -52,8 +52,8 @@ static bool write_private(const std::string &path, const std::string &text) {   
 // ---------- JSON, as much as the API's answers need ----------
 struct JV {
     enum T { Null, Bool, Num, Str, Arr, Obj } t = Null;
-    std::string s; std::vector<JV> a; std::vector<std::pair<std::string, JV>> o;   // s: a string's text, a number's digits, "true"
-    const JV &operator[](const char *k) const { static const JV none; for (auto &p : o) if (p.first == k) return p.second; return none; }
+    std::string s; std::vector<JV> a; std::vector<std::string> k;   // s: a string's text, a number's digits, "true"; a: an array's or object's values, k: the object's keys
+    const JV &operator[](const char *key) const { static const JV none; for (size_t i = 0; i < k.size() && i < a.size(); i++) if (k[i] == key) return a[i]; return none; }
     std::string str() const { return t == Str || t == Num ? s : ""; }
     long long num() const { return t == Num || t == Str ? strtoll(s.c_str(), nullptr, 10) : 0; }
 };
@@ -93,7 +93,8 @@ struct JP {
                 std::string k; ws();
                 if (c == '{') { if (!str(k)) { ok = false; break; } ws(); if (i >= j.size() || j[i++] != ':') { ok = false; break; } }
                 JV x; if (!value(x)) { ok = false; break; }
-                if (c == '{') v.o.push_back({k, std::move(x)}); else v.a.push_back(std::move(x));
+                if (c == '{') v.k.push_back(k);
+                v.a.push_back(std::move(x));
                 ws(); if (i >= j.size()) { ok = false; break; }
                 if (j[i] == ',') { i++; continue; }
                 ok = j[i++] == end; break;
