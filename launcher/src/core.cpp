@@ -948,6 +948,94 @@ static void aw_layer_start(pid_t pid, const Game &g) {
     }).detach();
 }
 // A Switch 2 game: Cherry Native's engine for it (P.cherry_bin/nxhost_<title id>), started in its pack folder with the paths its Linux README names
+// ---------- players (core.hpp) ----------
+static std::string g_player_forced; static bool g_player_is_forced = false;
+std::vector<Player> players() {
+    std::vector<Player> r = {{"", "", 0}};
+    for (auto &l : split(read_file(P.data + "/profiles.tsv"), '\n')) {
+        auto f = split(l, '\t'); if (f.size() < 2) continue;   // id, name, colour
+        std::string id = f[0], name = player_clean(f[1]); int col = f.size() > 2 ? (atoi(f[2].c_str()) % PLAYERS_MAX + PLAYERS_MAX) % PLAYERS_MAX : (int)r.size() % PLAYERS_MAX;
+        if (id.empty()) { r[0].name = name; r[0].colour = f.size() > 2 ? col : 0; continue; }
+        if (id.find('/') != std::string::npos || id[0] == '.' || name.empty()) continue;
+        bool dup = false; for (auto &p : r) dup |= p.id == id;
+        if (!dup && (int)r.size() < PLAYERS_MAX) r.push_back({id, name, col});
+    }
+    return r;
+}
+static bool players_write(const std::vector<Player> &v) {
+    std::string s; for (auto &p : v) s += p.id + "\t" + p.name + "\t" + std::to_string(p.colour) + "\n";
+    std::string f = P.data + "/profiles.tsv";   // whole or not at all: a cut list would hide someone's saves
+    return write_file(f + ".new", s) && read_file(f + ".new") == s && rename((f + ".new").c_str(), f.c_str()) == 0;
+}
+Player player_now() {
+    auto v = players(); std::string id = g_player_is_forced ? g_player_forced : C.get("player", "");
+    for (auto &p : v) if (p.id == id) return p;
+    return v[0];
+}
+bool player_pick(const std::string &id) { for (auto &p : players()) if (p.id == id) { if (C.get("player", "") != id) C.set("player", id); return true; } return false; }
+bool player_force(const std::string &name) {
+    auto v = players();
+    for (auto &p : v) if (lower(p.label()) == lower(trim(name))) { g_player_forced = p.id; g_player_is_forced = true; return true; }
+    for (auto &p : v) if (!p.id.empty() && p.id == name) { g_player_forced = p.id; g_player_is_forced = true; return true; }
+    return false;
+}
+std::string player_clean(const std::string &name) {
+    std::string s; for (char c : name) s += (unsigned char)c < 32 || c == 127 ? ' ' : c;
+    s = trim(s);
+    if (s.size() > 32) { size_t n = 32; while (n && ((unsigned char)s[n] & 0xC0) == 0x80) n--; s = trim(s.substr(0, n)); }   // cut between characters
+    return s;
+}
+static bool player_name_ok(const std::vector<Player> &v, const std::string &id, const std::string &name, std::string &why) {
+    if (name.empty()) { why = "Give the player a name."; return false; }
+    for (auto &p : v) if (p.id != id && lower(p.label()) == lower(name)) { why = "There is already a player called " + p.label() + "."; return false; }
+    return true;
+}
+int player_free_colour() {
+    auto v = players();
+    for (int c = 0; c < PLAYERS_MAX; c++) { bool used = false; for (auto &p : v) used |= p.colour == c; if (!used) return c; }
+    return 0;
+}
+bool player_add(const std::string &name, std::string &why, int colour) {
+    auto v = players(); std::string n = player_clean(name);
+    if ((int)v.size() >= PLAYERS_MAX) { why = "There can be " + std::to_string(PLAYERS_MAX) + " players, as on a Switch."; return false; }
+    if (!player_name_ok(v, "\n", n, why)) return false;
+    std::string base; for (char c : lower(n)) if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) base += c; else if (!base.empty() && base.back() != '-') base += '-';
+    while (!base.empty() && base.back() == '-') base.pop_back();
+    if (base.empty() || base == "removed") base = "player";
+    std::string id = base;   // a folder nobody has, whatever is in there already
+    auto taken = [&](const std::string &x) { for (auto &p : v) if (p.id == x) return true; return is_dir(P.data + "/profiles/" + x); };
+    for (int i = 2; taken(id); i++) id = base + "-" + std::to_string(i);
+    v.push_back({id, n, colour < 0 ? player_free_colour() : colour % PLAYERS_MAX});
+    if (!mkdirs(P.data + "/profiles/" + id + "/saves") || !players_write(v)) { why = "The player could not be written to " + P.data + "."; return false; }
+    return true;
+}
+bool player_edit(const std::string &id, const std::string &name, int colour, std::string &why) {
+    auto v = players(); std::string n = player_clean(name);
+    if (!player_name_ok(v, id, n, why)) return false;
+    for (auto &p : v) if (p.id == id) { p.name = n; p.colour = colour % PLAYERS_MAX; }
+    if (!players_write(v)) { why = "The change could not be written to " + P.data + "."; return false; }
+    return true;
+}
+bool player_remove(const std::string &id, std::string &kept) {
+    if (id.empty()) return false;
+    auto v = players(), w = v; w.erase(std::remove_if(w.begin(), w.end(), [&](const Player &p) { return p.id == id; }), w.end());
+    if (w.size() == v.size()) return false;
+    std::string from = P.data + "/profiles/" + id; kept = P.data + "/profiles/removed/" + id + "-" + now_stamp();
+    if (is_dir(from)) { mkdirs(P.data + "/profiles/removed"); if (rename(from.c_str(), kept.c_str())) return false; } else kept.clear();
+    if (!players_write(w)) { if (!kept.empty()) rename(kept.c_str(), from.c_str()); return false; }
+    if (C.get("player", "") == id) C.set("player", "");
+    return true;
+}
+std::string player_data() { Player p = player_now(); if (p.id.empty()) return P.data; std::string d = P.data + "/profiles/" + p.id; mkdirs(d + "/saves"); return d; }
+bool player_ask() { return !g_player_is_forced && C.get("player_ask", "1") == "1" && players().size() > 1; }
+// The name games show for the player (nn::account's nickname). One user only, the host's fixed one, whoever plays: each player's save folder is a console of its own to the
+// game, so what a game keeps for the whole console (Animal Crossing's island, Mario Kart 8's common save) is each player's own too. Nobody named: "Player", as before
+static void player_env(std::vector<std::string> &env) {
+    Player p = player_now(); if (p.name.empty() && p.id.empty()) return;
+    std::string n; char b[4]; for (unsigned char c : p.name) if (isalnum(c)) n += (char)c; else { snprintf(b, sizeof b, "%%%02X", c); n += b; }
+    env.push_back("DM_USERS=78626c000000000153574e4154495645:" + n);
+}
+
 static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &error) {
     std::string host = aw_host(g.tid);
     if (host.empty()) { error = "This release has no Asterwake engine for " + g.tid + "."; return -1; }
@@ -964,10 +1052,11 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
         if (l.find('=') != std::string::npos && (l.rfind("DM_", 0) == 0 || l.rfind("PNL_", 0) == 0)) env.push_back(l);
     }
     if (rc) { error = "The game could not be prepared (" + std::to_string(rc) + "): " + trim(out); return -1; }
-    std::string save = P.data + "/saves/" + save_id, temp = P.data + "/temp/" + g.tid, root = P.data + "/root", tmp = P.cache + "/tmp", hm = P.data + "/s2-home";
+    std::string save = player_data() + "/saves/" + save_id, temp = P.data + "/temp/" + g.tid, root = P.data + "/root", tmp = P.cache + "/tmp", hm = P.data + "/s2-home";
     mkdirs(save); mkdirs(temp); mkdirs(root); mkdirs(tmp); mkdirs(hm);
     env.insert(env.end(), {"DM_SAVE=" + save, "DM_TEMP=" + temp, "DM_ROOT=" + root, "TMPDIR=" + tmp, "HOME=" + hm,
                            "DM_BUILD_COMMIT=peanuts-native-linux " + P.version + " asterwake " + trim(read_file(P.cherry_src + "/CHERRY_COMMIT")).substr(0, 12)});
+    player_env(env);
     std::string fw = P.data + "/firmware/fonts";
     if (is_file(fw + "/standard.ttf")) { env.push_back("DM_SHARED_FONT=" + fw + "/standard.ttf"); if (is_file(fw + "/nintendo_ext.ttf")) env.push_back("DM_SHARED_FONT_EXT=" + fw + "/nintendo_ext.ttf"); }
     { std::string drv = C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system"));
@@ -1071,10 +1160,11 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         if (l.find('=') != std::string::npos && (l.rfind("DM_", 0) == 0 || l.rfind("PNL_", 0) == 0)) env.push_back(l);
     }
     if (rc) { error = "The game could not be prepared (" + std::to_string(rc) + "): " + trim(out); return -1; }
-    std::string save = P.data + "/saves/" + save_id, temp = P.data + "/temp/" + g.tid, root = P.data + "/root", tmp = P.cache + "/tmp";
+    std::string save = player_data() + "/saves/" + save_id, temp = P.data + "/temp/" + g.tid, root = P.data + "/root", tmp = P.cache + "/tmp";
     mkdirs(save); mkdirs(temp); mkdirs(root); mkdirs(tmp);
     env.insert(env.end(), {"DM_SAVE=" + save, "DM_TEMP=" + temp, "DM_ROOT=" + root, "TMPDIR=" + tmp, "DM_FONT_DIR=" + P.data + "/fonts",
                            "DM_BUILD_COMMIT=peanuts-native-linux " + P.version, "PNL_TITLE=" + g.name});
+    player_env(env);
     // mods: the romfs folders of the mods that are on, first one wins (the host's DM_ROMFS_OVERLAY; the companion reads the same files)
     { std::string ov; for (auto &m : mods_of(g.tid)) if (m.enabled && m.romfs && m.dir.find(':') == std::string::npos) ov += (ov.empty() ? "" : ":") + m.dir + "/romfs";
       if (!ov.empty()) env.push_back("DM_ROMFS_OVERLAY=" + ov); }
@@ -1448,18 +1538,18 @@ static bool save_tool(const std::vector<std::string> &args, std::string &msg) {
     return true;
 }
 bool save_import(const std::string &tid, const std::string &src, const std::string &dev, std::string &msg) {
-    std::vector<std::string> a = {"save-import", tid, P.data, src}; if (!dev.empty()) a.push_back(dev);
+    std::vector<std::string> a = {"save-import", tid, player_data(), src}; if (!dev.empty()) a.push_back(dev);
     return save_tool(a, msg);
 }
-bool save_export(const std::string &tid, const std::string &out, std::string &msg) { return save_tool({"save-export", tid, P.data, out}, msg); }
+bool save_export(const std::string &tid, const std::string &out, std::string &msg) { return save_tool({"save-export", tid, player_data(), out}, msg); }
 std::vector<std::pair<std::string, std::string>> save_backups(const std::string &tid) {
     std::string out; std::vector<std::pair<std::string, std::string>> r;
-    run_capture({P.python, P.engine + "/pnl_tool.py", "save-backups", tid, P.data}, tool_env(), out);
+    run_capture({P.python, P.engine + "/pnl_tool.py", "save-backups", tid, player_data()}, tool_env(), out);
     for (auto &l : split(out, '\n')) { auto f = split(l, '\t'); if (f.size() >= 2) r.push_back({f[0], f[1]}); }
     return r;
 }
 bool save_exists(const std::string &tid) {
-    DIR *d = opendir((P.data + "/saves/" + tid).c_str()); if (!d) return false;
+    DIR *d = opendir((player_data() + "/saves/" + tid).c_str()); if (!d) return false;
     bool any = false; while (struct dirent *e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { any = true; break; }
     closedir(d); return any;
 }

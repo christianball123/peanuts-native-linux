@@ -79,6 +79,11 @@ game keeps on an amiibo stays with it, per game.
 **32-bit games (experimental):** New Super Mario Bros. U Deluxe (update 1.0.2), Pikmin 3 Deluxe (update 1.2.0) and Luigi's Mansion 2 HD (1.0.0) can be built with
 Try it anyway: their 32-bit code is translated to 64-bit once, while building, which takes several minutes more. Not yet tried on the AYN Thor with this port.
 
+**Players:** Settings › Players: up to 8, each with a name, a colour and saves of their own in every game. With more than one, *Who's playing?* comes up before
+a game starts, also from Steam (it can be turned off). To tie a Steam shortcut to one player, add `--profile <name>` to its launch options
+(`--launch <title ID> --profile Anna`). The first player keeps the saves that were there; another's are in `…/profiles/<player>/saves/<title ID>`. A removed
+player's saves are moved to `…/profiles/removed`, not deleted.
+
 **Upscaler:** per game, SGSR 1 (the default, as in the Android app), FSR 1 (with its sharpness), bilinear, nearest or the game's own.
 
 **Updates:** when Peanuts Native (igawa6/peanuts-native), the Eden Duo companions or this port change, GitHub Actions builds a new

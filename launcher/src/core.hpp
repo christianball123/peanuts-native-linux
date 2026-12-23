@@ -203,6 +203,22 @@ bool save_import(const std::string &tid, const std::string &src, const std::stri
 bool save_export(const std::string &tid, const std::string &out, std::string &msg);
 std::vector<std::pair<std::string, std::string>> save_backups(const std::string &tid);   // (folder, name), newest first
 bool save_exists(const std::string &tid);
+// ---------- players (issue #13) ----------
+// Each has saves and save backups of their own. The first is the one every earlier version had: id "", its saves stay where they were (<data>/saves), and it cannot be
+// removed. Another's are in <data>/profiles/<id>/. Kept in <data>/profiles.tsv
+const int PLAYERS_MAX = 8;   // as on a console; also how many colours there are
+struct Player { std::string id, name; int colour = 0; std::string label() const { return name.empty() ? "Player 1" : name; } };
+std::vector<Player> players();                       // never empty
+Player player_now();                                 // who games start as: --profile's, else the last one picked
+bool player_pick(const std::string &id);             // the one games start as from now on
+bool player_force(const std::string &name);          // --profile <name or id>: for this run only; false: nobody is called that
+std::string player_clean(const std::string &name);   // as a console keeps it: one line, at most 32 bytes
+bool player_add(const std::string &name, std::string &why, int colour = -1);   // -1: one nobody has
+bool player_edit(const std::string &id, const std::string &name, int colour, std::string &why);
+int player_free_colour();
+bool player_remove(const std::string &id, std::string &kept);   // kept: where their saves were put (they are never deleted)
+std::string player_data();                           // the folder that holds the current player's saves/ and save-backups/
+bool player_ask();                                   // whether to ask "Who's playing?" before a game
 // the game's language (Game settings): a console language code passed as DM_LANG, "" for the system's language
 extern const std::vector<std::pair<std::string, std::string>> GAME_LANGUAGES;   // (code, name)
 std::string system_lang_code();

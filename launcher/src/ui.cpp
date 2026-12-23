@@ -127,7 +127,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -163,6 +163,31 @@ static void browse(const std::string &title, const std::string &start, bool dirs
     go(Screen::Browser); g_focus_first = true;
 }
 
+// ---------- a player's picture: a disc of their colour with their initial ----------
+static ImU32 player_colour(int i) {
+    static const ImU32 c[PLAYERS_MAX] = {IM_COL32(232, 160, 60, 255), IM_COL32(79, 156, 249, 255), IM_COL32(240, 98, 146, 255), IM_COL32(76, 190, 130, 255),
+                                         IM_COL32(158, 122, 240, 255), IM_COL32(238, 98, 84, 255), IM_COL32(48, 188, 200, 255), IM_COL32(152, 166, 186, 255)};
+    return c[(i % PLAYERS_MAX + PLAYERS_MAX) % PLAYERS_MAX];
+}
+static void draw_player(ImDrawList *dl, ImVec2 c, float r, const std::string &name, int colour) {
+    const ImU32 col = player_colour(colour), lo = mix(col, IM_COL32(0, 0, 0, 255), 0.34f), hi = mix(col, IM_COL32(255, 255, 255, 255), 0.16f);
+    int seg = r > px(40) ? 96 : 48, v0 = dl->VtxBuffer.Size;
+    dl->AddCircleFilled(c, r, IM_COL32_WHITE, seg);
+    for (int i = v0; i < dl->VtxBuffer.Size; i++) {   // lit from the top left, the soft edge's transparency kept
+        ImDrawVert &v = dl->VtxBuffer[i]; float t = std::clamp(((v.pos.x - c.x) * 0.4f + (v.pos.y - c.y)) / (r * 2.2f) + 0.5f, 0.f, 1.f);
+        v.col = (mix(hi, lo, t) & 0x00FFFFFF) | (v.col & 0xFF000000);
+    }
+    size_t n = 1; while (n < name.size() && ((unsigned char)name[n] & 0xC0) == 0x80) n++;
+    std::string in = name.empty() ? "?" : name.substr(0, n); if (in.size() == 1) in[0] = (char)toupper((unsigned char)in[0]);
+    float sz = r / std::max(S, 0.01f) * 1.02f; ImVec2 ts = text_size(F_DISP, sz, in.c_str());
+    text_at(dl, F_DISP, sz, ImVec2(c.x - ts.x / 2, c.y - ts.y / 2), IM_COL32(255, 255, 255, 245), in.c_str());
+}
+static std::string fit_text(ImFont *f, float size, std::string s, float w) {   // cut with an ellipsis where it is too long
+    if (text_size(f, size, s.c_str()).x <= w) return s;
+    while (!s.empty() && text_size(f, size, (s + "\u2026").c_str()).x > w) { do s.pop_back(); while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80); if (!s.empty() && (unsigned char)s.back() >= 0xC0) s.pop_back(); }
+    return trim(s) + "\u2026";
+}
+
 // ---------- frame pieces ----------
 static void topbar(const char *subtitle) {
     ImDrawList *dl = ImGui::GetWindowDrawList(); ImVec2 o = ImGui::GetWindowPos(); float w = ImGui::GetWindowWidth();
@@ -172,10 +197,15 @@ static void topbar(const char *subtitle) {
     std::string meta = "Peanuts Native   /   " + P.version;
     ImVec2 vs = text_size(F_SEMI, 23, meta.c_str());
     SDL_Texture *me = texture(rustendo_picture());   // signed in to Rustendo: the player's profile picture, in the corner
-    float edge = o.x + w - px(56) - (me ? px(78) : 0), right = edge - vs.x;
+    float edge = o.x + w - px(56) - (me ? px(78) : 0), right = edge - vs.x, meta_x = right;
     if (me) { ImVec2 c(o.x + w - px(56) - px(29), o.y + px(59)); float r = px(29);
               dl->AddImageRounded((ImTextureID)(intptr_t)me, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, r); dl->AddCircle(c, r, alpha(C_ACCENT, 0.8f), 48, px(2)); }
-    text_at(dl, F_SEMI, 23, ImVec2(right, o.y + px(48)), C_DIM, meta.c_str());
+    if (library && players().size() > 1) {   // several players: whose saves games start with, beside the version
+        Player who = player_now(); std::string n = fit_text(F_SEMI, 23, who.label(), px(260)); ImVec2 ns = text_size(F_SEMI, 23, n.c_str());
+        float cw = ns.x + px(78), x1 = right - px(24), x0 = x1 - cw;
+        dl->AddRectFilled(ImVec2(x0, o.y + px(34)), ImVec2(x1, o.y + px(84)), C_CARD, px(25)); draw_player(dl, ImVec2(x0 + px(26), o.y + px(59)), px(20), who.label(), who.colour);
+        text_at(dl, F_SEMI, 23, ImVec2(x0 + px(56), o.y + px(59) - ns.y / 2), C_TEXT, n.c_str()); right = x0; meta_x = edge - vs.x; }
+    text_at(dl, F_SEMI, 23, ImVec2(meta_x, o.y + px(48)), C_DIM, meta.c_str());
     dl->PushClipRect(o, ImVec2(right - px(32), o.y + px(100)), true);
     text_at(dl, F_DISP, 46, ImVec2(o.x + px(124), o.y + px(34)), C_TEXT, heading);
     if (library && subtitle)
@@ -482,7 +512,13 @@ static std::string version_label(const Game &g, uint32_t v) {   // the catalog's
 }
 static bool find_game(const std::string &tid, Game &out) { for (auto &g : LIB.snapshot()) if (g.tid == tid) { out = g; return true; } return false; }
 static void start_build(const Game &g, bool force) { g_job = build_job(g, force); g_job_tid = g.tid; go(Screen::Build); g_focus_first = true; }
+static std::function<void()> g_who_then; static std::string g_who_game;   // what "Who's playing?" goes on to, and the game it is for
+static void start_play_now(const Game &g);
 static void start_play(const Game &g) {
+    if (!player_ask()) { start_play_now(g); return; }
+    g_who_then = [g] { start_play_now(g); }; g_who_game = g.name; go(Screen::Who); g_focus_first = true;
+}
+static void start_play_now(const Game &g) {
     std::string err;
     pid_t pid = play_start(g, g_play_log, err);
     if (pid < 0) { message("The game could not start", err); return; }
@@ -550,6 +586,8 @@ static void screen_game() {
     if (!g.is_nup) { for (auto &u : g.updates) files += ", " + version_label(g, u.version); if (!g.dlcs.empty()) files += ", " + std::to_string(g.dlcs.size()) + " DLC"; }
     info_row("Title ID", g.tid);
     info_row("Your files", files);
+    if (players().size() > 1) { Player who = player_now(); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Player", "       " + who.label());
+        draw_player(ImGui::GetWindowDrawList(), ImVec2(p.x + px(272), p.y + px(14)), px(14), who.label(), who.colour); }
     { std::string t; RustendoState os = rustendo_state(g, &t); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Online", "       " + t, os == RustendoState::No ? C_DIM : online_colour(os));
       online_icon(ImGui::GetWindowDrawList(), ImVec2(p.x + px(270), p.y + px(13)), px(10), os); }
     if (!g.direct_manifest.empty()) info_row("Storage", "Direct · Keep original files and keys in place", C_ACCENT_SOFT);
@@ -937,6 +975,9 @@ static void screen_settings() {
     { std::string v = C.get("bottom_video", "wayland");
       if (choice_row("Bottom screen window", "How the companion's window joins ArmadaOS's bottom screen. Wayland: the way ArmadaOS's own apps join it (touch works). X11: the old way", {{"x11", "X11"}, {"wayland", "Wayland"}}, v, w)) C.set("bottom_video", v); }
     rustendo_settings(w);
+    section("Players");
+    { auto v = players(); std::string n; for (auto &p : v) n += (n.empty() ? "" : ", ") + p.label();
+      link_row("Players", v.size() > 1 ? n : "Share this handheld: each player gets saves of their own", w, [] { go(Screen::Players); g_focus_first = true; }); }
     section("Miis");
     link_row("Your Miis", "Make Miis that games list as the console's own (Mario Kart, Tomodachi Life, ...)", w, [] { g_miis_loaded = false; go(Screen::Miis); g_focus_first = true; });
     section("Steam");
@@ -1614,10 +1655,10 @@ static void screen_game_settings() {
           else if (local_join_parse(jb, h, pt)) detail_row("Join", "The host at " + h + (pt == 47600 ? std::string() : ":" + std::to_string(pt)) + ". Start the game, open its local play and pick the host's room (Mario Kart 8 Deluxe: Wireless Play)", w);
       } }
     // saves: from and to Eden (and its relatives), as a .zip, and the backups made before each import
-    { section("Saves");
+    { section(players().size() > 1 ? ("Saves: " + player_now().label() + "'s").c_str() : "Saves");
       std::string tid = g.tid, name = g.name;
-      static std::string s_tid; static std::vector<EmuSave> s_emu; static std::vector<std::pair<std::string, std::string>> s_bk; static int s_gen = -1; static int s_dirty = 0;
-      if (s_tid != tid || s_gen != s_dirty) { s_tid = tid; s_gen = s_dirty; s_emu = saves_from_emus(tid); s_bk = save_backups(tid); }
+      static std::string s_tid, s_who; std::string who = player_now().id; static std::vector<EmuSave> s_emu; static std::vector<std::pair<std::string, std::string>> s_bk; static int s_gen = -1; static int s_dirty = 0;
+      if (s_tid != tid || s_who != who || s_gen != s_dirty) { s_tid = tid; s_who = who; s_gen = s_dirty; s_emu = saves_from_emus(tid); s_bk = save_backups(tid); }
       bool have = save_exists(tid);
       const EmuSave *emain = nullptr, *edev = nullptr;
       for (auto &e : s_emu) { if (e.kind == "main" && !emain) emain = &e; }
@@ -1696,6 +1737,156 @@ static void screen_game_settings() {
     hints({{"A", "Change"}, {"B", "Back"}});
 }
 
+// ---------- players: "Who's playing?", the list and one player (issue #13) ----------
+static bool g_launch_mode = false, g_launch_go = false, g_launch_end = false;   // --launch: only the question is shown
+static std::string g_pl_id; static bool g_pl_new = false; static char g_pl_name[64]; static int g_pl_colour = 0;
+static void player_open(const Player *p, int n) {
+    g_pl_new = !p; g_pl_id = p ? p->id : ""; g_pl_colour = p ? p->colour : player_free_colour();
+    snprintf(g_pl_name, sizeof g_pl_name, "%s", p ? p->label().c_str() : ("Player " + std::to_string(n + 1)).c_str());
+    go(Screen::PlayerEdit); g_focus_first = true;
+}
+static float page_begin(const char *id, float top = 124) {   // a page's scrolling middle; returns its rows' width
+    ImVec2 ds = ImGui::GetIO().DisplaySize; float w = std::min(ds.x - px(112), px(1240));
+    ImGui::SetCursorPos(ImVec2((ds.x - w) / 2, px(top)));
+    ImGui::BeginChild(id, ImVec2(w + px(48), ds.y - px(top) - px(100)), 0, ImGuiWindowFlags_NoBackground);
+    return w - px(4);
+}
+static void text_mid(ImDrawList *dl, ImFont *f, float size, ImVec2 at, ImU32 col, const std::string &t) { ImVec2 ts = text_size(f, size, t.c_str()); text_at(dl, f, size, ImVec2(at.x - ts.x / 2, at.y), col, t.c_str()); }
+// A player as a card: picture, name and a line under it. p null: the "add" card
+static bool player_card(const Player *p, const char *under, ImVec2 size, bool mark) {
+    ImGui::PushID(p ? p->id.empty() ? "/first" : p->id.c_str() : "/add");
+    ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y); bool pressed = nav_button("card", size);
+    static bool mouse = false; ImGuiIO &io = ImGui::GetIO();   // a pointer left lying on a card does not light it beside the one the controller is on
+    if (io.MouseDelta.x || io.MouseDelta.y) mouse = ImGui::GetFrameCount() > 5; 
+    for (ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, ImGuiKey_LeftArrow, ImGuiKey_RightArrow}) if (ImGui::IsKeyDown(k)) mouse = false;
+    bool hov = (mouse && ImGui::IsItemHovered()) || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    static std::map<ImGuiID, float> grow; float &t = grow[ImGui::GetItemID()]; t += ((hov ? 1.f : 0.f) - t) * std::min(1.f, ImGui::GetIO().DeltaTime * 14);   // eases in and out
+    ImU32 col = p ? player_colour(p->colour) : C_ACCENT;
+    ImU32 base = mix(C_CARD, C_CARD_HI, t); int v0 = dl->VtxBuffer.Size;
+    dl->AddRectFilled(a, b, base, px(24));
+    if (p) for (int i = v0; i < dl->VtxBuffer.Size; i++) {   // their colour, from the top edge down
+        ImDrawVert &v = dl->VtxBuffer[i]; float k = std::clamp(1 - (v.pos.y - a.y) / size.y, 0.f, 1.f);
+        v.col = (mix(base, col, k * (0.10f + 0.12f * t)) & 0x00FFFFFF) | (v.col & 0xFF000000);
+    }
+    if (t > 0.02f) dl->AddRect(a, b, alpha(col, t), px(24), 0, px(4));
+    float r = size.y * 0.235f * (1 + 0.06f * t); ImVec2 c(a.x + size.x / 2, a.y + size.y * 0.36f);
+    if (p) {
+        if (mark) dl->AddCircle(c, r + px(9), alpha(col, 0.55f), 96, px(4));
+        draw_player(dl, c, r, p->label(), p->colour);
+    } else {
+        dl->AddCircle(c, r, mix(C_FAINT, C_ACCENT, t), 96, px(4)); float k = r * 0.38f; ImU32 pc = mix(C_DIM, C_ACCENT_SOFT, t);
+        dl->AddRectFilled(ImVec2(c.x - k, c.y - px(3)), ImVec2(c.x + k, c.y + px(3)), pc, px(3)); dl->AddRectFilled(ImVec2(c.x - px(3), c.y - k), ImVec2(c.x + px(3), c.y + k), pc, px(3));
+    }
+    text_mid(dl, F_SEMI, 30, ImVec2(c.x, a.y + size.y * 0.69f), C_TEXT, fit_text(F_SEMI, 30, p ? p->label() : "Add a player", size.x - px(32)));
+    text_mid(dl, F_REG, 21, ImVec2(c.x, a.y + size.y * 0.69f + px(44)), mark ? mix(col, IM_COL32(255, 255, 255, 255), 0.35f) : C_DIM, under);
+    ImGui::PopID();
+    return pressed;
+}
+// Cards in centred rows. n: how many; draw(i, size) draws one and returns whether it was pressed. -1: none
+static int card_rows(int n, float w, float x0, const std::function<bool(int, ImVec2)> &draw) {
+    const float gap = px(26); int per = n <= 5 ? n : (n + 1) / 2; int hit = -1;
+    ImVec2 size(std::min(px(290), (w - gap * (per - 1)) / per), px(n <= 5 ? 340 : 312));
+    for (int i = 0; i < n; i++) {
+        int in_row = std::min(per, n - i / per * per), k = i % per;
+        if (!k) { if (i) ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + gap); }
+        else ImGui::SameLine(0, 0);
+        ImGui::SetCursorPosX(x0 + (w - in_row * size.x - (in_row - 1) * gap) / 2 + k * (size.x + gap));
+        if (draw(i, size)) hit = i;
+    }
+    return hit;
+}
+static void screen_who() {
+    ImVec2 ds = ImGui::GetIO().DisplaySize, o = ImGui::GetWindowPos(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    auto v = players(); Player now = player_now(); ImU32 glow = player_colour(now.colour);
+    dl->AddRectFilledMultiColor(o, ImVec2(o.x + ds.x, o.y + ds.y * 0.6f), alpha(glow, 0.10f), alpha(glow, 0.10f), alpha(glow, 0), alpha(glow, 0));
+    int rows = v.size() > 5 ? 2 : 1; float block = px(150) + rows * px(rows > 1 ? 338 : 340), top = std::max(px(60), (ds.y - px(88) - block) / 2 - px(10));
+    text_mid(dl, F_DISP, 56, ImVec2(o.x + ds.x / 2, o.y + top), C_TEXT, "Who's playing?");
+    if (!g_who_game.empty()) text_mid(dl, F_REG, 26, ImVec2(o.x + ds.x / 2, o.y + top + px(76)), C_DIM, fit_text(F_REG, 26, g_who_game, ds.x - px(200)));
+    ImGui::SetCursorPos(ImVec2(0, top + px(150)));
+    int hit = card_rows((int)v.size(), std::min(ds.x - px(112), px(1600)), (ds.x - std::min(ds.x - px(112), px(1600))) / 2, [&](int i, ImVec2 size) {
+        bool me = v[i].id == now.id, r = player_card(&v[i], me ? "Played last" : "", size, me); if (me) focus_here(); return r; });
+    if (hit >= 0) {
+        player_pick(v[hit].id); back();
+        if (g_launch_mode) g_launch_go = true;
+        else if (g_who_then) { auto f = std::move(g_who_then); g_who_then = nullptr; f(); return; }
+    } else if (back_pressed()) { if (g_launch_mode) g_launch_end = true; else { g_who_then = nullptr; back(); } }
+    hints({{"A", "Play"}, {"B", g_launch_mode ? "Quit" : "Back"}});
+}
+static void screen_players() {
+    topbar("Players");
+    float w = page_begin("players"); auto v = players(); int n = (int)v.size(); Player now = player_now();
+    ImGui::PushFont(F_REG, px(23)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::PushTextWrapPos(w);
+    ImGui::TextUnformatted("Each player has saves of their own in every game. Games, settings and Miis are shared. The saves you already have belong to the first player.");
+    ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); ImGui::PopFont(); ImGui::Dummy(ImVec2(0, px(10)));
+    bool more = n < PLAYERS_MAX;
+    int hit = card_rows(n + (more ? 1 : 0), w, 0, [&](int i, ImVec2 size) {
+        if (i == n) { bool r = player_card(nullptr, "Starts every game fresh", size, false); if (n == 1) focus_here(); return r; }
+        bool me = n > 1 && v[i].id == now.id, r = player_card(&v[i], me ? "Playing now" : "Edit", size, me); if (n > 1 && !i) focus_here(); return r; });
+    if (n > 1) {
+        ImGui::Dummy(ImVec2(0, px(6)));
+        bool ask = C.get("player_ask", "1") == "1";
+        if (toggle_row("Ask who's playing", "Each time a game starts, from here or from Steam", ask, w)) C.set("player_ask", ask ? "0" : "1");
+        std::vector<std::pair<std::string, std::string>> opt; for (auto &p : v) opt.push_back({p.id, p.label()});
+        std::string cur = now.id;
+        if (choice_row("Playing as", ask ? "Who the question starts on, and whose saves Game settings shows" : "Every game starts with this player's saves", opt, cur, w)) player_pick(cur);
+    }
+    ImGui::Dummy(ImVec2(0, px(40)));
+    ImGui::EndChild();
+    if (hit >= 0) player_open(hit < n ? &v[hit] : nullptr, n);
+    else if (back_pressed()) back();
+    hints({{"A", "Change"}, {"B", "Back"}});
+}
+static void screen_player_edit() {
+    topbar(g_pl_new ? "New player" : "Edit player");
+    float w = page_begin("player", 150);
+    ImDrawList *dl = ImGui::GetWindowDrawList(); ImVec2 p = ImGui::GetCursorScreenPos(); const float side = px(400), h = px(520);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), C_CARD, px(24));
+    ImU32 col = player_colour(g_pl_colour); std::string shown = player_clean(g_pl_name);
+    dl->AddRectFilled(p, ImVec2(p.x + side, p.y + h), alpha(col, 0.12f), px(24), ImDrawFlags_RoundCornersLeft);
+    ImVec2 c(p.x + side / 2, p.y + h * 0.42f); dl->AddCircle(c, px(134), alpha(col, 0.45f), 96, px(4)); draw_player(dl, c, px(120), shown, g_pl_colour);
+    text_mid(dl, F_SEMI, 34, ImVec2(c.x, p.y + h * 0.73f), C_TEXT, fit_text(F_SEMI, 34, shown.empty() ? "?" : shown, side - px(40)));
+    float x = side + px(44), iw = w - x - px(44); ImVec2 at = ImGui::GetCursorPos();
+    auto head = [&](const char *t) { ImGui::SetCursorPosX(at.x + x); ImGui::PushFont(F_SEMI, px(22)); ImGui::TextColored(v4(C_ACCENT_SOFT), "%s", t); ImGui::PopFont(); ImGui::SetCursorPosX(at.x + x); };
+    ImGui::SetCursorPosY(at.y + px(40));
+    head("Name");
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, v4(C_BG)); ImGui::PushFont(F_REG, px(28)); ImGui::SetNextItemWidth(iw); ImGui::InputTextWithHint("##plname", "Name", g_pl_name, sizeof g_pl_name); ImGui::PopFont(); ImGui::PopStyleColor();
+    ImGui::SetCursorPosX(at.x + x); ImGui::PushFont(F_REG, px(20)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::PushTextWrapPos(at.x + x + iw);
+    ImGui::TextUnformatted("Shown in games that greet the console's user. In Game Mode, Steam + X opens the keyboard.");
+    ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); ImGui::PopFont(); ImGui::Dummy(ImVec2(0, px(8)));
+    head("Colour");
+    float cell = std::min(px(76), iw / PLAYERS_MAX);
+    for (int i = 0; i < PLAYERS_MAX; i++) {
+        if (i) ImGui::SameLine(0, 0);
+        ImGui::PushID(i); ImVec2 q = ImGui::GetCursorScreenPos(); if (nav_button("colour", ImVec2(cell, cell))) g_pl_colour = i;
+        bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImVec2 m(q.x + cell / 2, q.y + cell / 2); float r = cell * 0.31f;
+        dl->AddCircleFilled(m, r, player_colour(i), 48);
+        if (i == g_pl_colour) { dl->AddLine(ImVec2(m.x - r * 0.42f, m.y + r * 0.02f), ImVec2(m.x - r * 0.1f, m.y + r * 0.36f), IM_COL32_WHITE, px(4)); dl->AddLine(ImVec2(m.x - r * 0.1f, m.y + r * 0.36f), ImVec2(m.x + r * 0.46f, m.y - r * 0.34f), IM_COL32_WHITE, px(4)); }
+        if (hov) dl->AddCircle(m, r + px(7), C_TEXT, 48, px(3));
+        ImGui::PopID();
+    }
+    ImGui::SetCursorPos(ImVec2(at.x + x, at.y + h - px(68 + 40)));
+    float bw = (iw - px(16)) / 2; bool leave = false;
+    if (big_button(g_pl_new ? "Add player" : "Save", bw, true)) {
+        std::string why; leave = g_pl_new ? player_add(g_pl_name, why, g_pl_colour) : player_edit(g_pl_id, g_pl_name, g_pl_colour, why);
+        if (!leave) message("Not saved", why);
+    }
+    focus_here();
+    if (!g_pl_new && !g_pl_id.empty()) {
+        ImGui::SameLine(0, px(16));
+        ImGui::PushStyleColor(ImGuiCol_Button, v4(C_CARD_HI)); bool rem = big_button("Remove", bw); ImGui::PopStyleColor();
+        if (rem) {
+            std::string id = g_pl_id, nm; for (auto &q : players()) if (q.id == id) nm = q.label();
+            confirm("Remove " + nm + "?", "Their saves are not deleted: they are moved to a folder of their own, and the next page says where.", "Remove", [id, nm] {
+                std::string kept; bool ok = player_remove(id, kept); if (ok) back();
+                message(ok ? nm + " was removed" : "Not removed", !ok ? "The player's folder could not be moved." : kept.empty() ? "There were no saves." : "Their saves are in:\n\n" + kept); });
+        }
+    }
+    ImGui::SetCursorPos(ImVec2(at.x, at.y + h)); ImGui::Dummy(ImVec2(1, px(10)));
+    ImGui::EndChild();
+    if (leave || (back_pressed() && !ImGui::GetIO().WantTextInput)) back();
+    hints({{"A", "Choose"}, {"B", "Back"}});
+}
+
 // ---------- the message box ----------
 static void draw_message() {
     if (!g_message_open) return;
@@ -1753,7 +1944,14 @@ static int launch_direct(std::string tid) {
 // ---------- main ----------
 int main(int argc, char **argv) {
     P.init(); C.load(); CAT.load(P.share + "/catalog.tsv"); CAT.load_s2(); CAT.load_extra(provisional_dir());
-    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--launch")) return launch_direct(argv[i + 1]);
+    std::string launch;   // --launch <title id> [--profile <name>]: with several players and none named, "Who's playing?" comes first
+    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--profile") && (i + 1 >= argc || !player_force(argv[i + 1]))) {
+        std::string names; for (auto &p : players()) names += (names.empty() ? "" : ", ") + p.label();
+        std::string t = std::string("No player is called \"") + (i + 1 < argc ? argv[i + 1] : "") + "\". The players are: " + names + ".";
+        fprintf(stderr, "%s\n", t.c_str()); SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Peanuts Native", t.c_str(), nullptr); return 1;   // not somebody else's save
+    }
+    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--launch")) { launch = argv[i + 1]; if (!player_ask()) return launch_direct(launch); g_launch_mode = true;
+        std::string tid = launch; for (auto &c : tid) c = (char)toupper((unsigned char)c); if (auto *e = CAT.find(tid)) g_who_game = e->name; break; }
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--check-update")) {   // from a terminal: what the newest release is
         UpdateInfo u; std::string why;
         if (!update_check(u, why)) { printf("could not check: %s\n", why.c_str()); return 1; }
@@ -1790,12 +1988,13 @@ int main(int argc, char **argv) {
     ImGui_ImplSDL3_InitForSDLRenderer(W, R); ImGui_ImplSDLRenderer3_Init(R);
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll, nullptr, 0);
     int last_h = 0;
-    if (!engine_ok()) go(Screen::Prepare);
+    if (g_launch_mode) go(Screen::Who);
+    else if (!engine_ok()) go(Screen::Prepare);
     else if (!keys_ok() || !is_dir(C.get("games_dir"))) go(Screen::Setup);
     else { go(Screen::Library); LIB.rescan(); }
-    if (C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
-    if (!getenv("PNL_DEMO")) { rustendo_watch(); logs_shrink_async(); }
-    std::string why; if (!tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
+    if (!g_launch_mode && C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
+    if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); logs_shrink_async(); }
+    std::string why; if (!g_launch_mode && !tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
     // ---- screenshot hooks for the build machine's checks: PNL_SHOT=<file.bmp> after PNL_SHOT_FRAMES frames; PNL_DEMO=1 fills the library with sample games ----
     const char *shot = getenv("PNL_SHOT"); int shot_frames = getenv("PNL_SHOT_FRAMES") ? atoi(getenv("PNL_SHOT_FRAMES")) : 30, frame = 0;
     if (getenv("PNL_DEMO")) {
@@ -1816,8 +2015,12 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "game")) { g_sel_tid = LIB.games[1].tid; go(Screen::Game); }
         if (sc && !strcmp(sc, "ready")) { g_sel_tid = LIB.games[0].tid; go(Screen::Game); }
         if (sc && !strcmp(sc, "settings")) go(Screen::Settings);
+        if (const char *lp = getenv("PNL_DEMO_PLAYERS")) for (std::string w; (int)players().size() < atoi(lp);) if (!player_add("Player " + std::to_string(players().size() + 1), w)) break;
         if (sc && !strcmp(sc, "gsettings")) { g_sel_tid = LIB.games[0].tid; go(Screen::GameSettings); }
         if (sc && !strcmp(sc, "setup")) { g_stack.clear(); go(Screen::Setup); }
+        if (sc && !strcmp(sc, "who")) { g_who_game = LIB.games[0].name; go(Screen::Who); }
+        if (sc && !strcmp(sc, "players")) go(Screen::Players);
+        if (sc && !strcmp(sc, "player")) { auto v = players(); player_open(&v.back(), (int)v.size()); }
         if (sc && !strcmp(sc, "miis")) go(Screen::Miis);
         if (sc && !strcmp(sc, "miiedit")) { g_miis = mii_load(); g_miis_loaded = true; if (g_miis.empty()) { g_miis.push_back(mii_default(0, "Christian")); g_miis.push_back(mii_random("Rex")); } g_mii_at = 0;
                                             mii_edit_open(0, g_miis[0]);
@@ -1894,6 +2097,9 @@ int main(int argc, char **argv) {
         case Screen::MiiEdit: screen_mii_edit(); break;
         case Screen::Amiibo: screen_amiibo(); break;
         case Screen::AmiiboAdd: screen_amiibo_add(); break;
+        case Screen::Who: screen_who(); break;
+        case Screen::Players: screen_players(); break;
+        case Screen::PlayerEdit: screen_player_edit(); break;
         }
         // A removed item falls back to the page default on the next frame.
         restore_id = 0;
@@ -1919,9 +2125,11 @@ int main(int argc, char **argv) {
             quit = true;
         }
         SDL_RenderPresent(R);
+        if (g_launch_go || g_launch_end) quit = true;
     }
     if (g_job && g_job->running) g_job->cancel();
     ImGui_ImplSDLRenderer3_Shutdown(); ImGui_ImplSDL3_Shutdown(); ImGui::DestroyContext();
     SDL_DestroyRenderer(R); SDL_DestroyWindow(W); SDL_Quit();
+    if (g_launch_go) return launch_direct(launch);
     return 0;
 }
