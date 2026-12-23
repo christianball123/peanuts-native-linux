@@ -691,6 +691,13 @@ static void screen_game() {
 }
 
 // ---------- Build progress (a game's build, or a setup job) ----------
+// A finished build (or a stopped Try it anyway, which may have made its profile) goes into the library, whatever screen is up. Once per job, by a mark on the job itself:
+// a new job often gets the memory of the one before it, and told apart by its address the next build was taken for the last one (Luigi's Mansion 2 HD built fine and its
+// page went on offering Try it anyway)
+static void take_finished_build() {
+    if (!g_job || !g_job->done || g_job->taken || g_job_tid.empty()) return;
+    g_job->taken = true; CAT.load_extra(provisional_dir()); LIB.refresh_builds();
+}
 static void screen_build() {
     if (!g_job) { back(); return; }
     topbar(g_job->title.c_str());
@@ -706,9 +713,9 @@ static void screen_build() {
     char tm[128]; snprintf(tm, sizeof tm, "%d:%02d", (int)el / 60, (int)el % 60);
     // Estimated time left in this step: from how fast the bar moved since the step began (a step's bar starts again at its own 0). Shown once the step has run
     // 20 seconds and moved 3%; none for a step that reports no progress
-    { static Job *ej = nullptr; static std::string eph; static double et0 = 0; static float ep0 = -1.f;
+    { static double ej = -1; static std::string eph; static double et0 = 0; static float ep0 = -1.f;
       float pr = g_job->progress; double now = el;
-      if (ej != g_job.get() || eph != ph || (pr >= 0 && ep0 >= 0 && pr + 0.02f < ep0)) { ej = g_job.get(); eph = ph; et0 = now; ep0 = pr; }
+      if (ej != g_job->started || eph != ph || (pr >= 0 && ep0 >= 0 && pr + 0.02f < ep0)) { ej = g_job->started; eph = ph; et0 = now; ep0 = pr; }
       else if (ep0 < 0 && pr >= 0) { et0 = now; ep0 = pr; }
       if (!done && pr >= 0 && ep0 >= 0 && pr < 1.f && now - et0 >= 20 && pr - ep0 >= 0.03f) {
           double left = (now - et0) * (1.0 - pr) / (pr - ep0);
@@ -737,9 +744,7 @@ static void screen_build() {
     ImGui::SetCursorPos(ImVec2(m, ds.y - px(178)));
     if (!done) { if (big_button("Stop", px(300))) g_job->cancel(); focus_here(); ImGui::SameLine(); if (big_button("Back (keeps building)", px(420))) back(); }
     else {
-        { static Job *seen = nullptr; if (!ok && seen != g_job.get() && !g_job_tid.empty()) { CAT.load_extra(provisional_dir()); LIB.refresh_builds(); seen = g_job.get(); } }   // a stopped Try it anyway may have made its profile
         if (ok && !g_job_tid.empty()) {
-            static Job *refreshed = nullptr; if (refreshed != g_job.get()) { CAT.load_extra(provisional_dir()); LIB.refresh_builds(); refreshed = g_job.get(); }   // once per finished build (an experimental profile it made joins the catalog)
             Game g;
             if (find_game(g_job_tid, g) && g.state == GameState::Ready) { if (big_button("Play now", px(300), true)) { g_job.reset(); back(); start_play(g); return; } focus_here(); ImGui::SameLine(); }
         }
@@ -2203,6 +2208,7 @@ int main(int argc, char **argv) {
             restore_id = g_stack.size() < depth ? return_to[cur()] : 0;
             depth = g_stack.size();
         }
+        take_finished_build();
         switch (cur()) {
         case Screen::Prepare: screen_prepare(); break;
         case Screen::Setup: screen_setup(); break;

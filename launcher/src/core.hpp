@@ -85,6 +85,7 @@ struct Job {
     std::deque<std::string> lines;        // the last few hundred lines
     std::string phase;                    // what it is doing now, for the screen
     std::vector<std::string> errors;      // its [RED] lines
+    bool taken = false;                   // the finished build's state was read into the library (the UI thread)
     void add_line(const std::string &l);
     void set_phase(const std::string &p) { std::lock_guard<std::mutex> g(mu); phase = p; }
     std::string get_phase() { std::lock_guard<std::mutex> g(mu); return phase; }
