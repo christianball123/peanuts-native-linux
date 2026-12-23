@@ -914,13 +914,74 @@ EDITS += [
      '    {   static int strict = -1; if (strict < 0) { const char *e = getenv("PNL_ACQUIRE_STRICT"); strict = e && atoi(e); if (strict) LOG("PNL: an acquired window image means the frame after it is done on the GPU, as on the Switch (PNL_ACQUIRE_STRICT=1)"); }\n'
      '        uint64_t pf = strict && o->ntex >= 1 && o->ntex <= 4 ? o->pfence[(*idx + 1) % o->ntex] : 0;\n'
      '        if (pf && !mtl_wait_acq(pf, 0)) {\n'
-     '            static uint64_t n, late, ns, max; uint64_t w0 = now_ns(); int ok = mtl_wait_acq(pf, 500000000ull); uint64_t w = now_ns() - w0;\n'
+     '            static uint64_t n, late, ns, max; uint64_t w0 = now_ns(); int ok = mtl_wait_acq(pf, 500000000ull) || pnl_wait_on(mtl_wait_acq, pf, 500000000ull); uint64_t w = now_ns() - w0;\n'
      '            n++; ns += w; if (w > max) max = w;\n'
      '            if (!ok && (++late <= 8 || !(late & 63))) LOG("[RED] PNL: the frame before was not done on the GPU after %.0f ms: the acquire goes on (%llu times)", w / 1e6, (unsigned long long)late);\n'
      '            if (n <= 4 || !(n & (n - 1))) LOG("PNL: acquire waited %.1f ms for the GPU to finish the frame before (%llu waits by frame %llu, %.1f ms each, longest %.1f)", w / 1e6, (unsigned long long)n, (unsigned long long)g_frame, ns / 1e6 / (double)n, max / 1e6);\n'
      '        }\n'
      '    }\n'
      '#endif\n'),
+    # A wait for the GPU that gives up. Mario Golf: Super Rush draws a course's terrain into small textures while it loads (50,000 of them for a large one) and reads them on
+    # the CPU after nvnSyncWait with 8 s: far more than the Switch needs, but the replay took 27 s, so the game read textures that were not drawn yet (the player fell through
+    # the floor) and recorded over commands and textures still in use. A wait of a second or more is one the game expects to end: it goes on while the fence is not reached,
+    # up to a minute in all. A wait that ran the whole minute ends that for the process (a fence that never comes). PNL_SYNC_PATIENT=0: as upstream
+    ('dm/gfx/nvn/hle_nvn.c',
+     '_Atomic uint64_t nvn_sync_wait_n[5];\n',
+     '_Atomic uint64_t nvn_sync_wait_n[5];\n'
+     '#ifdef PEANUTS_LINUX\n'
+     '// PNL (scripts/patch_upstream.py): a wait for fence that ran out after waited_ns goes on, up to a minute in all; 1 = the fence was reached\n'
+     'static int pnl_wait_on(int (*w)(uint64_t, uint64_t), uint64_t fence, uint64_t waited_ns) {\n'
+     '    static _Atomic int on = -1; int k = atomic_load(&on);\n'
+     '    if (k < 0) { const char *e = getenv("PNL_SYNC_PATIENT"); k = !(e && e[0] == \'0\'); atomic_store(&on, k); }\n'
+     '    if (!k) return 0;\n'
+     '    static _Atomic uint64_t n; uint64_t c = atomic_fetch_add(&n, 1) + 1, t0 = now_ns(); int ok = 0;\n'
+     '    if (c <= 8 || !(c & 63)) LOG("PNL: a wait for the GPU ran out after %.1f s: it goes on, the work is still coming (%llu so far)", waited_ns / 1e9, (unsigned long long)c);\n'
+     '    while (!(ok = w(fence, 1000000000ull)) && now_ns() - t0 < 60000000000ull) {}\n'
+     '    if (!ok) { atomic_store(&on, 0); LOG("[RED] PNL: the GPU did not reach fence %llu in %.0f s more: waits end at their own time from now on", (unsigned long long)fence, (now_ns() - t0) / 1e9); }\n'
+     '    else if (c <= 8 || !(c & 63)) LOG("PNL: the GPU was done %.1f s later", (now_ns() - t0) / 1e9);\n'
+     '    return ok;\n'
+     '}\n'
+     '#endif\n'),
+    ('dm/gfx/nvn/hle_nvn.c',
+     'int ok = w(o->fence, timeout); atomic_fetch_add(&g_sync_ns, now_ns() - t0);',
+     'int ok = w(o->fence, timeout);\n'
+     '#ifdef PEANUTS_LINUX\n'
+     '    if (!ok && timeout >= 1000000000ull) ok = pnl_wait_on(w, o->fence, timeout);   // PNL\n'
+     '#endif\n'
+     '    atomic_fetch_add(&g_sync_ns, now_ns() - t0);'),
+    # A linear texture the GPU drew was not copied back when the pool object it was made in is no longer the same (Mario Golf's 1024x1024 terrain picture, at every course
+    # load). The GPU writes memory, not pool objects: a texture the game still holds, whose storage is placed memory, is copied back. Rows that are not placed no longer keep
+    # the rows before them from being copied, and the line says why, more than once
+    ('dm/gfx/vk_android/vka_tex.c',
+     'int nrun = 0, bad = (im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen) || row % bpb;\n',
+     'int nrun = 0, bad = (im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen) || row % bpb;\n'
+     '#ifdef PEANUTS_LINUX\n'
+     '        int pnl_pool = im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen, pnl_row = -1; uint64_t pnl_got = 0, pnl_off = 0;   // PNL (scripts/patch_upstream.py)\n'
+     '        if (pnl_pool && im->refs > 1 && !im->linger && !(row % bpb)) bad = 0;   // (one reference is this queue\'s: another is a texture\'s the game still holds)\n'
+     '#endif\n'),
+    ('dm/gfx/vk_android/vka_tex.c',
+     '            if (!got || !rows || !b || o % align) { bad = 1; break; }\n',
+     '#ifdef PEANUTS_LINUX\n'
+     '            if (!got || !rows || !b || o % align) { pnl_row = r; pnl_got = got; pnl_off = o; }   // PNL\n'
+     '#endif\n'
+     '            if (!got || !rows || !b || o % align) { bad = 1; break; }\n'),
+    ('dm/gfx/vk_android/vka_tex.c',
+     '        if (bad) { char segs[160]; vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs);\n',
+     '#ifdef PEANUTS_LINUX\n'
+     '        if (bad || pnl_pool) {   // PNL\n'
+     '            static _Atomic uint64_t nn; uint64_t c = atomic_fetch_add(&nn, 1) + 1;\n'
+     '            if (c <= 8 || !(c & (c - 1))) VLOG("PNL: linear texture serial %llu %ux%u format %#x at %p, row %zu: %s; pool %p made as %llu, now %llu, references %d; row %d has %#llx bytes at offset %#llx (%llu so far)", (unsigned long long)im->serial, im->w, h, im->d.format,\n'
+     '                                               (const void *)im->mem, row, !bad ? "its pool object changed, copied back all the same" : nrun ? "copied back in part" : "not copied back", im->pool, (unsigned long long)im->pgen,\n'
+     '                                               (unsigned long long)nvn_pool_live(im->pool, NULL, NULL), im->refs, pnl_row, (unsigned long long)pnl_got, (unsigned long long)pnl_off, (unsigned long long)c);\n'
+     '            if (nrun) bad = 0;\n'
+     '        }\n'
+     '#endif\n'
+     '        if (bad) { char segs[160]; vka_mem_describe((uint64_t)(uintptr_t)im->mem, segs, sizeof segs);\n'),
+    # A freed texture's pages are given their write access back when no other live texture lies over them, found by a walk over all live images: with the 50,000 of a Mario Golf
+    # course that walk, for each one freed, held the frames after a load up for seconds. Past 8,192 images the pages stay protected (a write there faults once, as before that rule)
+    ('dm/gfx/vk_android/vka_tex.c',
+     '    if (im->track && !im->pdead && im->mem && !im->vpool && im->L.size >= 4096) {\n',
+     '    if (im->track && !im->pdead && im->mem && !im->vpool && im->L.size >= 4096 && g_nlive <= 8192 /* PNL */) {\n'),
     # A list cut at a broken record says what lies there, and whether its submission was replayed late
     ('dm/gfx/vk_android/vka_exec.c',
      '        if (h.size < 8) { VRED("command record of size %u at %p (op %u): the list is cut here", h.size, (const void *)p, h.op); return 0; }\n',
