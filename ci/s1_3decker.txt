@@ -1,0 +1,72 @@
+# Switch 1 profiles from 3decker-NX (3decker/3decker-NX, dm/games, GPL-3.0; each README.md names who made it) for games neither Peanuts Native nor ci/s1_cherry.txt
+# has one of. scripts/build_appimage.sh packs each into the engine copy as pnl-3decker-s1/<id>.tar.xz; pnl_tool.py new-profile starts an experimental profile
+# (Try it anyway) from it in place of the survey's guess, with its shader tables when the game is the very build they were made from.
+# Left out: games that draw through OpenGL or a Vulkan of their own (Fate, Slay the Spire, DOOM 3, Mega Man Legacy Collection, Factorio, UnMetal, Minecraft, Re:ZERO)
+# and Nintendo 64 Online (needs a code generator service this engine has none of).
+# The first line not a comment: the repository and its commit
+https://github.com/3decker/3decker-NX.git 19c973f4af3e9e99f916c22efed763b565b4e433
+010001000EB0C000	Circuit Superstars
+01000F1021FB0000	DRAGON QUEST MONSTERS: The Withered World
+010015401F89E000	Planet of Lana II
+01001C700873E000	GOD EATER 3
+01001C8016B4E000	FIFA 23 Legacy Edition
+010027400CDC6000	Divinity: Original Sin 2 - Definitive Edition
+0100276019E96000	The War of Genesis: Remnants of Gray
+01002C0008E52000	Tales of Vesperia: Definitive Edition
+010038900DFE0000	What Remains of Edith Finch
+010042000A986000	DRAGON QUEST BUILDERS 2
+010042D00D900000	LEGO® Star Wars™: The Skywalker Saga
+010044500C182000	Sid Meier's Civilization VI
+010044500CF8E000	Hellblade: Senua's Sacrifice
+01004A600EC0A000	Immortals Fenyx Rising
+01004B800AF5A000	Bloodstained: Curse of the Moon
+010050F00BC1A000	Resident Evil
+010057A01E4D4000	TSUKIHIME A piece of blue glass moon
+010059D020C26000	MARVEL Cosmic Invasion
+01005F0017566000	Shin chan: Me and the Professor on Summer Vacation -The Endless Seven-Day Journey-
+01005FF002E2A000	Rayman Legends: Definitive Edition
+010060700AC50000	Marvel Ultimate Alliance 3: The Black Order
+0100623017A58000	Alan Wake Remastered
+010064800F66A000	Borderlands: Game of the Year Edition
+01006560184E6000	Mortal Kombat 1
+010066101A55A000	Little Nightmares III
+01006DC010326000	BRAVELY DEFAULT Ⅱ
+0100726014352000	Diablo II: Resurrected
+01007330027EE000	ULTRA STREET FIGHTER II: The Final Challengers
+010075D00E8BA000	Alien: Isolation
+0100777022394000	Cozy Land
+01007F200B0C0000	Ys VIII: Lacrimosa of DANA
+010080001783A000	SD GUNDAM BATTLE ALLIANCE
+0100801011C3E000	Persona 5 Strikers
+0100830004FB6000	L.A. Noire
+0100853015E86000	No Man's Sky
+01008B900DC0A000	FINAL FANTASY VIII Remastered
+01008CB0156BC000	The Legend of Heroes: Trails into Reverie
+01008D4007A1E000	Outlast: Bundle of Terror
+01008F2005154000	South Park: The Fractured but Whole
+010097000BC10000	Resident Evil 0 HD Remaster
+010097100EDD6000	Little Nightmares II
+01009E701356A000	Destroy All Humans!
+0100A0800E9C4000	The Witcher 3: Wild Hunt — Complete Edition
+0100AB401F136000	Guilty Gear Strive
+0100AE0003424000	Shantae: Half-Genie Hero
+0100B12017F0A000	LEGO Bricktales
+0100BAC01E57E000	Ys X: Nordics
+0100BF500207C000	Bloodstained: Ritual of the Night
+0100C29017106000	LIVE A LIVE
+0100C3601518C000	Sid Meier's Civilization VII
+0100CAA026246000	Warhammer Survivors
+0100CF5010FEC000	Bayonetta Origins: Cereza and the Lost Demon
+0100CF801776C000	Live A Live
+0100D250083B4000	Salt and Sanctuary
+0100D39012C1A000	Disney Dreamlight Valley
+0100D440269E8000	Farming Simulator 26: Nintendo Switch Edition
+0100D4900E82C000	Metro 2033 Redux
+0100D5501857E000	Sam & Max: The Devil's Playhouse
+0100D810170D0000	Nine Sols
+0100DC301186A000	Life is Strange Remastered
+0100DD301A686000	LOLLIPOP CHAINSAW RePOP
+0100DE70085E8000	Outlast 2
+0100E5D00CC0C000	Unravel Two
+0100F0C011A68000	Tales from the Borderlands
+0100FD401AB0E000	SHIN MEGAMI TENSEI V: Vengeance (Asian release)

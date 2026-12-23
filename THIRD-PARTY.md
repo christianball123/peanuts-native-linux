@@ -6,6 +6,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 |---|---|---|
 | Peanuts Native (host, packer, game profiles, companion runtime) | github.com/igawa6/peanuts-native | GPL-3.0-or-later as a whole; parts MIT (nxnative by seedds, Banana Native by moceure) — see engine/LICENSE, engine/android/NOTICE.md, engine/dm/third_party/README.md |
 | Switch 1 starting profiles for Try it anyway (engine/pnl-cherry-s1: ci/s1_cherry.txt), imported by Cherry Native from Banana Native | github.com/skoghostz/cherry-native | GPL-3.0 |
+| Switch 1 starting profiles for Try it anyway (engine/pnl-3decker-s1: ci/s1_3decker.txt), each by the author its README.md names; shader finders, code rewriter and 3D view-format changes (patches/3decker_*.diff; parts by seedds/nxnative (MIT), hidayat077/Polar (GPL-3.0) and Wick3dPhant0m/Asterwake) | github.com/3decker/3decker-NX | GPL-3.0 |
 | Switch 2 game profiles (cherry-engine/dm/games: ci/s2_banana.txt) | git.eden-emu.dev/Wick3dPhant0m/BananaNative | MIT, Copyright (c) 2026 seedds |
 | Eden Duo companion packages and their reader modules (usr/share/peanuts-native/companions) | github.com/igawa6/eden-duo-companions | GPL-3.0 |
 | Online rooms' co-op module (runtime/online: peer connections, encryption, resume), by davdxpx, from the branch online/rooms-client (a230ee1f) | github.com/igawa6/peanuts-native | GPL-3.0-or-later; parts MIT (runtime/online/coop/LICENSE) |

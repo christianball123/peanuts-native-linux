@@ -1016,19 +1016,33 @@ def new_profile(nup_path, tid, out_root, name=''):
     work = Path(out_root) / f'{tid}.work'
     shutil.rmtree(work, ignore_errors=True); work.mkdir(parents=True)
     try:
-        seed = ENGINE / 'pnl-cherry-s1' / tid
-        if not (out / 'game.tsv').is_file() and (seed / 'game.tsv').is_file():
-            # Cherry Native's profile of the game (ci/s1_cherry.txt: imported from Banana Native, not yet run there or here) in place of the survey's guess, with its
-            # shader tables: the stamp says they are the ones for this game as it is now, so they are made again only once add-ons or shaders saved in play come
+        seed, seedx = ENGINE / 'pnl-cherry-s1' / tid, ENGINE / 'pnl-3decker-s1' / f'{tid}.tar.xz'
+        have = out / 'game.tsv'
+        if seedx.is_file() and have.is_file() and 'Peanuts Native for Linux (Try it anyway)' in have.read_text(encoding='utf-8', errors='replace'):
+            # a profile an earlier release guessed for a game this one brings a tested profile of (Bayonetta Origins): replaced
+            print('provisional profile: the one guessed by an earlier release is replaced by 3decker-NX\'s', flush=True); shutil.rmtree(out)
+        if not have.is_file() and ((seed / 'game.tsv').is_file() or seedx.is_file()):
+            # another project's profile of the game in place of the survey's guess, with its shader tables: Cherry Native's (ci/s1_cherry.txt: imported from Banana Native,
+            # not yet run there or here) or 3decker-NX's (ci/s1_3decker.txt). The stamp says the tables are the ones for this game as it is now, so they are made again
+            # only once add-ons or shaders saved in play come; 3decker-NX's only for the build of main they were made from, else the full split makes this version's
             tmp = Path(str(out) + '.partial'); shutil.rmtree(tmp, ignore_errors=True)
-            shutil.copytree(seed, tmp)
+            same = True
+            if (seed / 'game.tsv').is_file(): shutil.copytree(seed, tmp); who = 'Cherry Native\'s profile of this game (imported from Banana Native, experimental, not run on this handheld yet)'
+            else:
+                import tarfile
+                box = Path(str(out) + '.unpack'); shutil.rmtree(box, ignore_errors=True)
+                with tarfile.open(seedx, 'r:xz') as tf: tf.extractall(box, filter='data')
+                os.replace(box / tid, tmp); shutil.rmtree(box, ignore_errors=True); who = '3decker-NX\'s profile of this game (experimental, not run on this handheld yet)'
+                with (exefs / 'main').open('rb') as f: h = f.read(0x60)
+                same = h[:4] == b'NSO0' and f'main={h[0x40:0x50].hex()}' in (tmp / 'game.tsv').read_text(encoding='utf-8').split()
+                if not same: print('provisional profile: made from another version of the game, so its shaders are looked for in this one\'s files', flush=True)
             shd0 = Path(out_root) / f'{tid}.shdump'
             n0 = sum(1 for f in shd0.iterdir() if f.name.endswith('.code')) if shd0.is_dir() else 0
-            if (tmp / 'shader_map.tsv').is_file(): (tmp / 'split.stamp').write_text(f'add-ons {len(dlc)}\nsaved shaders {n0}\n', encoding='utf-8')
+            if same and (tmp / 'shader_map.tsv').is_file(): (tmp / 'split.stamp').write_text(f'add-ons {len(dlc)}\nsaved shaders {n0}\n', encoding='utf-8')
             shutil.rmtree(out, ignore_errors=True); os.replace(tmp, out)
-            for sib in sorted(seed.parent.glob(tid[:15] + '?')):   # the other programs of a game of several (Super Mario 3D All-Stars), beside it
+            for sib in sorted(seed.parent.glob(tid[:15] + '?')) if seed.is_dir() else ():   # the other programs of a game of several (Super Mario 3D All-Stars), beside it
                 if sib.name != tid and not (Path(out_root) / sib.name).exists(): shutil.copytree(sib, Path(out_root) / sib.name)
-            print(f'provisional profile: Cherry Native\'s profile of this game (imported from Banana Native, experimental, not run on this handheld yet): {out / "game.tsv"}', flush=True)
+            print(f'provisional profile: {who}: {out / "game.tsv"}', flush=True)
         if not (out / 'game.tsv').is_file():
             print(f'survey: the code modules and RomFS of {"update v" + str(ver) if ver else "the base game"} (no game files are written)', flush=True)
             pack_dump.exefs(exefs, work / 'ExeFS')

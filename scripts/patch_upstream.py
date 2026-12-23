@@ -1268,15 +1268,25 @@ def extra_games(root):
     gj.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
 # Patches as diffs (patches/ in this repo), applied with git apply unless applied already (the marker is in the file)
+# 3decker-NX (github.com/3decker/3decker-NX 19c973f, GPL-3.0; its sources are named in the files), applied before EDITS, whose texts are the ones after them
+FIRST_DIFFS = [
+    # shader finders: Unravel Two (kit.py), Diablo II: Resurrected (casc.py), Rayman Legends (ssr_ipk.py), Luigi's Mansion 2 HD, Mario Golf's 2021 layout, EA's keys;
+    # Unreal shader archives go through the disk instead of memory (Mortal Kombat 1 ran out of memory)
+    ('3decker_shader_tools.diff', 'dm/gfx/tools/shader_split.py', 'KIT = b'),
+    # the code rewriter: hops for games with over 128 MB of code, jump tables (Ultra Street Fighter II), stubs and a frame step by function match
+    ('3decker_rewriter.diff', 'dm/tools/patch_nso.py', 'reach_via'),
+    # a 3D texture's learned view formats hold for every size: Luigi's Mansion 3's light volumes come in a new size per room, each a frame of wrong lighting
+    ('3decker_view_learn_3d.diff', 'dm/gfx/vk_android/vka_tex.c', 'vl_any_size'),
+]
 DIFFS = [   # (diff, the file it changes, a text only the patched file has)
     # Sparus42/peanuts-native b240d88: learn each accelerometer's own 1 G (the AYN Thor's reads about 1.14 G at rest through InputPlumber, so the gyro's rest offset
     # was never taken off and the tilt correction never acted: the aim drifted)
     ('pad_motion_scale.diff', 'dm/host/android/pad_motion.h', 'PAD_MOTION_SCALE_W'),
 ]
-def apply_diffs(root):
+def apply_diffs(root, diffs):
     import subprocess
     pd = Path(__file__).resolve().parent.parent / 'patches'
-    for diff, rel, marker in DIFFS:
+    for diff, rel, marker in diffs:
         if marker in (root / rel).read_text(encoding='utf-8'):
             continue
         r = subprocess.run(['git', 'apply', '-p1', str(pd / diff)], cwd=root, capture_output=True, text=True)
@@ -1288,6 +1298,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     root = Path(sys.argv[1])
+    apply_diffs(root, FIRST_DIFFS)
     for rel, old, new in EDITS:
         p = root / rel
         s = p.read_text(encoding='utf-8')
@@ -1302,7 +1313,7 @@ def main():
     ffr_patches(root)
     ryu_fmz(root)
     extra_games(root)
-    apply_diffs(root)
+    apply_diffs(root, DIFFS)
 
 if __name__ == '__main__':
     main()

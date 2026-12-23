@@ -65,6 +65,18 @@ fi
 n=0; mkdir -p "$E/pnl-cherry-s1"
 for i in $IDS; do if [ ! -d "$E/dm/games/$i" ] && [ -f "$CNS/s1/dm/games/$i/game.tsv" ]; then cp -a "$CNS/s1/dm/games/$i" "$E/pnl-cherry-s1/"; n=$((n + 1)); fi; done
 echo "Cherry Native's Switch 1 profiles: $n starting profiles for Try it anyway"
+# 3decker-NX's Switch 1 profiles (ci/s1_3decker.txt), the same way; each compressed, as their shader tables are 400 MB together
+DKS=$B/3decker-s1; DKURL=$(grep -v '^#' "$HERE/ci/s1_3decker.txt" | head -1 | cut -d' ' -f1); DKREF=$(grep -v '^#' "$HERE/ci/s1_3decker.txt" | head -1 | cut -d' ' -f2)
+IDS=$(grep -o '^01[0-9A-Fa-f]\{14\}' "$HERE/ci/s1_3decker.txt")
+if [ "$(git -C "$DKS" rev-parse HEAD 2>/dev/null)" != "$DKREF" ]; then
+  rm -rf "$DKS"; mkdir -p "$DKS"
+  { git -C "$DKS" init -q && git -C "$DKS" remote add origin "$DKURL" && git -C "$DKS" sparse-checkout set --no-cone $(for i in $IDS; do echo "/dm/games/$i/"; done) &&
+    git -C "$DKS" fetch -q --depth 1 --filter=blob:none origin "$DKREF" && git -C "$DKS" checkout -q FETCH_HEAD; } || { echo "(3decker-NX's Switch 1 profiles could not be fetched)"; rm -rf "$DKS"; }
+fi
+n=0; mkdir -p "$E/pnl-3decker-s1"
+for i in $IDS; do if [ ! -d "$E/dm/games/$i" ] && [ ! -d "$E/pnl-cherry-s1/$i" ] && [ -f "$DKS/dm/games/$i/game.tsv" ]; then
+  tar -C "$DKS/dm/games" --sort=name --owner=0 --group=0 --mtime=@0 -cf - "$i" | xz -T0 -6 > "$E/pnl-3decker-s1/$i.tar.xz"; n=$((n + 1)); fi; done
+echo "3decker-NX's Switch 1 profiles: $n starting profiles for Try it anyway"
 printf '%s\n' dm/games/0100606026F12000/patches.py > "$E/PNL_ENGINE_SYNC"
 (cd "$E" && find pnl-game-patches -type f | sort) >> "$E/PNL_ENGINE_SYNC"
 echo "${UPSTREAM_COMMIT:-unknown}" | cut -c1-12 > "$E/PNL_UPSTREAM_COMMIT"
