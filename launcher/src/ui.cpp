@@ -1546,7 +1546,7 @@ static void screen_game_settings() {
         } } }
     { std::string tid = g.tid; bool fits = !amiibo_fitting(tid).empty();
       link_row("amiibo", std::string(amiibo_on(tid) ? "On" : "Off") + (fits ? " · this game uses amiibo" : "") + " · your amiibo and the stand", w, [tid] { g_amiibo_tid = tid; go(Screen::Amiibo); g_focus_first = true; }); }
-    if (toggle_row("Background shader builds", nullptr, gv("pso_async", "1") == "1", w)) C.set(key("pso_async"), gv("pso_async", "1") == "1" ? "0" : "1");
+    if (toggle_row("Background shader builds", nullptr, pso_async_on(g.tid), w)) C.set(key("pso_async"), pso_async_on(g.tid) ? "0" : "1");
     if (toggle_row("Make missing shaders while playing", "Parts that draw black or invisible are translated in the background and appear a few seconds later, without a rebuild", gv("live_shaders", "1") == "1", w)) C.set(key("live_shaders"), gv("live_shaders", "1") == "1" ? "0" : "1");
     if (toggle_row("Profile frame rate", "On: the game's profile sets its frame rate as on Android (60 fps unlocks, frame limits). Off: the game's own rate", gv("profile_fps", "1") == "1", w)) C.set(key("profile_fps"), gv("profile_fps", "1") == "1" ? "0" : "1");
     if (toggle_row("RAM saver", "Keeps big texture pools in a file instead of memory (for the largest games)", gv("ram_saver", "0") == "1", w)) C.set(key("ram_saver"), gv("ram_saver", "0") == "1" ? "0" : "1");

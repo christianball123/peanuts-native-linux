@@ -977,10 +977,38 @@ EDITS += [
     ('dm/gfx/nvn/hle_nvn.c',
      '        memcpy(cmd_alloc(o, h.size), s, h.size);\n',
      '        { uint8_t *d = cmd_alloc(o, h.size); memcpy(d, s, h.size); cmd_copy_rebase(d, s, h.op, h.size); }   // PNL\n'),
+    # A source list that calls another: the called list's records are copied too, as the driver's copy holds the commands and not a reference to them. The copy held a CALL into
+    # the called recording, which the game may record over at once like the source (Mario Golf: Super Rush): the model then ran whatever stood there
     ('dm/gfx/nvn/hle_nvn.c',
-     "    *(buf_t *)buf = (buf_t){.magic = MAGIC('B', 'U', 'F', 0), .pool = bb->pool, .off = bb->off, .size = bb->size};\n",
-     "    *(buf_t *)buf = (buf_t){.magic = MAGIC('B', 'U', 'F', 0), .pool = bb->pool, .off = bb->off, .size = bb->size};\n"
-     '    if (bb->pool->vmode == 2) ONCE_LOG("[RED] PNL: a buffer in a sparse virtual pool (pool %p offset %#llx size %#llx): its pages are not mapped here, the GPU reads nothing there", (const void *)bb->pool, (unsigned long long)bb->off, (unsigned long long)bb->size);\n'),
+     'static void cmd_copy_list(cmd_t *o, const uint8_t *s) {\n',
+     'static void cmd_copy_list_at(cmd_t *o, const uint8_t *s, int depth) {   // PNL: depth, the called lists\n'),
+    ('dm/gfx/nvn/hle_nvn.c',
+     '        if (h.op == OP_JUMP && h.size >= 16) { memcpy(&s, s + 8, 8); continue; }\n        if (h.size < 8 ||',
+     '        if (h.op == OP_JUMP && h.size >= 16) { memcpy(&s, s + 8, 8); continue; }\n'
+     '        if (h.op == OP_CALL && h.size >= 16 && depth < 16) {   // PNL\n'
+     '            const uint8_t *t; memcpy(&t, s + 8, 8);\n'
+     '            { static _Atomic uint64_t k; uint64_t m = atomic_fetch_add(&k, 1) + 1; if (!(m & (m - 1))) LOG("[nvn] PNL: CopyCommands: a list the source calls is copied with it (%llu so far)", (unsigned long long)m); }\n'
+     '            cmd_copy_list_at(o, t, depth + 1); s += h.size; continue;\n'
+     '        }\n'
+     '        if (h.size < 8 ||'),
+    ('dm/gfx/nvn/hle_nvn.c',
+     'NVN(nvnCommandBufferCopyCommands, void, NVNcommandBuffer *c, int n, const NVNcommandHandle *h) {\n',
+     'static void cmd_copy_list(cmd_t *o, const uint8_t *s) { cmd_copy_list_at(o, s, 0); }   // PNL\n'
+     'NVN(nvnCommandBufferCopyCommands, void, NVNcommandBuffer *c, int n, const NVNcommandHandle *h) {\n'),
+    # PNL_LENT_KEEP=1: a grant of command memory that starts before a list whose tail is in a lent segment may only be a wide grant for the list in front of it (engines grant at
+    # least 512 bytes for a list measured smaller and write only its records), so it does not free the segment: the list is still called. One that starts at the list, or inside it,
+    # records over it. Past 512 MB of segments every overlap frees again
+    ('dm/gfx/nvn/hle_nvn.c',
+     '    for (int i = 0; i < g_nhostseg; i++) if (g_hostseg[i].busy && g_hostseg[i].org_hi > lo && g_hostseg[i].org_lo < hi) g_hostseg[i].busy = 0;\n',
+     '    static int keep = -1; if (keep < 0) { const char *e = getenv("PNL_LENT_KEEP"); keep = e && *e == \'1\'; }   // PNL\n'
+     '    for (int i = 0; i < g_nhostseg; i++) if (g_hostseg[i].busy && g_hostseg[i].org_hi > lo && g_hostseg[i].org_lo < hi) {\n'
+     '        if (keep && g_hostseg[i].org_lo > lo && g_hostseg_bytes < (512u << 20)) {   // PNL\n'
+     '            static uint64_t k; k++; if (!(k & (k - 1))) LOG("[nvn] PNL: a grant that starts before a list keeps the segment lent to it (%llu so far)", (unsigned long long)k);\n'
+     '            continue; }\n'
+     '        g_hostseg[i].busy = 0; }\n'),
+    ('dm/gfx/nvn/hle_nvn.c',
+     '    if (t == 1 || t % 1024 == 0) LOG("[nvn] the game\'s command memory ran short, the host lends a segment',
+     '    if (!(t & (t - 1)) || t % 1024 == 0) LOG("[nvn] the game\'s command memory ran short, the host lends a segment'),
 ]
 
 def online_rooms(root):

@@ -902,6 +902,10 @@ void clocks(bool on) {
 
 // ---------- play ----------
 // Games whose own Unreal allocator the build keeps (scripts/patch_upstream.py, patch_nso.py PNL_UE_OWN_MALLOC): part of the build's stamp, so a game built before asks for a build
+bool pso_async_on(const std::string &tid) {
+    if (tid == "0100C9C00E25C000" && !C.kv.count(tid + ".pso_async")) return false;   // see play_start
+    return C.game(tid, "pso_async", "1") == "1";
+}
 static bool ue_own_malloc(const std::string &tid) { return tid == "0100606026F12000"; }
 std::string latest_capture(const std::string &tid) {
     std::string dir = P.data + "/captures", best; time_t bt = 0;
@@ -1197,7 +1201,11 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
       std::string icd = P.share + "/turnip/" + drv + "/freedreno_icd.json";
       if (drv != "system" && is_file(icd)) { env.push_back("VK_DRIVER_FILES=" + icd); env.push_back("VK_ICD_FILENAMES=" + icd); } }
     // Per game, found on the Thor (ArmadaOS, Mesa 26.3 Turnip); a game's extra environment comes later and wins
-    env.push_back("DM_VK_PSO_ASYNC=" + std::string(C.game(g.tid, "pso_async", "1") == "1" ? "2" : "0"));
+    // Mario Golf: Super Rush draws parts of a course once, while it loads, and only reads them from then on: with the background builds 6,000 draws of a load were skipped and
+    // what they held stayed missing for the round. Its pipelines are made at once unless the game's own setting says otherwise (1.5 s in all at a load).
+    // PNL_LENT_KEEP: command memory lent to a list the game still calls stays with it (patch_upstream.py)
+    env.push_back("DM_VK_PSO_ASYNC=" + std::string(pso_async_on(g.tid) ? "2" : "0"));
+    if (!aw && g.tid == "0100C9C00E25C000") env.push_back("PNL_LENT_KEEP=1");
     std::string mode = C.game(g.tid, "console_mode", "auto"); if (mode == "handheld") env.push_back("DM_OPMODE=0"); else if (mode == "docked") env.push_back("DM_OPMODE=1");
     if (C.game(g.tid, "ram_saver", "0") == "1") { env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); }
     // the Upscaler (as the Android app's GameUpscaler): what runs in place of a game's own neural upscaler and how a smaller picture is scaled to the screen.
