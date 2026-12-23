@@ -68,9 +68,9 @@ std::string version_display(uint32_t v);   // 65536 → "v65536"
 
 // ---------- Processes ----------
 // argv[0] is looked up on PATH. env: extra KEY=value lines over this process's environment. out_fd: where stdout and stderr go (-1: /dev/null)
-pid_t spawn(const std::vector<std::string> &argv, const std::vector<std::string> &env, int out_fd, bool own_group);
+pid_t spawn(const std::vector<std::string> &argv, const std::vector<std::string> &env, int out_fd, bool own_group, bool errors = true);   // errors: its stderr goes to out_fd too, else nowhere
 // Runs to the end; the output (stdout and stderr) comes back
-int run_capture(const std::vector<std::string> &argv, const std::vector<std::string> &env, std::string &out);
+int run_capture(const std::vector<std::string> &argv, const std::vector<std::string> &env, std::string &out, bool errors = true);
 
 // A long job (a build, the tools setup): its output line by line, its state, cancel
 struct Job {

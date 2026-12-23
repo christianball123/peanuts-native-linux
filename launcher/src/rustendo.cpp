@@ -121,7 +121,8 @@ static Answer http(const std::string &method, const std::string &path, const std
     if (!body.empty()) c += "data-raw = " + quoted(body) + "\nheader = " + quoted(std::string("Content-Type: ") + (body[0] == '{' ? "application/json" : "application/x-www-form-urlencoded")) + "\n";
     Answer a; std::string out;
     if (!write_private(f, c)) return a;
-    run_capture({"curl", "-q", "-K", f}, {}, out); unlink(f.c_str());
+    // its stdout alone: started from Steam, the overlay in LD_PRELOAD makes ld.so print an error before the answer, which then was no JSON ("error 200" at the sign-in)
+    run_capture({"curl", "-q", "-K", f}, {"LD_PRELOAD="}, out, false); unlink(f.c_str());
     size_t k = out.rfind('\n'); if (k == std::string::npos) return a;
     a.status = atoi(out.c_str() + k + 1); a.body = out.substr(0, k); return a;
 }

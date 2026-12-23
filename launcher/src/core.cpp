@@ -108,7 +108,7 @@ static std::vector<std::string> merged_env(const std::vector<std::string> &extra
     for (auto &s : extra) { size_t k = s.find('='); if (k == std::string::npos) continue; std::string key = s.substr(0, k); if (!m.count(key)) order.push_back(key); m[key] = s; }
     std::vector<std::string> out; for (auto &k : order) out.push_back(m[k]); return out;
 }
-pid_t spawn(const std::vector<std::string> &argv, const std::vector<std::string> &env, int out_fd, bool own_group) {
+pid_t spawn(const std::vector<std::string> &argv, const std::vector<std::string> &env, int out_fd, bool own_group, bool errors) {
     std::vector<std::string> envs = merged_env(env);
     std::vector<char *> a, e; for (auto &s : argv) a.push_back((char *)s.c_str()); a.push_back(nullptr);
     for (auto &s : envs) e.push_back((char *)s.c_str()); e.push_back(nullptr);
@@ -117,7 +117,7 @@ pid_t spawn(const std::vector<std::string> &argv, const std::vector<std::string>
     if (pid == 0) {
         if (own_group) setpgid(0, 0);
         int dn = open("/dev/null", O_RDWR); dup2(dn, 0);
-        int o = out_fd >= 0 ? out_fd : dn; dup2(o, 1); dup2(o, 2);
+        int o = out_fd >= 0 ? out_fd : dn; dup2(o, 1); dup2(errors ? o : dn, 2);
         for (int fd = 3; fd < 1024; fd++) close(fd);
         signal(SIGPIPE, SIG_DFL); signal(SIGCHLD, SIG_DFL);
         if (argv[0].find('/') != std::string::npos) execve(a[0], a.data(), e.data());
@@ -126,9 +126,9 @@ pid_t spawn(const std::vector<std::string> &argv, const std::vector<std::string>
     }
     return pid;
 }
-int run_capture(const std::vector<std::string> &argv, const std::vector<std::string> &env, std::string &out) {
+int run_capture(const std::vector<std::string> &argv, const std::vector<std::string> &env, std::string &out, bool errors) {
     int p[2]; if (pipe2(p, O_CLOEXEC)) return -1;
-    pid_t pid = spawn(argv, env, p[1], false); close(p[1]);
+    pid_t pid = spawn(argv, env, p[1], false, errors); close(p[1]);
     out.clear(); char b[8192]; ssize_t n; while ((n = read(p[0], b, sizeof b)) > 0) out.append(b, (size_t)n); close(p[0]);
     if (pid < 0) return -1;
     int st = 0; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
@@ -1617,7 +1617,7 @@ static std::string json_value(const std::string &j, const std::string &key, size
 bool update_check(UpdateInfo &out, std::string &why) {
     std::string body;
     int rc = run_capture({"curl", "-fsSL", "--max-time", "12", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: peanuts-native-linux/" + P.version,
-                          "https://api.github.com/repos/" + update_repo() + "/releases/latest"}, {}, body);
+                          "https://api.github.com/repos/" + update_repo() + "/releases/latest"}, {}, body, false);   // stdout alone: started from Steam, ld.so's complaint about the overlay comes before the answer
     if (rc != 0) { why = rc == 127 || rc == -1 ? "curl is not installed" : "GitHub could not be reached (offline, or no release yet)"; return false; }
     size_t p = 0; out.version = json_value(body, "tag_name", p);
     if (out.version.empty()) { why = "GitHub's answer had no release in it"; return false; }
@@ -1691,8 +1691,8 @@ std::shared_ptr<Job> update_job(const UpdateInfo &u) {
         j.set_phase("Checking the download");
         if (!u.sha_url.empty()) {
             std::string want, got;
-            if (run_capture({"curl", "-fsSL", "--max-time", "30", u.sha_url}, {}, want) != 0) { unlink(tmp.c_str()); j.add_line("[RED] the checksum file could not be downloaded"); return 1; }
-            run_capture({"sha256sum", tmp}, {}, got);
+            if (run_capture({"curl", "-fsSL", "--max-time", "30", u.sha_url}, {}, want, false) != 0) { unlink(tmp.c_str()); j.add_line("[RED] the checksum file could not be downloaded"); return 1; }
+            run_capture({"sha256sum", tmp}, {}, got, false);
             want = trim(want).substr(0, 64); got = trim(got).substr(0, 64);
             if (want.size() != 64 || want != got) { unlink(tmp.c_str()); j.add_line("[RED] the download is damaged (SHA-256 " + got + ", expected " + want + "): nothing was changed"); return 1; }
             j.add_line("SHA-256 " + got + ": correct");
