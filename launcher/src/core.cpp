@@ -1110,7 +1110,12 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // wrote over memory that game had moved on to using (its shader code changed under it, models broke and the render thread crashed). It was off for every game
     // for a while, and three games then lost what the copies make: The Legend of Zelda: Echoes of Wisdom (letters of its glyph cache, some models), DRAGON BALL
     // Xenoverse 2 (garbled text, no character models) and Rhythm Heaven Groove (the Yum Bot game drew nothing). "DM_VK_B2T_MIRROR=0" / "=1" in a game's extra environment
-    if (!aw) env.push_back(g.tid == "0100606026F12000" ? "DM_VK_B2T_MIRROR=0" : "DM_VK_B2T_MIRROR=1");
+    // Pokémon Mystery Dungeon: Rescue Team DX the same as RESONANCE: it played clean for 12 minutes while the mirror was off (its fixes below were found then), and its
+    // textures and models broke again once the mirror was back on for every game
+    if (!aw) env.push_back(g.tid == "0100606026F12000" || g.tid == "01003D200BAA2000" ? "DM_VK_B2T_MIRROR=0" : "DM_VK_B2T_MIRROR=1");
+    // Every game: a memory pool of up to 1.25 GB is placed whole. By parts (upstream's way from 1 GB on), the parts are joined into new memory when a buffer lies across
+    // two of them, and that is what burst Xenoverse 2's models. Larger pools stay in parts: whole, a 3.4 GB pool (Pokopia) does not fit a handheld with 12 GB
+    if (!aw) env.push_back("DM_VK_PLACE_PART_MB=1280");
     // FINAL FANTASY RESONANCE: the game profile recommends DM_VK_IMG_FLOAT on every driver (its lighting volumes wrote NaN on Turnip: the picture and the HUD strobed,
     // upstream issue #489). The profile's "recommend" rows are not read by this launcher, so it is set here; "DM_VK_IMG_FLOAT=0" in the game's extra environment turns it off
     if (g.tid == "0100606026F12000") env.push_back("DM_VK_IMG_FLOAT=1");
@@ -1158,6 +1163,15 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         "DM_VK_PLACE_PART_MB=0",
         // Its heap broke into pieces with large blocks on 64 KB boundaries, and a load never ended (a 98 MB block refused with 505 MB free). "DM_ALLOC_BIG_ALIGN=1": aligned
         "DM_ALLOC_BIG_ALIGN=0"}) env.push_back(e);
+    // Game settings › Fix broken models: every remedy found so far for models that burst and scrambled textures, for a game that has no fix of its own yet: pools of up to
+    // 2 GB placed whole, shader-code pools placed at once, the replay on the game's own thread, and copies into textures not mirrored into their storage (or, in the games
+    // that lose text or models without the mirror, only repeated ones not). It costs speed and memory, so it is off by default
+    if (!aw && C.game(g.tid, "safe_gfx", "0") == "1") {
+        bool needs_mirror = g.tid == "01008CF01BAAC000" || g.tid == "010078D000F88000" || g.tid == "0100D9F01D474000" || g.tid == "010085500130A000";
+        for (const char *e : {"DM_VK_SB_GW=1", "DM_VK_WORKER=0", "DM_VK_PLACE_SHADER_POOLS=1"}) env.push_back(e);
+        if (g.tid != "010078D000F88000") env.push_back("DM_VK_PLACE_PART_MB=2048");
+        env.push_back(needs_mirror ? "PNL_B2T_REPEAT_FRAMES=60" : "DM_VK_B2T_MIRROR=0");
+    }
     // Luigi's Mansion 3 froze at its first loading screen with nothing in the log: when no frame comes for 4 seconds, what each of the game's threads waits for is
     // written to the log (four times a freeze; the game goes on), and every 2 s how much of its files it has read. "DM_STALL_DUMP=0" in the extra environment: off
     if (g.tid == "0100DCA0064A6000") env.push_back("DM_STALL_DUMP=4");
@@ -1264,6 +1278,46 @@ bool play_poll(pid_t pid, int &rc) {
     online_host_end();   // the router's port, when this game was an online host
     rustendo_play_end();
     return true;
+}
+
+// ---------- logs too large to send ----------
+// A game's log of over 64 MB (one line at every draw made one of over 1 GB before runtime/src/pnl_log.c held such lines back) becomes its first 6 MB, its last 6 MB and,
+// between them, the kinds of line that filled it, with how often each came. Logs of other names, and one written to in the last two minutes, are left alone
+static std::string log_kind(const char *p, size_t n) {
+    std::string o; for (size_t i = 0; i < n && o.size() < 110;) { unsigned char c = (unsigned char)p[i];
+        if (c >= '0' && c <= '9') { while (i < n && (isdigit((unsigned char)p[i]) || (p[i] >= 'a' && p[i] <= 'f') || p[i] == 'x')) i++; o += '#'; } else { o += (char)c; i++; } }
+    return o;
+}
+static bool log_shrink(const std::string &path) {
+    const long long KEEP = 6 << 20; struct stat st; if (stat(path.c_str(), &st) || st.st_size < (64ll << 20) || time(nullptr) - st.st_mtime < 120) return false;
+    FILE *in = fopen(path.c_str(), "rbe"); if (!in) return false;
+    std::string tmp = path + ".short"; FILE *out = fopen(tmp.c_str(), "wbe"); if (!out) { fclose(in); return false; }
+    struct Kind { unsigned long long n = 0, bytes = 0; std::string first; }; std::map<std::string, Kind> kinds;
+    char *l = nullptr; size_t cap = 0; ssize_t n; long long at = 0; bool said = false;
+    auto summary = [&] {
+        std::vector<std::pair<std::string, Kind>> v(kinds.begin(), kinds.end()); std::sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.second.bytes > b.second.bytes; });
+        fprintf(out, "\n[log] shortened by the launcher: it was %lld MB. The middle is left out; what filled it, most first:\n", (long long)st.st_size >> 20);
+        for (size_t i = 0; i < v.size() && i < 60; i++) fprintf(out, "[log] %llu times, %llu KB: %s\n", v[i].second.n, v[i].second.bytes >> 10, v[i].second.first.c_str());
+        fprintf(out, "[log] and the end:\n"); said = true; };
+    while ((n = getline(&l, &cap, in)) > 0) {
+        if (at < KEEP) fwrite(l, 1, (size_t)n, out);
+        else if (at < st.st_size - KEEP) { std::string key = log_kind(l, (size_t)n); auto it = kinds.find(key);
+            if (it == kinds.end()) { if (kinds.size() >= 4000) key = "(other lines)"; it = kinds.emplace(key, Kind()).first; it->second.first = trim(std::string(l, std::min<size_t>((size_t)n, 700))); }
+            it->second.n++; it->second.bytes += (unsigned long long)n; }
+        else { if (!said) summary(); fwrite(l, 1, (size_t)n, out); }
+        at += n;
+    }
+    free(l); fclose(in); if (!said) summary();
+    bool ok = !ferror(out); ok = fclose(out) == 0 && ok;
+    if (ok && rename(tmp.c_str(), path.c_str()) == 0) return true;
+    unlink(tmp.c_str()); return false;
+}
+void logs_shrink_async() {   // when the launcher opens
+    std::thread([] {
+        DIR *d = opendir(P.logs.c_str()); if (!d) return; std::vector<std::string> v;
+        while (dirent *e = readdir(d)) { std::string n = e->d_name; if (n.size() > 21 && n.rfind("01", 0) == 0 && n[16] == '-' && n.compare(n.size() - 4, 4, ".log") == 0) v.push_back(P.logs + "/" + n); }
+        closedir(d); for (auto &p : v) log_shrink(p);
+    }).detach();
 }
 
 // ---------- the bottom screen ----------

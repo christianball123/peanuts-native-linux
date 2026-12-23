@@ -181,6 +181,7 @@ std::string rustendo_play_begin(const Game &g, std::vector<std::string> &env); v
 // Starts the game; the launcher waits on it with play_wait
 pid_t play_start(const Game &g, std::string &log_path, std::string &error, const std::string &replay = "");   // replay: a debug capture to replay (PNL_REPLAY) instead of playing
 std::string latest_capture(const std::string &tid);   // the newest debug capture of the game (captures/<title>-*.nvncap), or ""
+void logs_shrink_async();   // game logs of over 64 MB made short enough to send
 bool play_poll(pid_t pid, int &rc);   // true once it has ended
 void clocks(bool on);
 

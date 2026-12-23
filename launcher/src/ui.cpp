@@ -1555,6 +1555,7 @@ static void screen_game_settings() {
           std::string log, err; pid_t pid = play_start(gg, log, err, cap);
           if (pid < 0) message("The replay could not start", err);
           else message("Replaying the capture", "This takes a few minutes. When the game's log in the logs folder ends with \"replay ended\", send that log and the folder " + basename_of(cap) + ".out (zip it) from the captures folder."); }); } }
+    if (toggle_row("Fix broken models", "For models that burst into spikes and scrambled textures: turns on every fix found so far. The game may run slower and needs more memory", gv("safe_gfx", "0") == "1", w)) C.set(key("safe_gfx"), gv("safe_gfx", "0") == "1" ? "0" : "1");
     if (toggle_row("Android's way", "Runs the game with Peanuts Native's Android settings instead of this port's Linux fixes (for comparing)", gv("android_way", "0") == "1", w)) C.set(key("android_way"), gv("android_way", "0") == "1" ? "0" : "1");
     if (toggle_row("Motion controls", nullptr, gv("gyro", "1") == "1", w)) C.set(key("gyro"), gv("gyro", "1") == "1" ? "0" : "1");
     if (toggle_row("Rumble", nullptr, gv("rumble", "1") == "1", w)) C.set(key("rumble"), gv("rumble", "1") == "1" ? "0" : "1");
@@ -1792,7 +1793,7 @@ int main(int argc, char **argv) {
     else if (!keys_ok() || !is_dir(C.get("games_dir"))) go(Screen::Setup);
     else { go(Screen::Library); LIB.rescan(); }
     if (C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
-    if (!getenv("PNL_DEMO")) rustendo_watch();
+    if (!getenv("PNL_DEMO")) { rustendo_watch(); logs_shrink_async(); }
     std::string why; if (!tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
     // ---- screenshot hooks for the build machine's checks: PNL_SHOT=<file.bmp> after PNL_SHOT_FRAMES frames; PNL_DEMO=1 fills the library with sample games ----
     const char *shot = getenv("PNL_SHOT"); int shot_frames = getenv("PNL_SHOT_FRAMES") ? atoi(getenv("PNL_SHOT_FRAMES")) : 30, frame = 0;

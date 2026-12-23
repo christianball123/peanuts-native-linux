@@ -145,7 +145,7 @@ string(REPLACE ";" ":" PNL_MOD_LIBS_STR "${PNL_MOD_LIBS}")
 set_source_files_properties(${HOST}/hle_mod.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${PNL_MOD_LIBS_STR}\"")
 
 # ---- The Linux glue: shims on SDL3 / FFmpeg / glibc (no __ANDROID__ here: SDL's headers would take it for Android) ----
-add_library(pnl_shim STATIC ${PNL}/pnl_window.c ${PNL}/pnl_aaudio.c ${PNL}/pnl_mediacodec.c ${PNL}/pnl_misc.c ${PNL}/pnl_companion.c)
+add_library(pnl_shim STATIC ${PNL}/pnl_window.c ${PNL}/pnl_aaudio.c ${PNL}/pnl_mediacodec.c ${PNL}/pnl_misc.c ${PNL}/pnl_log.c ${PNL}/pnl_companion.c)
 target_include_directories(pnl_shim PRIVATE ${SHIM} ${PNL} ${PNL_PREFIX}/include ${TP}/vulkan-headers/include)
 target_compile_options(pnl_shim PRIVATE -O2 -g -Wall -fPIC)
 target_compile_definitions(pnl_shim PRIVATE _GNU_SOURCE)

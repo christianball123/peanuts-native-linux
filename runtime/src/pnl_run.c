@@ -387,8 +387,10 @@ static void quit_now(int code) {
     _exit(code);
 }
 
+void pnl_log_limit(void);   // pnl_log.c
 int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IOLBF, 0);
+    pnl_log_limit();
     int tls = pnl_tls_check();
     if (tls) { note("[RED] this build's thread slot is at tpidr_el0 %+d, not +16: games would crash. Please report this with your system details.", tls); return 3; }
     if (argc < 2) { fprintf(stderr, "usage: peanuts-run <pack folder>   (normally started by Peanuts Native)\n"); return 2; }
