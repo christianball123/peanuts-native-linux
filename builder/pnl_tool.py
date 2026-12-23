@@ -455,7 +455,19 @@ def catalog(src, dst):
         builds = ','.join(f'{b.get("display") or b.get("number")}={b.get("number")}' for b in gm.get('builds', []))
         name = gm.get('name', '').replace('\t', ' ')
         lines.append('\t'.join([gm['title_id'].upper(), name, builds, '1' if gm.get('companion') else '0']))
-    Path(dst).write_text('# title id\tname\tbuilds (display=version number)\tcompanion\n' + '\n'.join(lines) + '\n', encoding='utf-8')
+    # the profiles in dm/games that games.json leaves out (upstream's release list, peanuts/release-titles.txt, names what its APK ships): the build engine has them, so
+    # without a row here such a game was sent to Try it anyway, which stops at a game that has a profile (Hyrule Warriors: Definitive Edition). Marked in the fifth column
+    listed = {l.split('\t')[0] for l in lines}
+    for f in sorted(Path(src).resolve().parent.parent.glob('dm/games/01*/game.tsv')):
+        tid = f.parent.name.upper()
+        if len(tid) != 16 or tid in listed or int(tid, 16) & 0x1FFF: continue   # (a program of a game of several is not a game of its own)
+        kv, builds = {}, []
+        for l in f.read_text(encoding='utf-8').splitlines():
+            c = l.split('\t')
+            if len(c) >= 2 and c[0] == 'name': kv['name'] = c[1].strip()
+            if len(c) >= 3 and c[0] == 'build' and c[1][:1] == 'v' and c[1][1:].isdigit(): builds.append(f'{c[1] if c[2].strip() in ("", "?") else c[2].strip()}={c[1][1:]}')
+        if builds: lines.append('\t'.join([tid, kv.get('name') or tid, ','.join(builds), '0', '1']))
+    Path(dst).write_text('# title id\tname\tbuilds (display=version number)\tcompanion\tnot on the release list\n' + '\n'.join(lines) + '\n', encoding='utf-8')
     print(f'{len(lines)} games')
 
 

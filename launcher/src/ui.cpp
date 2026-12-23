@@ -613,6 +613,7 @@ static void screen_game() {
         { std::string lab = companion_label(g);
           if (!lab.empty()) info_row("Bottom screen", C.game(g.tid, "bottom_screen", "1") == "1" ? lab : lab + " (off in Game settings)", C.game(g.tid, "bottom_screen", "1") == "1" ? C_OK : C_DIM);
           else if (g.cat->companion) info_row("Bottom screen", "Has an Eden Duo companion that is not bundled yet: import its .dsmod.zip in Game settings", C_DIM); }
+        if (g.cat->unlisted) info_row("Profile", "New: Peanuts Native has a setup for this game but has not released it yet. It may not run right.", C_WARN);
         if (g.cat->provisional) info_row("Profile", "Experimental: guessed from your game files on this handheld (Try it anyway). It may not start or may not draw right.", C_WARN);
         if (g.cat->provisional) {   // the shaders the game saved in play (pnl_tool.py launch: DM_NVN_SHDUMP) against those the last split read (new-profile's split.stamp)
             static std::string st_tid; static Uint64 st_at = 0; static int st_saved = 0, st_split = 0;

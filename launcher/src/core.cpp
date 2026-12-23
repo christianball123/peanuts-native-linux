@@ -187,7 +187,7 @@ void Catalog::load(const std::string &path) {
     for (auto &l : split(read_file(path), '\n')) {
         if (l.empty() || l[0] == '#') continue;
         auto c = split(l, '\t'); if (c.size() < 4) continue;
-        CatalogEntry e; e.tid = c[0]; e.name = c[1]; e.companion = c[3] == "1";
+        CatalogEntry e; e.tid = c[0]; e.name = c[1]; e.companion = c[3] == "1"; e.unlisted = c.size() > 4 && trim(c[4]) == "1";
         for (auto &b : split(c[2], ',')) { size_t k = b.find('='); if (k == std::string::npos) continue; e.builds.push_back({b.substr(0, k), (uint32_t)strtoul(b.c_str() + k + 1, nullptr, 10)}); }
         by_tid[e.tid] = e;
     }
@@ -597,7 +597,7 @@ static std::string live_lib_dir(const std::string &tid) { return P.data + "/live
 std::shared_ptr<Job> build_job(const Game &g0, bool force) {
     Game g = g0;
     std::string log = P.logs + "/build-" + g.tid + "-" + now_stamp() + ".log";
-    bool experimental = !g.cat || g.cat->provisional;   // Try it anyway: no profile yet, or an experimental one (its shader split made again while it is empty)
+    bool experimental = (!g.cat || g.cat->provisional) && !is_file(P.engine + "/dm/games/" + g.tid + "/game.tsv") && !is_file(P.engine_src + "/dm/games/" + g.tid + "/game.tsv");   // Try it anyway: no profile yet, or an experimental one (its shader split made again while it is empty)
     return start_job((experimental ? "Trying " : "Building ") + g.name, log, {
         [g, force, experimental](Job &j) {
             if (aw_mode(g)) {   // Asterwake's packer (scripts/pack_android.py, as its Linux linux-pack.sh runs it) from the game's .nup or dump folder
