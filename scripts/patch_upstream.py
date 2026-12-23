@@ -941,12 +941,13 @@ EDITS += [
     ('scripts/pack_android.py',
      '    if lost or more:\n        eg = lambda ks:',
      '    if lost or (more and not os.environ.get(\'PNL_NEW_PROFILE\')):   # PNL: a provisional profile\'s own tables came from the same decoder\n        eg = lambda ks:'),
+    # (after new-profile has run: it says whether the decoder was needed)
     ('peanuts/scripts/peanuts_build.py',
-     "    if 'DM_UE_DECODE' in pc:   # the folder",
+     "    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in C",
      "    pnl_ooz = REPO / 'peanuts/.build/ooz/unoodle'\n"
      "    if os.environ.get('PNL_NEW_PROFILE') and app and 'DM_OODLE_OOZ' not in pc and not os.environ.get('DM_OODLE_OOZ') and pnl_ooz.is_file() and (Path(os.environ['PNL_NEW_PROFILE']) / app / 'oodle.used').is_file():\n"
      "        pc['DM_OODLE_OOZ'] = str(pnl_ooz)   # PNL: the profile's shaders came through the bundled Oodle decoder, so the pack's split takes it too\n"
-     "    if 'DM_UE_DECODE' in pc:   # the folder"),
+     "    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in C"),
     # CopyCommands: a record that holds its own snapshot (the program of a BindProgram, the textures of SetRenderTargets, copies and clears) also holds the pointer to it.
     # Copied byte for byte, the pointer still named the snapshot in the source recording, which the game records over at once: Mario Golf: Super Rush takes each model's
     # set-up out of one scratch recording that way, and its draws were skipped ("program memory that holds no program") or took another model's program
