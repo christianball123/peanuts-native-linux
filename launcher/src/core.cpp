@@ -155,6 +155,63 @@ std::shared_ptr<Job> start_job(const std::string &title, const std::string &log_
     }).detach();
     return j;
 }
+// ---------- memory ----------
+// Kirby's Return to Dream Land Deluxe, log fc37f958 (2026-12-23): the game started with about 1 GB less memory free than the runs before, all of it and all of the swap
+// went, and the whole handheld froze. So the log now says at the start what memory is free and which programs hold the most, and a game that is about to take the last
+// of it is ended while the system still answers
+static bool mem_free(long &avail, long &swap) {   // MiB
+    static char b[8192]; int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC); if (fd < 0) return false;
+    ssize_t n = read(fd, b, sizeof b - 1); close(fd); if (n <= 0) return false; b[n] = 0;
+    const char *a = strstr(b, "MemAvailable:"), *s = strstr(b, "SwapFree:"); if (!a) return false;
+    avail = strtol(a + 13, nullptr, 10) >> 10; swap = s ? strtol(s + 9, nullptr, 10) >> 10 : 0; return true;
+}
+static std::string mem_users(size_t most) {   // the programs that hold the most memory, copies of one together: "steamwebhelper 1.2 GB (9), ..."
+    std::map<std::string, std::pair<long, int>> by; DIR *d = opendir("/proc"); if (!d) return "";
+    while (dirent *e = readdir(d)) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        FILE *f = fopen((std::string("/proc/") + e->d_name + "/status").c_str(), "re"); if (!f) continue;
+        char l[256]; std::string name; long kb = 0;   // anonymous and shared memory and what is swapped out; not RssFile, which the system takes back by itself
+        while (fgets(l, sizeof l, f)) {
+            if (!strncmp(l, "Name:", 5)) name = trim(l + 5);
+            else if (!strncmp(l, "RssAnon:", 8) || !strncmp(l, "RssShmem:", 9) || !strncmp(l, "VmSwap:", 7)) kb += strtol(strchr(l, ':') + 1, nullptr, 10);
+        }
+        fclose(f); if (kb > 0) { auto &v = by[name]; v.first += kb; v.second++; }
+    }
+    closedir(d);
+    std::vector<std::pair<std::string, std::pair<long, int>>> v(by.begin(), by.end()); std::sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.second.first > b.second.first; });
+    std::string o; char t[64];
+    for (size_t i = 0; i < v.size() && i < most; i++) {
+        if (v[i].second.first < 50 << 10) break;
+        snprintf(t, sizeof t, " %.1f GB", v[i].second.first / 1048576.0); o += (i ? ", " : "") + v[i].first + t; if (v[i].second.second > 1) o += " (" + std::to_string(v[i].second.second) + ")"; }
+    return o;
+}
+static std::atomic<pid_t> g_mem_pid{-1}; static std::mutex g_mem_mu; static std::string g_mem_note;
+std::string play_memory_note() { std::lock_guard<std::mutex> l(g_mem_mu); return g_mem_note; }
+static void mem_log(const std::string &path, const std::string &line) {
+    int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC); if (fd < 0) return; std::string t = "[launcher] " + line + "\n"; if (write(fd, t.data(), t.size()) < 0) {} close(fd); }
+// The last of the memory: under 250 MB left and under 350 with the swap. A run of the same game that went well had 513 and 1274
+bool mem_gone(long avail, long swap) { return avail < 250 && avail + swap < 350; }
+static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8); }
+static void mem_guard(pid_t pid, const std::string &log) {
+    { std::lock_guard<std::mutex> l(g_mem_mu); g_mem_note.clear(); }
+    g_mem_pid = pid;
+    { int fd = open(("/proc/" + std::to_string(pid) + "/oom_score_adj").c_str(), O_WRONLY | O_CLOEXEC); if (fd >= 0) { if (write(fd, "900", 3) < 0) {} close(fd); } }   // should the kernel have to end a program, the game, not the desktop
+    std::thread([pid, log] {
+        int low = 0; long a = 0, s = 0; double said = 0; const char *off = getenv("PNL_MEMORY_GUARD"); const bool on = !(off && !strcmp(off, "0"));
+        while (g_mem_pid == pid) {
+            usleep(300000); if (!mem_free(a, s)) continue;
+            if (a + s < 900 && now_s() - said > 60) { said = now_s(); mem_log(log, "memory is low: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free"); }
+            low = mem_gone(a, s) ? low + 1 : 0;
+            if (low < 2 || !on || g_mem_pid != pid) continue;
+            std::string who = mem_users(6);   // read before the game ends, which is quick: a few hundred small files that are not on the disk
+            { std::lock_guard<std::mutex> l(g_mem_mu); g_mem_note = who.empty() ? "?" : who; }
+            kill(-pid, SIGKILL); kill(pid, SIGKILL);   // still this game: only play_poll, on another thread, reaps it, after which g_mem_pid is -1
+            mem_log(log, "[RED] the game was ended before the system froze: " + std::to_string(a) + " MiB of memory available, " + std::to_string(s) + " MiB of swap free; the most was held by " + who + " (PNL_MEMORY_GUARD=0: off)");
+            return;
+        }
+    }).detach();
+}
+
 int job_run(Job &j, const std::vector<std::string> &argv, const std::vector<std::string> &env, std::function<void(Job &, const std::string &)> on_line) {
     int p[2]; if (pipe2(p, O_CLOEXEC)) return -1;
     FILE *log = j.log_path.empty() ? nullptr : fopen(j.log_path.c_str(), "ab");
@@ -1100,16 +1157,18 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     log_path = P.logs + "/" + g.tid + "-" + now_stamp() + ".log";
-    int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
     if (fd < 0) { error = "Cannot write the log " + log_path; return -1; }
     std::string head = "Peanuts Native " + P.version + " (Switch 2: Asterwake " + trim(read_file(P.cherry_src + "/CHERRY_COMMIT")).substr(0, 12) + ") — " + g.name + " [" + g.tid + "] " + version_display(g.version) + "\n";
     for (auto &e : env) head += "  " + e + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
     if (C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
+    { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({"sh", "-c", "cd \"$1\" && exec \"$2\" \"$1\"", "sh", g.pack_dir, host}, e2, fd, true);
     close(fd);
     if (pid < 0) { error = "The Switch 2 engine did not start."; clocks(false); return -1; }
+    mem_guard(pid, log_path);
     aw_layer_start(pid, g);
     return pid;
 }
@@ -1381,7 +1440,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     if (!replay.empty()) env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)
     log_path = P.logs + "/" + g.tid + (replay.empty() ? "-" : "-replay-") + now_stamp() + ".log";
-    int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
     if (fd < 0) { error = "Cannot write the log " + log_path; online_host_end(); rustendo_play_end(); return -1; }
     std::string head = "Peanuts Native " + P.version + " (engine " + P.engine_version + ") — " + g.name + " [" + g.tid + "] " + version_display(g.version) + "\n";
     for (auto &e : env) head += "  " + log_env_line(e) + "\n";
@@ -1389,9 +1448,11 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (write(fd, head.data(), head.size()) < 0) {}
     if (replay.empty() && C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
+    { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({P.bin + "/peanuts-run", g.pack_dir}, e2, fd, true);
     close(fd);
     if (pid < 0) { error = "The game player did not start."; clocks(false); online_host_end(); rustendo_play_end(); return -1; }
+    mem_guard(pid, log_path);
     if (live_sh) { std::string dump = live_dump_dir(g); for (auto &e : env) if (e.rfind("DM_NVN_SHDUMP=", 0) == 0) dump = e.substr(14); live_shaders_start(pid, g, dump); }
     return pid;
 }
@@ -1399,6 +1460,7 @@ bool play_poll(pid_t pid, int &rc) {
     int st = 0; pid_t r = waitpid(pid, &st, WNOHANG);
     if (r == 0) { rustendo_play_tick(); return false; }
     rc = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    g_mem_pid = -1;
     clocks(false);
     online_host_end();   // the router's port, when this game was an online host
     rustendo_play_end();

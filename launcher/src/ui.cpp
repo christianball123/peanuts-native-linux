@@ -2172,7 +2172,11 @@ int main(int argc, char **argv) {
                 SDL_ShowWindow(W); SDL_RaiseWindow(W); g_focus_first = true;
                 bool hang = false;
                 { std::string t = read_file(g_play_log, 8 << 20); hang = t.find("GPU hang: the host exits") != std::string::npos || t.find("vk: GPU hang:") != std::string::npos; }
-                if (hang)   // the GPU stopped (the driver lost the device): the engine ends the game cleanly, so its exit code is 0
+                std::string mem = play_memory_note();
+                if (!mem.empty())
+                    message("The game closed: the memory ran out", "It was closed before the whole system froze.\n\n" + (mem == "?" ? std::string() : "What held the most memory: " + mem + ".\n\n") +
+                            "Restart the handheld and start the game first, with no other game or download open. If it happens again, turn on RAM saver in the game's settings, or turn off its bottom screen companion, and send the log:\n\n" + g_play_log);
+                else if (hang)   // the GPU stopped (the driver lost the device): the engine ends the game cleanly, so its exit code is 0
                     message("The game closed: the GPU stopped responding", "The graphics driver stopped answering after " + std::to_string((int)(secs / 60)) + " min, so the game could not go on (the log says \"GPU hang\").\n\n"
                             "Try another graphics driver: Settings › Graphics driver (Stable or Newest). If it happens again at the same place, send the log:\n\n" + g_play_log);
                 else if (rc != 0 && rc != 143 && !(rc == 130)) {

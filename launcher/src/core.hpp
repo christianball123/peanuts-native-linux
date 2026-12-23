@@ -188,6 +188,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
 std::string latest_capture(const std::string &tid);   // the newest debug capture of the game (captures/<title>-*.nvncap), or ""
 void logs_shrink_async();   // game logs of over 64 MB made short enough to send
 bool play_poll(pid_t pid, int &rc);   // true once it has ended
+std::string play_memory_note();       // the last game was ended because the memory ran out: the programs that held the most; "" otherwise
 void clocks(bool on);
 
 // ---------- The bottom screen (Eden Duo companion packages) ----------

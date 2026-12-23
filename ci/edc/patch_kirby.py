@@ -4,6 +4,7 @@
 # used 45 and 38 s of CPU a minute into the game: a page waits until each of its pictures is drawn.
 #   - an outlined text asked every pixel's whole neighbourhood, a square root each: now only the inked pixels at a shape's edge spread, from a table
 #   - a picture's textures were unpacked again whenever more than three archives were in use: up to 24 archives (192 MB) and 192 MB of pictures stay
+#     while the system has memory to spare; the module's own 3 and 64 MB when under 1.4 GB is left with the swap (log fc37f958: it ran out)
 #   - four drawing threads instead of two
 #   - the compiler rounds with one instruction in place of a call (-fno-math-errno, for these files)
 #   - the stage script it looks for in every stage is looked for a slice of the heap a tick, not all 4 GiB every tick
@@ -83,19 +84,38 @@ PARTS = [
 ''')]),
  ('unpacked archives kept', 'kirby_assets.cpp', [(
 'constexpr std::size_t CachedArchives = 3;\n',
-'constexpr std::size_t CachedArchives = 24, CachedArchiveBytes = 192 * 1024 * 1024; // (3 archives: Peanuts Native for Linux, ci/edc/patch_kirby.py)\n'), (
+'''constexpr std::size_t CachedArchives = 24, CachedArchiveBytes = 192 * 1024 * 1024; // (3 archives: Peanuts Native for Linux, ci/edc/patch_kirby.py)
+// little memory left on the system (and swap): the module's own small limits again, 3 archives and 64 MB of pictures
+inline bool MemoryShort() {
+    long avail = -1, swap = 0;
+    if (std::FILE* f = std::fopen("/proc/meminfo", "re")) {
+        char l[160];
+        while (std::fgets(l, sizeof l, f)) {
+            std::sscanf(l, "MemAvailable: %ld", &avail);
+            std::sscanf(l, "SwapFree: %ld", &swap);
+        }
+        std::fclose(f);
+    }
+    return avail >= 0 && avail + swap < 1400 * 1024;
+}
+'''), (
 '''        if (archives.size() > CachedArchives)
             archives.pop_back();
 ''',
 '''        std::size_t held = 0;
         for (const auto& a : archives)
             held += a.second->size();
-        while (archives.size() > 3 && (archives.size() > CachedArchives || held > CachedArchiveBytes)) {
+        const bool tight = MemoryShort();
+        while (archives.size() > 3 && (tight || archives.size() > CachedArchives || held > CachedArchiveBytes)) {
             held -= archives.back().second->size();
             archives.pop_back();
         }
 ''')]),
  ('decoded pictures kept', 'kirby_assets.h', [('image_budget = 64 * 1024 * 1024', 'image_budget = 192 * 1024 * 1024')]),
+ ('fewer kept when memory is short', 'kirby_assets.cpp', [('#include <cstring>\n', '#include <cstdio>\n#include <cstring>\n'), (
+'    std::scoped_lock lock{impl->mutex};\n    if (const auto it = impl->images.find(k); it != impl->images.end())\n        return it->second;\n    impl->images.emplace(k, shared);\n',
+'    const std::size_t budget = impl->used > 64 * 1024 * 1024 && MemoryShort() ? 64 * 1024 * 1024 : impl->budget;\n    std::scoped_lock lock{impl->mutex};\n    if (const auto it = impl->images.find(k); it != impl->images.end())\n        return it->second;\n    impl->images.emplace(k, shared);\n'), (
+'    while (impl->used > impl->budget && impl->lru.size() > 1) {', '    while (impl->used > budget && impl->lru.size() > 1) {')]),
  ('four drawing threads', '01006B601380E000.cpp', [('    std::array<std::thread, 2> files_workers;\n', '    std::array<std::thread, 4> files_workers;\n')]),
  ('the stage script looked for a slice at a time', '01006B601380E000.cpp', [(
 '''    // all or nothing: every word must read as expected before any is written
