@@ -45,6 +45,7 @@ cp "$A/usr/bin/nximport_cli" "$E/peanuts/.build/nximport/nximport_cli"
 cp "$B/prebuilt/unoodle" "$E/peanuts/.build/ooz/unoodle"
 cp "$B/prebuilt/"_nx*.so "$E/peanuts/.build/pymod/"
 cp "$HERE/builder/pnl_tool.py" "$E/pnl_tool.py"
+cp "$HERE/builder/pnl_fps.py" "$E/pnl_fps.py"   # Game settings > 60 fps patch
 # The build engine's identity: builds made by another identity are offered a rebuild. A release whose build tools did not change keeps the
 # previous identity (ENGINE_VERSION=<that release's PNL_ENGINE_VERSION>), so games built with it stay ready to play.
 # Without ENGINE_VERSION: ci/engine-compat.tsv's identity for this Peanuts Native version (a release of upstream), else "pn-<version>"

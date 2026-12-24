@@ -376,6 +376,26 @@ static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float 
 // ---------- updates ----------
 static std::atomic<int> g_upd_state{0};   // 0 not checked, 1 checking, 2 a newer one, 3 up to date, 4 could not check
 static UpdateInfo g_upd; static std::string g_upd_why; static std::mutex g_upd_mu; static bool g_upd_offered = false;
+// Game settings > 60 fps patch: looked up on a thread, answered on the UI's
+static struct { std::atomic<int> state{0}; std::string tid, got, why; } g_fpsp;   // 0 idle, 1 looking, 2 answered
+static void fps_patch_on(const Game &g) {
+    if (g_fpsp.state == 1) return;
+    g_fpsp.tid = g.tid; g_fpsp.why.clear(); g_fpsp.state = 1;
+    std::thread([g] { g_fpsp.got = fps_patch_get(g, g_fpsp.why); g_fpsp.state = 2; }).detach();
+}
+static void fps_patch_poll() {
+    if (g_fpsp.state != 2 || g_message_open) return;
+    g_fpsp.state = 0;
+    if (g_fpsp.got == "ok") {
+        C.set(g_fpsp.tid + ".fps_patch", "1"); C.set(g_fpsp.tid + ".profile_fps", "1");
+        std::string t = "The game runs at up to 60 fps from the next time you play. If something in it goes wrong, turn this off again."; std::string mods;
+        for (auto &m : mods_of(g_fpsp.tid)) if (m.enabled && m.code) mods += (mods.empty() ? "" : ", ") + m.name;
+        if (!mods.empty()) t += "\n\nThis game also has a code mod on: " + mods + ". If that is a 60 fps mod too, turn it off under Mods and build the game again: use one of the two, not both.";
+        message("60 fps patch on", t);
+    } else if (g_fpsp.got == "own") message("Nothing to add", "This game already has a 60 fps setting in Peanuts Native: Profile frame rate.");
+    else if (g_fpsp.got == "none") message("No patch for this version", "FPSLocker's collection has no 60 fps patch for your version of this game. Another update of the game may have one.");
+    else message("The patch could not be used", g_fpsp.why);
+}
 static void update_check_async() {
     if (g_upd_state == 1) return;
     g_upd_state = 1;
@@ -429,6 +449,7 @@ static void request_quit() {
     });
 }
 static void screen_library() {
+    fps_patch_poll();
     if (g_upd_state == 2 && !g_upd_offered && !g_message_open && !(g_job && g_job->running)) { g_upd_offered = true; update_offer(); }
     if (!g_message_open && !LIB.scanning) {   // Rustendo added a game: told once, when it is one of the player's
         std::string names; for (auto &t : rustendo_new_games()) for (auto &g : LIB.snapshot()) if (g.tid == t) names += (names.empty() ? "" : "\n") + g.name;
@@ -1621,6 +1642,12 @@ static void screen_game_settings() {
       link_row("amiibo", std::string(amiibo_on(tid) ? "On" : "Off") + (fits ? " · this game uses amiibo" : "") + " · your amiibo and the stand", w, [tid] { g_amiibo_tid = tid; go(Screen::Amiibo); g_focus_first = true; }); }
     if (toggle_row("Background shader builds", nullptr, pso_async_on(g.tid), w)) C.set(key("pso_async"), pso_async_on(g.tid) ? "0" : "1");
     if (toggle_row("Make missing shaders while playing", "Parts that draw black or invisible are translated in the background and appear a few seconds later, without a rebuild", gv("live_shaders", "1") == "1", w)) C.set(key("live_shaders"), gv("live_shaders", "1") == "1" ? "0" : "1");
+    if (!aw_mode(g) && !g.pack_dir.empty()) {
+        bool on = gv("fps_patch", "0") == "1"; const bool busy = g_fpsp.state == 1;
+        if (toggle_row("60 fps patch", busy ? "Looking for the patch for your version of this game..." : "Runs a 30 fps game at 60, with a patch from FPSLocker's collection made for your exact version. No new build; needs the internet once", on || busy, w) && !busy) {
+            if (on) C.set(key("fps_patch"), "0"); else fps_patch_on(g);
+        }
+    }
     if (toggle_row("Profile frame rate", "On: the game's profile sets its frame rate as on Android (60 fps unlocks, frame limits). Off: the game's own rate", gv("profile_fps", "1") == "1", w)) C.set(key("profile_fps"), gv("profile_fps", "1") == "1" ? "0" : "1");
     if (toggle_row("RAM saver", aw_mode(g) ? "Uses much less memory; textures are a little softer. For a game that is closed because the memory ran out" : "Keeps big texture pools in a file instead of memory (for the largest games)", gv("ram_saver", "0") == "1", w)) C.set(key("ram_saver"), gv("ram_saver", "0") == "1" ? "0" : "1");
     { std::string cap = latest_capture(g.tid);   // a debug capture saved from the in-game menu (PNL_CAPTURE_MENU=1): replayed here, pictures of each drawing step beside it

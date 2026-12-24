@@ -97,7 +97,7 @@ say "Python 3.14 with the packer's packages"
 fetch https://github.com/astral-sh/python-build-standalone/releases/download/20261123/cpython-3.14.10+20261123-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz py.tar.gz
 rm -rf "$W/py" && mkdir -p "$W/py" && tar xzf "$DL/py.tar.gz" -C "$W/py"
 PY=$W/py/python
-"$PY/bin/python3" -m pip install -q --disable-pip-version-check --no-warn-script-location capstone==5.0.7 lz4==4.4.5 zbic==1.0.1.post1
+"$PY/bin/python3" -m pip install -q --disable-pip-version-check --no-warn-script-location capstone==5.0.7 lz4==4.4.5 zbic==1.0.1.post1 pyyaml==6.0.3
 
 say "the Oodle worker and the packer's C modules"
 rm -rf "$W/pn/peanuts/.build"

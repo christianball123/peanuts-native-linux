@@ -295,9 +295,28 @@ def launch(pack_dir, nup_path, data):
     if gt.is_file():
         try: out += profile_env(gt, main_id)
         except Exception as e: print(f'# profile rows not read: {e}', file=sys.stderr)
+    if os.environ.get('PNL_FPS_PATCH') == '1':   # Game settings > 60 fps patch
+        try:
+            import pnl_fps
+            got, why = pnl_fps.start_env(data, tid, main_id, (pack_dir / 'main.patched.bin').read_bytes(), gt.read_text(encoding='utf-8', errors='replace') if gt.is_file() else '')
+        except Exception as e: got, why = [], f'{type(e).__name__}: {e}'
+        out += got or ['PNL_FPS_NOTE=' + why.replace('\n', ' ')]
     out += [f'DM_PROFILE_PATH={pbin}', f'DM_PROFILE_SEED={seed if seed.stat().st_size else ""}',
             f'DM_PROFILE_PAIRS={pf if pairs else ""}', f'DM_PROFILE_PROGRAMS={pg if pg.is_file() else ""}']
     print('\n'.join(out))
+
+
+def fps_patch(pack_dir, tid, data):
+    """Game settings > 60 fps patch, turned on: the build's file of FPSLocker's collection, and whether it can be used (pnl_fps.py)"""
+    import pnl_fps
+    pack_dir, data = Path(pack_dir), Path(data); rows, one = read_pack(pack_dir)
+    main_id = next((v.partition('=')[2] for v in rows.get('build', []) if v.partition('=')[0] == 'main'), '')
+    if len(main_id) < 32: print('state=error\nwhy=this build of the game does not say its version: build it again'); return
+    gts = [ENGINE / 'dm' / 'games' / tid / 'game.tsv'] + [Path(d) / tid / 'game.tsv' for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d] + [pack_dir / 'game.tsv']
+    tsv = next((g.read_text(encoding='utf-8', errors='replace') for g in gts if g.is_file()), '')
+    if not pnl_fps.fetch(data, tid, main_id, tsv): return
+    got, why = pnl_fps.start_env(data, tid, main_id, (pack_dir / 'main.patched.bin').read_bytes(), tsv)
+    print('state=ok' if got else f'state=error\nwhy={why}')
 
 
 def probe_nup(path):
@@ -1198,6 +1217,7 @@ def live_shaders(dump_dir, game_lib, live_dir):
 def main():
     a = sys.argv[1:]
     if len(a) == 4 and a[0] == 'launch': return launch(a[1], a[2], a[3])
+    if len(a) == 4 and a[0] == 'fps-patch': return fps_patch(a[1], a[2], a[3])
     if len(a) == 4 and a[0] == 'live-shaders': return live_shaders(a[1], a[2], a[3])
     if len(a) == 2 and a[0] == 'probe-nup': return probe_nup(a[1])
     if len(a) == 2 and a[0] == 'probe-dump': return probe_dump(a[1])

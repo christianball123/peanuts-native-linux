@@ -44,6 +44,9 @@ game's icon. Settings → *Add all built games to Steam* does every built game a
 (nothing to close; the artwork shows after Steam's next restart). In Desktop Mode Steam must be closed (it rewrites its list when it exits):
 Peanuts Native offers to close it for you. The games are under Library → Non-Steam. From a terminal: `PeanutsNative….AppImage --add-to-steam <title ID>`. If you move the AppImage, add the games again.
 
+**60 fps patch:** Game settings → *60 fps patch* looks up your exact version of a game in FPSLocker's public collection
+([FPSLocker-Warehouse](https://github.com/masagrator/FPSLocker-Warehouse)) and applies its patch at every start, with no new build of the game. Turn it off if something in the game goes wrong.
+
 **Mods:** Game settings → *Mods* → *Add a mod* takes a mod folder or `.zip` in the usual Atmosphère / Eden layout (`romfs`, `exefs`,
 `exefs_patches`, also inside `atmosphere/contents/<title ID>/`). Game-file mods (`romfs`) are layered over the game at every start, first one
 wins, each with its own on/off switch. Code mods (`exefs` `.ips` or `.pchtxt` patches, replaced modules, `exefs_patches`) are applied when the game is built,

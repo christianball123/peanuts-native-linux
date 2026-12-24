@@ -342,6 +342,15 @@ static std::vector<std::string> tool_env() {
             "DM_GAMES_DIR=" + provisional_dir(),   // experimental profiles (Try it anyway), searched after the engine's dm/games   // pack.tsv's packer row (no git in the engine copy)
             "PNL_JAVA=" + dirname_of(P.bin) + "/lib/jre/bin/java", "PNL_MODPORT_JAR=" + P.share + "/modport.jar"};   // mod ports (pnl_tool.py import-mod)   // pack.tsv's packer row (no git in the engine copy)
 }
+// Game settings > 60 fps patch, turned on: the patch of FPSLocker's collection for this build, fetched. "ok"; "own": the game's profile has a 60 fps unlock already;
+// "none": no patch for this version; "error" (why)
+std::string fps_patch_get(const Game &g, std::string &why) {
+    if (g.pack_dir.empty()) { why = "Build the game first."; return "error"; }
+    std::string out, st; run_capture({P.python, P.engine + "/pnl_tool.py", "fps-patch", g.pack_dir, g.tid, P.data}, tool_env(), out);
+    for (auto &l : split(out, '\n')) { if (l.rfind("state=", 0) == 0) st = trim(l.substr(6)); if (l.rfind("why=", 0) == 0) why = trim(l.substr(4)); }
+    if (st.empty()) { st = "error"; why = trim(out).substr(0, 300); }
+    return st;
+}
 bool keys_ok() { std::string k = C.get("keys"); return is_file(k) && read_file(k, 1 << 16).find("header_key") != std::string::npos; }
 bool tools_ok(std::string *why) {
     struct { const char *what; std::string path; } need[] = {{"the game player", P.bin + "/peanuts-run"}, {"the importer", P.bin + "/nximport_cli"},
@@ -377,7 +386,7 @@ bool engine_ok() {
     // The launcher's helper is not part of the build engine's identity: a newer release brings a newer one without a rebuild of the games
     // and so are the files PNL_ENGINE_SYNC lists (fixes that need no rebuild of games already built, e.g. a game's patches for an update it gained)
     if (ok) {
-        std::vector<std::string> files = {"pnl_tool.py"};
+        std::vector<std::string> files = {"pnl_tool.py", "pnl_fps.py"};
         for (auto &l : split(read_file(P.engine_src + "/PNL_ENGINE_SYNC"), '\n')) { std::string f = trim(l); if (!f.empty() && f[0] != '#' && f.find("..") == std::string::npos) files.push_back(f); }
         for (auto &f : files) { std::string mine = read_file(P.engine_src + "/" + f, 16 << 20); if (!mine.empty() && read_file(P.engine + "/" + f, 16 << 20) != mine) write_file(P.engine + "/" + f, mine); }
     }
@@ -1284,7 +1293,9 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     const auto &source = g.direct_manifest.empty() ? g.nup : g.direct_manifest;
     if (g.pack_dir.empty() || source.empty()) { error = "This game is not built yet."; return -1; }
     std::string out;
-    int rc = run_capture({P.python, P.engine + "/pnl_tool.py", "launch", g.pack_dir, source, P.data}, tool_env(), out);
+    std::vector<std::string> tenv = tool_env();
+    if (C.game(g.tid, "fps_patch", "0") == "1" && C.game(g.tid, "profile_fps", "1") == "1") tenv.push_back("PNL_FPS_PATCH=1");
+    int rc = run_capture({P.python, P.engine + "/pnl_tool.py", "launch", g.pack_dir, source, P.data}, tenv, out);
     std::vector<std::string> env; std::string save_id = g.tid;
     // Game settings › Profile frame rate off: none of the frame rate lines pnl_tool.py makes from the profile (profile_env), the game's own rate as before
     const bool pfps = C.game(g.tid, "profile_fps", "1") == "1";

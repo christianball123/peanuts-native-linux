@@ -1500,11 +1500,19 @@ static int pnl_str_is(uint64_t a) {   // "PSO CommandMemory" at a, as bytes or a
     for (int i = 0; i < N; i++) { n8 += b[i] == (uint8_t)w[i]; n16 += b[2 * i] == (uint8_t)w[i] && !b[2 * i + 1]; }
     return n8 == N || n16 == N;
 }
+static uint64_t pnl_cb_body(uint64_t cb) {   // past the jumps of a callback that only jumps on
+    for (int i = 0; i < 4; i++) {
+        uint32_t x; if (plat_mem_read(cb, &x, 4) || (x & 0xFC000000u) != 0x14000000u) break;
+        cb += (uint64_t)((int64_t)((int32_t)(x << 6) >> 6) * 4);
+    }
+    return cb;
+}
 static int pnl_cb_scan(uint64_t cb) {
-    uint32_t in[64]; uint64_t page[32] = {0};
-    if (plat_mem_read(cb, in, sizeof in)) return 0;
-    for (int i = 0; i < 64; i++) {
+    static uint32_t in[512]; uint64_t page[32] = {0}; int n = 512;   // (one caller at a time: pnl_cb_asserts' lock)
+    while (n && plat_mem_read(cb, in, (size_t)n * 4)) n /= 2;
+    for (int i = 0; i < n; i++) {
         uint32_t x = in[i], rd = x & 31, rn = x >> 5 & 31;
+        if (x == 0xD65F03C0u) break;   // RET
         if ((x & 0x1F000000u) == 0x10000000u) {   // ADR, ADRP
             int64_t im = ((int64_t)(int32_t)(x << 8) >> 13) * 4 + (x >> 29 & 3); uint64_t pc = cb + 4u * (unsigned)i;
             page[rd] = x >> 31 ? (pc & ~0xfffull) + (uint64_t)(im * 4096) : pc + (uint64_t)im;
@@ -1517,14 +1525,24 @@ static int pnl_cb_scan(uint64_t cb) {
     return 0;
 }
 static int pnl_cb_asserts(const cmd_t *o) {
-    static _Atomic uint64_t yes, no; uint64_t cb = (uint64_t)(uintptr_t)o->cb;
-    if (!cb || cb == atomic_load_explicit(&no, memory_order_relaxed)) return 0;
-    if (cb == atomic_load_explicit(&yes, memory_order_relaxed)) return 1;
-    module_t *m = module_of((void *)o->cb); uint64_t off = m ? cb - (uint64_t)(uintptr_t)m->base : 0;
-    int r = m && ((!strcmp(m->build_id, "1719aabfa5eae42b132b65770b871288") && off < 0x16dc620 && off >= 0x16dc620 - 0x100) || pnl_cb_scan(cb));
-    if (r) LOG("[nvn] PNL: the game's command memory callback %s+%#llx only asserts (Unreal's pipeline states): not asked, the host lends a room to a recording that needs more", m->name, (unsigned long long)off);
-    atomic_store_explicit(r ? &yes : &no, cb, memory_order_relaxed);
-    return r;
+    enum { NCB = 64 }; static _Atomic uint64_t seen[NCB]; static uint8_t ans[NCB]; static _Atomic int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    uint64_t cb = (uint64_t)(uintptr_t)o->cb; if (!cb) return 0;
+    for (int i = 0, k = atomic_load_explicit(&n, memory_order_acquire); i < k; i++) if (atomic_load_explicit(&seen[i], memory_order_relaxed) == cb) return ans[i];
+    pthread_mutex_lock(&mu);
+    int k = atomic_load(&n), r = -1;
+    for (int i = 0; i < k; i++) if (seen[i] == cb) r = ans[i];
+    if (r < 0) {
+        uint64_t body = pnl_cb_body(cb); module_t *m = module_of((void *)(uintptr_t)body);
+        uint64_t off = m ? body - (uint64_t)(uintptr_t)m->base : 0; size_t sz = (size_t)__atomic_load_n(&o->mem_size, __ATOMIC_RELAXED);
+        r = m && pnl_cb_scan(body) ? 1 : 0;
+        // DRAGON QUEST XI S 1.0.4: its callback calls the assertion at main+0x16dc61c; and a buffer it gave under 16 KB is a pipeline state's (its drawing gets far larger ones)
+        if (!r && m && !strcmp(m->build_id, "1719aabfa5eae42b132b65770b871288") && ((off < 0x16dc620 && off >= 0x16dc620 - 0x800) || (sz && sz < 0x4000))) r = 2;
+        if (r || k < 8) LOG("[nvn] PNL: command memory callback %s+%#llx (at %+lld), %#zx bytes given: %s", m ? m->name : "?", (unsigned long long)off, (long long)(body - cb), sz,
+                            r ? "only asserts (Unreal's pipeline states): not asked, the host lends a room to a recording that needs more" : "asked for more memory, as on the Switch");
+        if (k < NCB) { atomic_store_explicit(&seen[k], cb, memory_order_relaxed); ans[k] = (uint8_t)(r != 0); atomic_store_explicit(&n, k + 1, memory_order_release); }
+    }
+    pthread_mutex_unlock(&mu);
+    return r != 0;
 }
 #endif
 // Get space for one record and keep `keep` bytes after it (OP_RESERVE, 0 for the END); if not enough, call back into the game per the NVN convention to add command memory
@@ -1547,6 +1565,102 @@ static uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
     ('dm/gfx/nvn/hle_nvn.c',
      '    CB(c)->used = 0;   // GetCommandMemoryUsed counts from the start',
      '#ifdef PEANUTS_LINUX\n    if (t_pnl_room == CB(c)) t_pnl_room = NULL;   // PNL\n#endif\n    CB(c)->used = 0;   // GetCommandMemoryUsed counts from the start'),
+]
+
+# Game settings > 60 fps patch: a file of FPSLocker's collection (builder/pnl_fps.py). Its code words go through upstream's DM_FPSLOCKER_PLAN; its memory writes, with the
+# conditions they may have, are PNL_FPS_OPS, a file with a line for each, looked at on every present as FPSLocker does
+EDITS += [
+    ('dm/host/hle_fpslock.c',
+     'static int limit_raw(void) {\n    int l = atomic_load(&g_fps_limit);',
+     r"""#ifdef PEANUTS_LINUX
+// PNL (scripts/patch_upstream.py): PNL_FPS_OPS, builder/pnl_fps.py's lines: "[i <place> <type> <comparison> <bytes>] (w <place> <bytes> | r <fps>)", a place "M <n> <offsets>" (main, then
+// through pointers) or "V 1 <offset>" (the plan's data page)
+typedef struct { uint8_t var, n; uint64_t off[8]; } pnl_fp;
+typedef struct { uint8_t cond, cmp, w, len; char ty; pnl_fp at, to; uint8_t cv[8], v[64]; int fps; } pnl_fop;
+static pnl_fop *g_pnl_fop; static int g_pnl_nfop; static _Atomic int g_pnl_fcap;
+static int pnl_fhex(const char *s, uint8_t *o, int cap) {
+    int n = 0; for (; s[0] && s[1]; s += 2) { unsigned v; char b[3] = {s[0], s[1], 0}; if (n >= cap || sscanf(b, "%2x", &v) != 1) return -1; o[n++] = (uint8_t)v; }
+    return *s ? -1 : n;
+}
+static int pnl_fplace(char **sv, pnl_fp *p) {
+    char *k = strtok_r(NULL, " ", sv), *c = strtok_r(NULL, " ", sv); if (!k || !c) return 0;
+    p->var = *k == 'V'; p->n = (uint8_t)atoi(c); if ((*k != 'V' && *k != 'M') || p->n < 1 || p->n > 8) return 0;
+    for (int i = 0; i < p->n; i++) { char *o = strtok_r(NULL, " ", sv); if (!o) return 0; p->off[i] = strtoull(o, NULL, 16); }
+    return 1;
+}
+static int pnl_fline(char *l, pnl_fop *o) {
+    static const char *const CMP[] = {"<", "<=", ">", ">=", "==", "!="}; static const char TY[] = "bBhHiIqQfd"; static const uint8_t SZ[] = {1, 1, 2, 2, 4, 4, 8, 8, 4, 8};
+    char *sv, *t = strtok_r(l, " \n", &sv); memset(o, 0, sizeof *o); if (!t) return 0;
+    if (!strcmp(t, "i")) {
+        char *ty, *c, *v; o->cond = 1; if (!pnl_fplace(&sv, &o->at)) return 0;
+        ty = strtok_r(NULL, " ", &sv); c = strtok_r(NULL, " ", &sv); v = strtok_r(NULL, " ", &sv); if (!ty || !c || !v || !*ty || !strchr(TY, *ty)) return 0;
+        o->ty = *ty; while (o->cmp < 6 && strcmp(CMP[o->cmp], c)) o->cmp++;
+        if (o->cmp == 6 || pnl_fhex(v, o->cv, 8) != SZ[strchr(TY, *ty) - TY]) return 0;
+        if (!(t = strtok_r(NULL, " ", &sv))) return 0;
+    }
+    if (!strcmp(t, "r")) { char *v = strtok_r(NULL, " \n", &sv); o->fps = v ? atoi(v) : 0; return o->fps > 0; }
+    if (strcmp(t, "w") || !pnl_fplace(&sv, &o->to)) return 0;
+    char *v = strtok_r(NULL, " \n", &sv); int n = v ? pnl_fhex(v, o->v, sizeof o->v) : 0; o->w = 1; o->len = (uint8_t)n; return n > 0;
+}
+static uint64_t pnl_faddr(const module_t *m, const pnl_fp *p) {
+    if (p->var) return m->fpslocker_data_off && p->off[0] < 0x4000 ? (uint64_t)(uintptr_t)m->base + m->fpslocker_data_off + p->off[0] : 0;
+    uint64_t a = (uint64_t)(uintptr_t)m->base + p->off[0];
+    for (int i = 1; i < p->n; i++) { uint64_t q; if (!rd(a, &q, 8) || q < 0x1000) return 0; a = q + p->off[i]; }
+    return a;
+}
+#define PNL_FCMP(T) { T x, y; memcpy(&x, b, sizeof x); memcpy(&y, o->cv, sizeof y); r = o->cmp == 0 ? x < y : o->cmp == 1 ? x <= y : o->cmp == 2 ? x > y : o->cmp == 3 ? x >= y : o->cmp == 4 ? x == y : x != y; }
+static int pnl_fholds(const module_t *m, const pnl_fop *o) {
+    if (!o->cond) return 1;
+    uint8_t b[8]; int r = 0; uint64_t a = pnl_faddr(m, &o->at); size_t n = strchr("bB", o->ty) ? 1 : strchr("hH", o->ty) ? 2 : strchr("iIf", o->ty) ? 4 : 8;
+    if (!a || !rd(a, b, n)) return 0;
+    switch (o->ty) {
+        case 'b': PNL_FCMP(int8_t) break; case 'B': PNL_FCMP(uint8_t) break; case 'h': PNL_FCMP(int16_t) break; case 'H': PNL_FCMP(uint16_t) break; case 'i': PNL_FCMP(int32_t) break;
+        case 'I': PNL_FCMP(uint32_t) break; case 'q': PNL_FCMP(int64_t) break; case 'Q': PNL_FCMP(uint64_t) break; case 'f': PNL_FCMP(float) break; default: PNL_FCMP(double)
+    }
+    return r;
+}
+static void pnl_fps_tick(void) {
+    static int state; static const module_t *m; static int wrote;
+    if (state < 0) return;
+    if (!state) {
+        state = -1; const char *e = getenv("PNL_FPS_OPS"), *nm = getenv("PNL_FPS_NAME"); if (!e || !*e) return;
+        for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) m = &g_mod[i];
+        FILE *f = m ? fopen(e, "re") : NULL; if (!f) return;
+        g_pnl_fop = calloc(256, sizeof *g_pnl_fop); char l[1100];
+        while (g_pnl_fop && g_pnl_nfop < 256 && fgets(l, sizeof l, f)) { if (*l == '\n') continue; if (pnl_fline(l, &g_pnl_fop[g_pnl_nfop])) g_pnl_nfop++; else LOG("[RED] PNL: 60 fps patch: a line it does not know: left out"); }
+        fclose(f); state = g_pnl_nfop ? 1 : -1;
+        LOG("PNL: 60 fps patch %s (FPSLocker Warehouse) on: %d values looked at on each frame", nm ? nm : "?", g_pnl_nfop);
+        if (state < 0) return;
+    }
+    int cap = 0; uint64_t lo = (uint64_t)(uintptr_t)m->base;
+    for (int i = 0; i < g_pnl_nfop; i++) {
+        const pnl_fop *o = &g_pnl_fop[i]; if (!pnl_fholds(m, o)) continue;
+        if (!o->w) { cap = o->fps; continue; }
+        uint8_t b[64]; uint64_t a = pnl_faddr(m, &o->to);
+        if (!a || !rd(a, b, o->len) || !memcmp(b, o->v, o->len) || (a + o->len > lo && a < lo + m->text_end)) continue;   // (the code is not written to here)
+        dm_guest_write_prepare((void *)(uintptr_t)a, o->len);
+        if (o->len == 4 && !(a & 3)) { uint32_t v; memcpy(&v, o->v, 4); __atomic_store_n((uint32_t *)(uintptr_t)a, v, __ATOMIC_RELAXED); }
+        else if (o->len == 8 && !(a & 7)) { uint64_t v; memcpy(&v, o->v, 8); __atomic_store_n((uint64_t *)(uintptr_t)a, v, __ATOMIC_RELAXED); }
+        else memcpy((void *)(uintptr_t)a, o->v, o->len);
+        if (!wrote++) LOG("PNL: 60 fps patch: first value written");
+    }
+    atomic_store_explicit(&g_pnl_fcap, cap >= 60 ? 0 : cap, memory_order_relaxed);
+}
+static int pnl_limit_raw(void);
+static int limit_raw(void) { int l = pnl_limit_raw(), c = atomic_load_explicit(&g_pnl_fcap, memory_order_relaxed); return c && (!l || c < l) ? c : l; }
+static int pnl_limit_raw(void) {
+#else
+static int limit_raw(void) {
+#endif
+    int l = atomic_load(&g_fps_limit);"""),
+    ('dm/host/hle_fpslock.c',
+     '    if (fpslocker_tick()) return;   // PEANUTS: one engine-FPS method at a time\n',
+     '#ifdef PEANUTS_LINUX\n    pnl_fps_tick();   // PNL\n#endif\n    if (fpslocker_tick()) return;   // PEANUTS: one engine-FPS method at a time\n'),
+    # A patch that does not fit leaves the game as it is, instead of stopping its start
+    ('dm/host/loader.c',
+     '    if (n<0) die("FPSLocker plan for %s failed expected-byte/bounds/branch check (%d); no code writes applied",m->build_id,n);\n',
+     '    if (n<0 && getenv("PNL_FPS_OPS")) { LOG("[RED] PNL: the 60 fps patch does not fit this build of the game (%d): left out",n); unsetenv("PNL_FPS_OPS"); setenv("DM_FPSLOCKER_INTERVAL","0",1); free(p); m->fpslocker_plan=NULL; m->fpslocker_active=0; return; }   // PNL\n'
+     '    if (n<0) die("FPSLocker plan for %s failed expected-byte/bounds/branch check (%d); no code writes applied",m->build_id,n);\n'),
 ]
 
 def main():

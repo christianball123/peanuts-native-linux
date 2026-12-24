@@ -24,6 +24,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | .NET 10 runtime | conda-forge dotnet-runtime | MIT |
 | SPIRV-Tools | conda-forge spirv-tools | Apache-2.0 |
 | Star Fox's companion page (ci/aw/pnl_starfox.c, pnl_starfox_goals.h, game_area.h): rules, texts, layout and level log from Alpine 2.0.744 | github.com/AlpineBuilds/alpine-releases | MIT, Copyright (c) 2026 seedds, Swap2-Native contributors |
+| 60 fps patches (Game settings), fetched from the collection when the player turns one on; none is part of this repository or the AppImage | github.com/masagrator/FPSLocker-Warehouse | no license named; its authors' |
 | Exo 2, Barlow Semi Condensed (Star Fox's companion page: assets/starfox-fonts) | github.com/googlefonts/Exo-2.0, github.com/jpt/barlow | SIL OFL 1.1 (assets/starfox-fonts/OFL.txt) |
 | Inter (launcher font) | rsms.me/inter | SIL OFL 1.1 |
 | Noto Sans subset (stand-in game font) | dm/third_party/fonts | SIL OFL 1.1 |
