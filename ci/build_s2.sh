@@ -152,6 +152,9 @@ python3 "$HERE/ci/aw/patch_samplers.py" "$C"
 python3 "$HERE/ci/aw/patch_b2t.py" "$C" "$HERE/ci/aw"
 # Fixes and speed-ups from Alpine, the same engine tuned on a Thor (ci/aw/patch_alpine.py)
 python3 "$HERE/ci/aw/patch_alpine.py" "$C"
+# Fixes 3decker-NX (396b34f1, GPL-3.0) and Banana Native (MIT) made to the same engine: images and views retired one submission later (they could go while the GPU still
+# read them), refused submissions and presents, viewport ranges, room for a sparse bind batch, more learned view formats
+git -C "$C" apply -p1 "$HERE/ci/aw/upstream_fixes.diff"
 python3 "$HERE/ci/aw/patch_vkbuild.py" "$C" "$HERE/ci/aw" || echo "(Asterwake's shader step keeps its threads: the worker-process patch did not apply)"
 echo "Switch 2 engine: $URL $SHA"
 CACHE=$W/s2cache/$SHA-$(cat "$0" "$HERE/scripts/patch_upstream.py" "$HERE"/ci/aw/* "$HERE/ci/s2_cherry.txt" "$HERE/ci/s2_banana.txt" "$HERE/runtime/src/pnl_aaudio.c" "$HERE"/runtime/src/pnl_menu.[ch] "$HERE/runtime/src/pnl_amiibo.h" "$HERE/runtime/src/pnl_stats.c" "$HERE/runtime/src/pnl_mediacodec.c" | sha1sum | cut -c1-8); mkdir -p "$CACHE"   # (a change of this script's patches builds again)

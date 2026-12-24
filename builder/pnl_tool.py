@@ -1103,6 +1103,9 @@ def new_profile(nup_path, tid, out_root, name=''):
         elif not gp.is_file() and (out / 'patches.py').is_file() and 'pnl_tool.py new-profile' in (out / 'patches.py').read_text(encoding='utf-8', errors='replace'):
             # one an earlier release put there and this one no longer ships (Xenoverse 2's full-rate patch: its models burst in Conton City): taken out, so the code is rewritten without it
             (out / 'patches.py').unlink(); print(f'game patches: {tid}/patches.py of an earlier release taken out of the profile', flush=True)
+        gt = gp.with_name('patches.tsv')   # the same as data rows (Metroid Prime 4: Beyond), for profiles that come with none of their own
+        if gt.is_file() and (not (out / 'patches.tsv').is_file() or (out / 'patches.tsv').read_bytes() != gt.read_bytes()):
+            shutil.copyfile(gt, out / 'patches.tsv'); print(f'game patches: {tid}/patches.tsv put into the profile', flush=True)
         mapf = out / 'shader_map.tsv'
         if 'no nvn shaders' in (out / 'game.tsv').read_text(encoding='utf-8', errors='replace').lower():
             print('shaders: none to split (the game draws through Vulkan or OpenGL)', flush=True); return

@@ -1419,6 +1419,14 @@ DIFFS = [   # (diff, the file it changes, a text only the patched file has)
     # 32-bit games (New Super Mario Bros. U Deluxe, Pikmin 3 Deluxe, Luigi's Mansion 2 HD): 3decker-NX abda7060 (by Kyss007) with its later fixes to dm/host/a32 and
     # dm/tools/a32. Last, as it was made against the tree with every change above in it
     ('3decker_a32.diff', 'dm/host/main.c', 'a32_pack_is'),
+    # Fixes of Peanuts Native 0.2.3 while it is still being made (igawa6/peanuts-native, dev at 810fbed, MIT; ci/upstream.txt says why the port does not follow it yet):
+    # small GPU counter writes are made instead of left out while their program is still compiling (particle counts gone stale), textures keep their registration when a
+    # game makes a memory pool again over the same storage, the list of followed textures no longer grows, a refused submission or present keeps its order, saves survive
+    # "delete save:/", films decode on a stack large enough. And Banana Native's 2e79029d: a clean-up of memory leaves the placeholder textures alone
+    ('peanuts_dev_fixes.diff', 'dm/gfx/nvn/hle_nvn.c', 'nvn_pool_registration_live'),
+    # 3decker-NX 396b34f1's shader finders: Sonic Origins, Mortal Kombat 11, Toy Story 3, Sakuna, Neon White, older Unity games, Cardfight!! Vanguard; very large games no longer
+    # hold every shader in memory at once (Metroid Prime 4: Beyond). And Super Mario Odyssey: a save could stay on "Saving..." for good
+    ('3decker_shader_tools_2.diff', 'dm/gfx/tools/shader_split.py', 'lcd1_inflate'),
 ]
 def lz5_worker(root):
     # DRAGON QUEST XI S's paks are LZ5-compressed: upstream decodes them with the game's own code, which the PC builder cannot run, and the open-source worker reads Oodle only

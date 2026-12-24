@@ -3,7 +3,7 @@
 # (GitHub's ubuntu-24.04-arm runner; .github/workflows/release.yml runs it). Nothing is cross-compiled here.
 #
 #   ci/build.sh <version> <out folder>
-#     env: UPSTREAM_REF   the igawa6/peanuts-native commit or branch to build (default: its default branch)
+#     env: UPSTREAM_REF   the igawa6/peanuts-native commit or branch to build (default: the one ci/upstream.txt names)
 #          COMPANIONS_REF the igawa6/eden-duo-companions commit (default: its default branch)
 #          W              the work folder (default: ./work)
 # Writes <out>/PeanutsNative-aarch64.AppImage, its .sha256, <out>/upstream.txt (the commits built) and <out>/notes.md.
@@ -32,7 +32,7 @@ CLANG_TC=$HERE/ci/native-clang.cmake
 say "Peanuts Native (upstream)"
 rm -rf "$W/pn"
 git clone -q --filter=blob:none https://github.com/igawa6/peanuts-native.git "$W/pn"
-( cd "$W/pn" && git checkout -q "${UPSTREAM_REF:-HEAD}" )
+( cd "$W/pn" && git checkout -q "${UPSTREAM_REF:-$(grep -v '^#' "$HERE/ci/upstream.txt" | head -1)}" )
 UP=$(cd "$W/pn" && git rev-parse HEAD); UP_DATE=$(cd "$W/pn" && git log -1 --format=%cs); PNV=$(cat "$W/pn/peanuts/VERSION")
 echo "Peanuts Native $PNV, $UP ($UP_DATE)"
 python3 "$HERE/scripts/patch_upstream.py" "$W/pn"
