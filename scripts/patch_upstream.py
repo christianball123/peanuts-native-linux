@@ -1663,6 +1663,60 @@ static int limit_raw(void) {
      '    if (n<0) die("FPSLocker plan for %s failed expected-byte/bounds/branch check (%d); no code writes applied",m->build_id,n);\n'),
 ]
 
+# A game stuck in a loop that yields at full speed (Dragon Quest XI S after the name entry: its RHI thread, 1.9 million yields a second until it was closed) leaves its place in
+# the log: the state dump at the end sees such a thread inside the host, without the game's frames
+EDITS += [
+    ('dm/host/hle_thread.c',
+     'static void thr_yield(thr_t *me, const uint64_t *regs) {\n    if (!me) { sched_yield(); return; }\n',
+     r"""#ifdef PEANUTS_LINUX
+// PNL (scripts/patch_upstream.py): a thread whose calls were nearly all yields for 3 s, 30,000 or more a second: its registers, frames and the game's code at them, once, and its
+// registers again a second later (what moves in the loop). Two threads at most
+static void pnl_spin_mem(const char *what, uint64_t a, int n) {
+    uint32_t w[64]; if (n > 64) n = 64;
+    if (a < 0x100000 || (a & 3) || plat_mem_read(a, w, (size_t)n * 4)) return;
+    char l[64 * 9 + 1]; int q = 0; for (int i = 0; i < n; i++) q += snprintf(l + q, sizeof l - (size_t)q, "%08x ", w[i]);
+    module_t *m = module_of((void *)(uintptr_t)a);
+    if (m) LOG("PNL spin: %s %s+%#llx: %s", what, m->name, (unsigned long long)(a - (uint64_t)(uintptr_t)m->base), l); else LOG("PNL spin: %s %#llx: %s", what, (unsigned long long)a, l);
+}
+static void pnl_spin_regs(thr_t *me, const uint64_t *r, const char *when) {
+    char l[900], nb[32]; int q = 0;
+    for (int i = 0; i < 31; i++) q += snprintf(l + q, sizeof l - (size_t)q, " x%d=%llx", i, (unsigned long long)r[i]);
+    LOG("PNL spin: thread %#x '%s' %s:%s", me->handle, thr_name(me, nb, sizeof nb), when, l);
+    for (int i = 19; i <= 28; i++) { char k[8]; snprintf(k, sizeof k, "[x%d]", i); pnl_spin_mem(k, r[i] & ~3ull, 24); }
+}
+static void pnl_spin_watch(thr_t *me, const uint64_t *r) {
+    static __thread uint64_t t0, svc0, ny; static __thread int st; static _Atomic int told;
+    if (st == 2 || (++ny & 4095)) return;
+    uint64_t now = now_ns();
+    if (!t0 || ny * 10 < (me->nsvc - svc0) * 9 || (!st && now - t0 > 4000000000ull)) { t0 = now; svc0 = me->nsvc; ny = 0; return; }   // other calls between, or too slow for a spin
+    if (st) { if (now - t0 >= 1000000000ull) { pnl_spin_regs(me, r, "a second later"); st = 2; } return; }
+    if (now - t0 < 3000000000ull || ny < 90000) return;
+    if (atomic_fetch_add(&told, 1) >= 2) { st = 2; return; }
+    LOG("[RED] PNL spin: a thread did nothing but yield for %.1f s (%llu times): the game waits for something in a loop", (now - t0) / 1e9, (unsigned long long)ny);
+    pnl_spin_regs(me, r, "now");
+    uint64_t lr = r[30], fp = r[29]; int code = 0;
+    for (int k = 0; k < 24; k++) {
+        module_t *m = module_of((void *)(uintptr_t)lr); uint64_t f[2]; char nm[24]; snprintf(nm, sizeof nm, "frame %d", k);
+        if (m) {
+            LOG("PNL spin: %s returns to %s+%#llx", nm, m->name, (unsigned long long)(lr - (uint64_t)(uintptr_t)m->base));
+            if (!strcmp(m->name, "main") && code < 4) { code++; for (int o = -0x400; o < 0x300; o += 0x100) pnl_spin_mem("code", lr + (uint64_t)(int64_t)o, 64); }
+        }
+        if (fp & 7 || fp < 0x100000 || plat_mem_read(fp, f, 16)) break;
+        if (k < 5) pnl_spin_mem("stack", fp, 64);
+        if (f[0] <= fp) break;
+        fp = f[0]; lr = f[1];
+    }
+    st = 1; t0 = now_ns(); svc0 = me->nsvc; ny = 0;
+}
+#endif
+static void thr_yield(thr_t *me, const uint64_t *regs) {
+    if (!me) { sched_yield(); return; }
+#ifdef PEANUTS_LINUX
+    pnl_spin_watch(me, regs);   // PNL
+#endif
+"""),
+]
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
