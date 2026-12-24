@@ -152,6 +152,8 @@ extern Library LIB;
 std::string builds_root();
 void refresh_build(Game &g);
 bool pso_async_on(const std::string &tid);   // Background shader builds for this game: its own setting, else off for Mario Golf: Super Rush, else the global one
+struct AwRes { std::string size; unsigned w; int scale; bool handheld; };
+std::vector<AwRes> aw_resolutions(const std::string &tid);   // the render sizes a game's Asterwake profile offers (Game settings > Game resolution); empty: none
 std::string aw_host(const std::string &tid);   // Asterwake's program for a game: its own, else the shared nxhost_generic; "" when this release has neither
 bool aw_mode(const Game &g);                   // the game plays with Asterwake (a Switch 2 game, or Game settings' engine)
 int aw_new_saved_shaders(const Game &g);   // Asterwake, a profile made from the game files: shaders saved in play since its last build (-1: none, or never built)

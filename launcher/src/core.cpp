@@ -398,6 +398,19 @@ std::string aw_host(const std::string &tid) {
     std::string own = P.cherry_bin + "/nxhost_" + tid, gen = P.cherry_bin + "/nxhost_generic";
     return is_file(own) ? own : is_file(gen) ? gen : "";
 }
+// The render sizes a game's Asterwake profile names (game.tsv graphics_scale rows: <size> <scale> <console|handheld>), as its Android launcher's Game resolution offers them.
+// One size for each scale and mode, the largest: a smaller one needs a size gate that only its Android host has
+std::vector<AwRes> aw_resolutions(const std::string &tid) {
+    std::vector<AwRes> v; if (basename_of(aw_host(tid)) == "nxhost_generic") return v;
+    for (auto &l : split(read_file(P.cherry_src + "/dm/games/" + tid + "/game.tsv"), '\n')) {
+        auto c = split(l, '\t'); if (c.size() < 4 || c[0] != "graphics_scale") continue;
+        unsigned w = 0, h = 0; int sc = atoi(c[2].c_str()); bool hh = trim(c[3]) == "handheld";
+        if (sscanf(c[1].c_str(), "%ux%u", &w, &h) != 2 || !w || !h || sc < 0 || sc > 2) continue;
+        bool dup = false; for (auto &r : v) if (r.scale == sc && r.handheld == hh) { dup = true; if (w > r.w) { r.w = w; r.size = trim(c[1]); } }
+        if (!dup) v.push_back({trim(c[1]), w, sc, hh});
+    }
+    return v;
+}
 static bool aw_generic(const std::string &tid) { return basename_of(aw_host(tid)) == "nxhost_generic"; }
 // Played with Asterwake: a Switch 2 game always, any other game when its Game settings' engine is Asterwake
 bool aw_mode(const Game &g) {
@@ -793,6 +806,9 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                 if (surveyed) write_file(dstamp, std::to_string(ndump) + "\n");   // the saved shaders this build read
                 if (own_tables && is_file(pdir + "/shader_map.tsv")) { mkdirs(tabs); for (auto *t : TABLES) if (is_file(pdir + "/" + t)) write_file(tabs + "/" + t, read_file(pdir + "/" + t, 1u << 30)); }
                 write_file(d + "/.pnl-built", aw_stamp(g) + "\n");
+                // A Switch 2 game built for the shared host before this release had its own program (Splatoon Raiders): that build, in asterwake/, is not played any more
+                if (std::string old = d + "/asterwake"; s2 && is_file(old + "/.aw-src") && !is_file(old + "/game.nup") && src.rfind(old + "/", 0) != 0) {
+                    run_capture({"rm", "-rf", old}, {}, ro); j.add_line("Removed the earlier build made for Asterwake's shared program"); }
                 j.set_phase("Ready to play"); j.progress = 1.f;
                 return 0;
             }
@@ -1136,6 +1152,11 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
       if (pages > 0 && psz > 0 && (double)pages * psz < 14.0 * 1073741824.0) env.push_back("DM_VK_IMG_LIMIT_MB=2300"); }
     env.push_back("DM_VK_PRUNE_MS=3");
     std::string mode = C.game(g.tid, "console_mode", "auto"); if (mode == "handheld") env.push_back("DM_OPMODE=0"); else if (mode == "docked") env.push_back("DM_OPMODE=1");
+    // Game resolution: a Switch 2 game that sizes its scenes by the console's graphics scale; its size sets the scale and the mode together (over Console mode)
+    { std::string want = C.game(g.tid, "graphics_scale", "");
+      if (!want.empty()) for (auto &r : aw_resolutions(g.tid)) if (r.size == want) {
+          env.erase(std::remove_if(env.begin(), env.end(), [](const std::string &e) { return e.rfind("DM_OPMODE=", 0) == 0; }), env.end());
+          env.push_back("DM_GRAPHICS_SCALE=" + std::to_string(r.scale)); env.push_back(std::string("DM_OPMODE=") + (r.handheld ? "0" : "1")); break; } }
     if (C.game(g.tid, "ram_saver", "0") == "1") { env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); }
     { std::string l = C.game(g.tid, "language", ""); if (l.empty()) l = system_lang_code(); if (!l.empty()) env.push_back("DM_LANG=" + l); }
     // The bottom screen: the same companion package Peanuts uses (Game settings › Companion package; converted Android modules run on libpnl_bionic.so, which

@@ -1581,6 +1581,11 @@ static void screen_game_settings() {
     if (gv("upscaler", "sgsr") == "fsr") { std::string v = gv("upscaler_sharp", "0.25");
       if (choice_row("FSR sharpness", nullptr, {{"-1", "Off"}, {"1", "Softer"}, {"0.5", "Soft"}, {"0.25", "Default"}, {"0", "Max"}}, v, w)) C.set(key("upscaler_sharp"), v); }
     { std::string v = gv("console_mode", "auto"); if (choice_row("Console mode", "Docked games render at a higher resolution; handheld runs lighter", {{"auto", "Game default"}, {"handheld", "Handheld"}, {"docked", "Docked"}}, v, w)) C.set(key("console_mode"), v); }
+    if (aw_mode(g)) if (auto rs = aw_resolutions(g.tid); !rs.empty()) {
+        std::vector<std::pair<std::string, std::string>> o = {{"", "Auto"}};
+        for (auto &r : rs) o.push_back({r.size, r.size});
+        std::string v = gv("graphics_scale", ""), low = rs[0].size; unsigned lw = rs[0].w; for (auto &r : rs) if (r.w < lw) { lw = r.w; low = r.size; }
+        if (choice_row("Game resolution", ("The size the game draws its scenes at (sets the console mode too). " + low + " is the fastest; Auto follows Console mode").c_str(), o, v, w)) C.set(key("graphics_scale"), v); }
     { std::string v = gv("crt", "0");
       if (choice_row("CRT filter", "An old TV's scanlines, a handheld's dots or an LCD's stripes over the picture", {{"0", "Off"}, {"1", "Scanlines"}, {"2", "CRT"}, {"3", "Curved CRT"}, {"4", "Dot matrix"}, {"5", "LCD3x"}}, v, w)) C.set(key("crt"), v); }
     if (toggle_row("Max clocks while playing", nullptr, gv("max_clocks", "1") == "1", w)) C.set(key("max_clocks"), gv("max_clocks", "1") == "1" ? "0" : "1");
