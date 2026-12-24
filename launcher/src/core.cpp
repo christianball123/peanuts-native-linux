@@ -1536,6 +1536,9 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // PNL_LENT_KEEP: command memory lent to a list the game still calls stays with it (patch_upstream.py)
     env.push_back("DM_VK_PSO_ASYNC=" + std::string(pso_async_on(g.tid) ? "2" : "0"));
     if (!aw && g.tid == "0100C9C00E25C000") env.push_back("PNL_LENT_KEEP=1");
+    // Super Mario Maker 2 (3decker-NX's profile): its workers count on one core's threads never running at the same moment, all session long (the profile's core lock ends after
+    // 20 s otherwise), and its small command lists lie closer together than the memory it hands out for them
+    if (!aw && g.tid == "01009B90006DC000") { env.push_back("DM_CORE_LOCK_SECS=0"); env.push_back("PNL_CMD_RECLAIM=write"); }
     std::string mode = C.game(g.tid, "console_mode", "auto"); if (mode == "handheld") env.push_back("DM_OPMODE=0"); else if (mode == "docked") env.push_back("DM_OPMODE=1");
     if (C.game(g.tid, "ram_saver", "0") == "1") { env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); }
     // the Upscaler (as the Android app's GameUpscaler): what runs in place of a game's own neural upscaler and how a smaller picture is scaled to the screen.

@@ -2,7 +2,7 @@
 # has one of. scripts/build_appimage.sh packs each into the engine copy as pnl-3decker-s1/<id>.tar.xz; pnl_tool.py new-profile starts an experimental profile
 # (Try it anyway) from it in place of the survey's guess, with its shader tables when the game is the very build they were made from.
 # Left out: games that draw through OpenGL or a Vulkan of their own (Fate, Slay the Spire, DOOM 3, Mega Man Legacy Collection, Factorio, UnMetal, Minecraft, Re:ZERO)
-# and Nintendo 64 Online (needs a code generator service this engine has none of), Super Mario Maker 2 (its shader archives and CPU rule need newer parts of 3decker's engine).
+# and Nintendo 64 Online (needs a code generator service this engine has none of).
 # The first line not a comment: the repository and its commit
 https://github.com/3decker/3decker-NX.git 396b34f12a88aec441dc68f3e304be260c15dd92
 0100005027A18000	Graveyard Keeper 2
@@ -112,6 +112,7 @@ https://github.com/3decker/3decker-NX.git 396b34f12a88aec441dc68f3e304be260c15dd
 010097100EDD6000	Little Nightmares II
 01009AA000FAA000	Sonic Mania
 01009AD023F90000	PICROSS S CAPCOM CLASSICS edition
+01009B90006DC000	Super Mario Maker 2
 01009B900401E000	Overcooked! Special Edition
 01009E701356A000	Destroy All Humans!
 01009FB016286000	Sonic Origins

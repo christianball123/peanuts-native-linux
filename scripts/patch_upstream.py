@@ -1427,6 +1427,8 @@ DIFFS = [   # (diff, the file it changes, a text only the patched file has)
     # 3decker-NX 396b34f1's shader finders: Sonic Origins, Mortal Kombat 11, Toy Story 3, Sakuna, Neon White, older Unity games, Cardfight!! Vanguard; very large games no longer
     # hold every shader in memory at once (Metroid Prime 4: Beyond). And Super Mario Odyssey: a save could stay on "Saving..." for good
     ('3decker_shader_tools_2.diff', 'dm/gfx/tools/shader_split.py', 'lcd1_inflate'),
+    # Super Mario Maker 2: memory lent to a command list goes back when the list is written over, not when the game hands out memory near it (PNL_CMD_RECLAIM=write)
+    ('cmd_reclaim_write.diff', 'dm/gfx/nvn/hle_nvn.c', 'PNL_CMD_RECLAIM'),
 ]
 def lz5_worker(root):
     # DRAGON QUEST XI S's paks are LZ5-compressed: upstream decodes them with the game's own code, which the PC builder cannot run, and the open-source worker reads Oodle only
