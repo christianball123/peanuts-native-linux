@@ -1429,6 +1429,9 @@ DIFFS = [   # (diff, the file it changes, a text only the patched file has)
     ('3decker_shader_tools_2.diff', 'dm/gfx/tools/shader_split.py', 'lcd1_inflate'),
     # Super Mario Maker 2: memory lent to a command list goes back when the list is written over, not when the game hands out memory near it (PNL_CMD_RECLAIM=write)
     ('cmd_reclaim_write.diff', 'dm/gfx/nvn/hle_nvn.c', 'PNL_CMD_RECLAIM'),
+    # S2Arm (github.com/jhaizhou-ops/S2Arm): the shader translator's PRMT, IADD.PO, a branch kept where its target tells the two ways apart, a 2D texture's depth, addresses
+    # with a negative offset; and Diablo III's job ring barriers (a worker ran a job of 1024 places ago after about an hour and a half)
+    ('s2arm_shader_fixes.diff', 'dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs', 'HasPhiConflict'),
 ]
 def lz5_worker(root):
     # DRAGON QUEST XI S's paks are LZ5-compressed: upstream decodes them with the game's own code, which the PC builder cannot run, and the open-source worker reads Oodle only
