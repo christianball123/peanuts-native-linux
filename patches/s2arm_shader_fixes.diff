@@ -1,23 +1,3 @@
-diff -urN a/dm/games/01001B300B9BE000/patches.tsv b/dm/games/01001B300B9BE000/patches.tsv
---- a/dm/games/01001B300B9BE000/patches.tsv
-+++ b/dm/games/01001B300B9BE000/patches.tsv
-@@ -0,0 +1,15 @@
-+format	1
-+# Diablo III: Eternal Collection (01001B300B9BE000): the rewriter's patches of this game's own build. dm/tools/patch_nso.py loads this file and applies the rows of a module's NSO build ID;
-+# CUTS as described there ("Registered patches"). From S2Arm (github.com/jhaizhou-ops/S2Arm, runtime/fix/match/01001B300B9BE000.tsv, its community pull request 3143; Apache-2.0)
-+# 2.7.7.92380 (v1441792) main: the ring of 1024 jobs. A thread that takes a job reads the read index, dmb ish, the write index, compares, then reads the slot, with nothing between the last two
-+# reads. A core that reorders more than the Switch's (every modern one) can read the slot before the write index: it then runs the job of 1024 places ago, whose arguments are on a stack long
-+# gone, and the game closes at main+0x1383a8 (a read of 0x70), after about an hour and a half in the report. The compare-and-swap after it checks the read index only and does not notice.
-+# Both places that take a job get a barrier there. The four atomic helpers have theirs on one side only; each gets the other. All old barriers stay, so nothing is ordered less than before
-+cut	2607a74f5df7754cc0357b5df7e49693	0x45d050	010000b9	01fc9f88	atomic integer store: str w1, [x0] -> stlr w1, [x0]
-+cut	2607a74f5df7754cc0357b5df7e49693	0x45d064	000040b9	00fcdf88	atomic integer load: ldr w0, [x0] -> ldar w0, [x0]
-+cut	2607a74f5df7754cc0357b5df7e49693	0x45d070	000000bdbf3b03d5c0035fd600000000	bf3b03d5000000bdbf3b03d5c0035fd6	atomic float store: dmb ish before the store as well as after it (the ret moves into the alignment word)
-+cut	2607a74f5df7754cc0357b5df7e49693	0x45d088	c0035fd600000000	bf3b03d5c0035fd6	atomic float load: dmb ish after the load as well as before it (the ret moves into the alignment word)
-+cut	2607a74f5df7754cc0357b5df7e49693	0x515bfc	690500116a0110113f0100714ab58b1a4a5516122c010a4b	bf3b03d56c0500118c2500121f2003d51f2003d51f2003d5	job ring, worker takes a job: dmb ish between reading the write index and reading the slot; (index + 1) & 0x3ff in the room of the signed remainder
-+cut	2607a74f5df7754cc0357b5df7e49693	0x516100	e8030032680200b9	bf3b03d51f2003d5	job ring, waiting thread: dmb ish in the place of state 1, which state 3 overwrites two instructions later
-+cut	2607a74f5df7754cc0357b5df7e49693	0x516154	690500116a0110113f0100714ab58b1a4a5516122c010a4b	bf3b03d56c0500118c2500121f2003d51f2003d51f2003d5	job ring, waiting thread takes a job: dmb ish between reading the write index and reading the slot, as in the worker
-+binding	what=job ring and atomic helper barriers	now=build	goal=game	purpose=race	why=the game's own job ring reads a slot without ordering it after the index that publishes it
-diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
 --- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
 +++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
 @@ -1729,6 +1729,12 @@
@@ -33,7 +13,6 @@ diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Ins
                  SpvInstruction resultType = dimensions == 1 ? context.TypeS32() : context.TypeVector(context.TypeS32(), dimensions);
  
                  SpvInstruction result;
-diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs
 --- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs
 +++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs
 @@ -244,34 +244,6 @@
@@ -71,7 +50,92 @@ diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/Inst
          public static void R2b(EmitterContext context)
          {
              context.GetOp<InstR2b>();
-diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
+@@ -476,6 +476,12 @@
+                 return;
+             }
+ 
++            if (Is64BitAtomic((AtomSize)x.Bits(73, 76)))
++            {
++                EmitAtomicOp64(context, StorageKind.GlobalMemory, op, (AtomSize)x.Bits(73, 76), lo, hi, AGpr(x.Rb), AGpr(x.Rb + 1));
++                return;
++            }
++
+             EmitAtomicOp(context, StorageKind.GlobalMemory, op, (AtomSize)x.Bits(73, 76), lo, hi, Register(x.Rb, RegisterType.Gpr));
+         }
+ 
+@@ -487,6 +493,13 @@
+             AtomOp op = (AtomOp)x.Bits(87, 91);
+             Operand value = x.Rb >= RegisterConsts.RegisterZeroIndex ? Const(0) : Register(x.Rb, RegisterType.Gpr);
+ 
++            if (Is64BitAtomic((AtomSize)x.Bits(73, 76)))
++            {
++                (Operand resLow, Operand resHigh) = EmitAtomicOp64(context, StorageKind.GlobalMemory, op, (AtomSize)x.Bits(73, 76), lo, hi, AGpr(x.Rb), AGpr(x.Rb + 1));
++                ASetPair(context, x.Rd, resLow, resHigh);
++                return;
++            }
++
+             Operand res = op is AtomOp.Inc or AtomOp.Dec && x.Bits(73, 75) is 0 or 1
+                 ? AGlobalIncDec(context, op, lo, hi, value)
+                 : EmitAtomicOp(context, StorageKind.GlobalMemory, op, (AtomSize)x.Bits(73, 76), lo, hi, value);
+@@ -494,6 +507,20 @@
+             ASet(context, x, res);
+         }
+ 
++        // A 64-bit result in Rd and Rd + 1
++        private static void ASetPair(EmitterContext context, int rd, Operand lo, Operand hi)
++        {
++            if (rd < RegisterConsts.RegisterZeroIndex)
++            {
++                context.Copy(Register(rd, RegisterType.Gpr), lo);
++            }
++
++            if (rd + 1 < RegisterConsts.RegisterZeroIndex)
++            {
++                context.Copy(Register(rd + 1, RegisterType.Gpr), hi);
++            }
++        }
++
+         // INC (3) / DEC (4) on global memory, CUDA's atomicInc / atomicDec: EmitAtomicOp has no case for them (the operation vanished, its result 0). A compare-and-swap loop, as ATOMS's:
+         // INC: old >= b ? 0 : old + 1; DEC: old == 0 || old > b ? b : old - 1 (unsigned), retried until the word did not change meanwhile; the old value
+         private static Operand AGlobalIncDec(EmitterContext context, AtomOp op, Operand lo, Operand hi, Operand value)
+@@ -613,16 +640,33 @@
+ 
+             Operand offset = context.ShiftRightU32(context.IAdd(ALocalAddress(context, x, 64), Const((int)x.SignedField(40, 64))), Const(2));
+             Operand id = Const(context.ResourceManager.SharedMemoryId);
++            AtomSize size = (AtomSize)x.Bits(73, 76);
+ 
+             if (one)
+             {
+-                EmitAtomicOp(context, StorageKind.SharedMemory, AtomOp.Add, (AtomSize)x.Bits(73, 76), id, offset, Const(1));
++                if (Is64BitAtomic(size))
++                {
++                    EmitAtomicOp64(context, StorageKind.SharedMemory, AtomOp.Add, size, id, offset, Const(1), Const(0));
++                }
++                else
++                {
++                    EmitAtomicOp(context, StorageKind.SharedMemory, AtomOp.Add, size, id, offset, Const(1));
++                }
++
+                 return;
+             }
+ 
+-            Operand value = x.Rb >= RegisterConsts.RegisterZeroIndex ? Const(0) : Register(x.Rb, RegisterType.Gpr);
+             AtomOp op = (AtomOp)x.Bits(87, 91);
+ 
++            if (Is64BitAtomic(size))
++            {
++                (Operand resLow, Operand resHigh) = EmitAtomicOp64(context, StorageKind.SharedMemory, op, size, id, offset, AGpr(x.Rb), AGpr(x.Rb + 1));
++                ASetPair(context, x.Rd, resLow, resHigh);
++                return;
++            }
++
++            Operand value = x.Rb >= RegisterConsts.RegisterZeroIndex ? Const(0) : Register(x.Rb, RegisterType.Gpr);
++
+             // INC (3) and DEC (4), CUDA's atomicInc / atomicDec: EmitAtomicOp has no case for them and gave 0 with no access. A compare-and-swap loop: the new value from the old one,
+             // INC: old >= b ? 0 : old + 1; DEC: old == 0 || old > b ? b : old - 1 (unsigned), retried until the word did not change meanwhile; Rd the old value
+             if (op is AtomOp.Inc or AtomOp.Dec && x.Bits(73, 75) is 0 or 1)
 --- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs
 +++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitBitfield.cs
 @@ -125,6 +125,35 @@
@@ -197,7 +261,6 @@ diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/Inst
          }
  
          private static void EmitPopc(EmitterContext context, Operand src, int rd, bool invert)
-diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitIntegerArithmetic.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitIntegerArithmetic.cs
 --- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitIntegerArithmetic.cs
 +++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitIntegerArithmetic.cs
 @@ -325,6 +325,7 @@
@@ -258,10 +321,181 @@ diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/Inst
          private static void SetIaddFlags(EmitterContext context, Operand res, Operand srcA, Operand srcB, bool setCC, bool extended)
          {
              if (!setCC)
-diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitMemory.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitMemory.cs
 --- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitMemory.cs
 +++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitMemory.cs
-@@ -568,7 +568,10 @@
+@@ -17,6 +17,14 @@
+ 
+             (Operand addrLow, Operand addrHigh) = Get40BitsAddress(context, new Register(op.SrcA, RegisterType.Gpr), op.E, sOffset);
+ 
++            if (Is64BitAtomic(op.Size))
++            {
++                (Operand low, Operand high) = GetGprPair(op.SrcB);
++                (Operand resLow, Operand resHigh) = EmitAtomicOp64(context, StorageKind.GlobalMemory, op.Op, op.Size, addrLow, addrHigh, low, high);
++                SetGprPair(context, op.Dest, resLow, resHigh);
++                return;
++            }
++
+             Operand value = GetSrcReg(context, op.SrcB);
+ 
+             Operand res = EmitAtomicOp(context, StorageKind.GlobalMemory, op.Op, op.Size, addrLow, addrHigh, value);
+@@ -40,8 +48,6 @@
+ 
+             offset = context.IAdd(offset, Const(sOffset));
+ 
+-            Operand value = GetSrcReg(context, op.SrcB);
+-
+             AtomSize size = op.AtomsSize switch
+             {
+                 AtomsSize.S32 => AtomSize.S32,
+@@ -51,6 +57,16 @@
+             };
+ 
+             Operand id = Const(context.ResourceManager.SharedMemoryId);
++
++            if (Is64BitAtomic(size))
++            {
++                (Operand low, Operand high) = GetGprPair(op.SrcB);
++                (Operand resLow, Operand resHigh) = EmitAtomicOp64(context, StorageKind.SharedMemory, op.AtomOp, size, id, offset, low, high);
++                SetGprPair(context, op.Dest, resLow, resHigh);
++                return;
++            }
++
++            Operand value = GetSrcReg(context, op.SrcB);
+             Operand res = EmitAtomicOp(context, StorageKind.SharedMemory, op.AtomOp, size, id, offset, value);
+ 
+             context.Copy(GetDest(op.Dest), res);
+@@ -136,6 +152,13 @@
+ 
+             (Operand addrLow, Operand addrHigh) = Get40BitsAddress(context, new Register(op.SrcA, RegisterType.Gpr), op.E, op.Imm20);
+ 
++            if (Is64BitAtomic(op.RedSize))
++            {
++                (Operand low, Operand high) = GetGprPair(op.SrcB);
++                EmitAtomicOp64(context, StorageKind.GlobalMemory, (AtomOp)op.RedOp, op.RedSize, addrLow, addrHigh, low, high);
++                return;
++            }
++
+             EmitAtomicOp(context, StorageKind.GlobalMemory, (AtomOp)op.RedOp, op.RedSize, addrLow, addrHigh, GetDest(op.SrcB));
+         }
+ 
+@@ -217,6 +240,116 @@
+             return found;
+         }
+ 
++        private static bool Is64BitAtomic(AtomSize type)
++        {
++            return type is AtomSize.U64 or AtomSize.S64;
++        }
++
++        private static (Operand Low, Operand High) GetGprPair(int reg)
++        {
++            Operand low = reg >= RegisterConsts.RegisterZeroIndex ? Const(0) : Register(reg, RegisterType.Gpr);
++            int highIndex = reg | 1;
++            Operand high = highIndex >= RegisterConsts.RegisterZeroIndex ? Const(0) : Register(highIndex, RegisterType.Gpr);
++
++            return (low, high);
++        }
++
++        private static void SetGprPair(EmitterContext context, int rd, Operand low, Operand high)
++        {
++            if (rd < RegisterConsts.RegisterZeroIndex)
++            {
++                context.Copy(Register(rd, RegisterType.Gpr), low);
++            }
++
++            int highIndex = rd | 1;
++
++            if (highIndex < RegisterConsts.RegisterZeroIndex)
++            {
++                context.Copy(Register(highIndex, RegisterType.Gpr), high);
++            }
++        }
++
++        // PNL (S2Arm): a 64-bit atomic as two 32-bit ones: the second word is at address + 4 (with its carry) in global memory, at word index + 1 in shared memory
++        private static (Operand Low, Operand High) GetSecondWordAddress(
++            EmitterContext context,
++            StorageKind storageKind,
++            Operand e0,
++            Operand e1)
++        {
++            if (storageKind == StorageKind.GlobalMemory)
++            {
++                Operand low = context.IAdd(e0, Const(4));
++                Operand carry = context.ConditionalSelect(context.ICompareLessUnsigned(low, e0), Const(1), Const(0));
++                Operand high = context.IAdd(e1, carry);
++
++                return (low, high);
++            }
++
++            return (e0, context.IAdd(e1, Const(1)));
++        }
++
++        // PNL (S2Arm): the 64-bit RED / ATOM / ATOMS, which were dropped with a log line and the shader refused (Pokemon Scarlet: black after a cutscene). ADD carries from the low word into
++        // the high one: the carries of concurrent adds sum to the carry of the 64-bit sum, so the final value is exact; AND / OR / XOR are independent per word. The old value returned is exact
++        // when nothing else writes at that moment. MIN / MAX / EXCH cannot be split this way and are refused as before
++        private static (Operand Low, Operand High) EmitAtomicOp64(
++            EmitterContext context,
++            StorageKind storageKind,
++            AtomOp op,
++            AtomSize type,
++            Operand e0,
++            Operand e1,
++            Operand valueLow,
++            Operand valueHigh)
++        {
++            switch (op)
++            {
++                case AtomOp.Add:
++                    {
++                        Operand oldLow = context.AtomicAdd(storageKind, e0, e1, valueLow);
++                        Operand newLow = context.IAdd(oldLow, valueLow);
++                        Operand carry = context.ConditionalSelect(context.ICompareLessUnsigned(newLow, oldLow), Const(1), Const(0));
++                        (Operand highLow, Operand highHigh) = GetSecondWordAddress(context, storageKind, e0, e1);
++                        Operand oldHigh = context.AtomicAdd(storageKind, highLow, highHigh, context.IAdd(valueHigh, carry));
++
++                        return (oldLow, oldHigh);
++                    }
++                case AtomOp.And:
++                    {
++                        Operand oldLow = context.AtomicAnd(storageKind, e0, e1, valueLow);
++                        (Operand highLow, Operand highHigh) = GetSecondWordAddress(context, storageKind, e0, e1);
++                        Operand oldHigh = context.AtomicAnd(storageKind, highLow, highHigh, valueHigh);
++
++                        return (oldLow, oldHigh);
++                    }
++                case AtomOp.Or:
++                    {
++                        Operand oldLow = context.AtomicOr(storageKind, e0, e1, valueLow);
++                        (Operand highLow, Operand highHigh) = GetSecondWordAddress(context, storageKind, e0, e1);
++                        Operand oldHigh = context.AtomicOr(storageKind, highLow, highHigh, valueHigh);
++
++                        return (oldLow, oldHigh);
++                    }
++                case AtomOp.Xor:
++                    {
++                        Operand oldLow = context.AtomicXor(storageKind, e0, e1, valueLow);
++                        (Operand highLow, Operand highHigh) = GetSecondWordAddress(context, storageKind, e0, e1);
++                        Operand oldHigh = context.AtomicXor(storageKind, highLow, highHigh, valueHigh);
++
++                        return (oldLow, oldHigh);
++                    }
++                case AtomOp.Min:
++                case AtomOp.Max:
++                case AtomOp.Exch:
++                    context.TranslatorContext.GpuAccessor.Log($"Invalid reduction type: {type}.");
++                    break;
++                default:
++                    context.TranslatorContext.GpuAccessor.Log($"Invalid atomic operation: {op}.");
++                    break;
++            }
++
++            return (Const(0), Const(0));
++        }
++
+         private static Operand EmitAtomicOp(
+             EmitterContext context,
+             StorageKind storageKind,
+@@ -568,7 +701,10 @@
              {
                  Operand carry = context.ICompareLessUnsigned(addrLow, offs);
  
@@ -273,7 +507,6 @@ diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/Inst
              }
  
              return (addrLow, addrHigh);
-diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs
 --- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs
 +++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs
 @@ -7,7 +7,9 @@
@@ -358,7 +591,6 @@ diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optim
          }
  
          private static BasicBlock Next(BasicBlock block)
-diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs
 --- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs
 +++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs
 @@ -34,7 +34,7 @@
@@ -370,11 +602,28 @@ diff -urN a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optim
          {
              if (x.Type != y.Type || x.Value != y.Value)
              {
-diff -urN a/dm/tools/tests/test_maxwell_int_ops.py b/dm/tools/tests/test_maxwell_int_ops.py
+--- a/dm/games/01001B300B9BE000/patches.tsv
++++ b/dm/games/01001B300B9BE000/patches.tsv
+@@ -0,0 +1,15 @@
++format	1
++# Diablo III: Eternal Collection (01001B300B9BE000): the rewriter's patches of this game's own build. dm/tools/patch_nso.py loads this file and applies the rows of a module's NSO build ID;
++# CUTS as described there ("Registered patches"). From S2Arm (github.com/jhaizhou-ops/S2Arm, runtime/fix/match/01001B300B9BE000.tsv, its community pull request 3143; Apache-2.0)
++# 2.7.7.92380 (v1441792) main: the ring of 1024 jobs. A thread that takes a job reads the read index, dmb ish, the write index, compares, then reads the slot, with nothing between the last two
++# reads. A core that reorders more than the Switch's (every modern one) can read the slot before the write index: it then runs the job of 1024 places ago, whose arguments are on a stack long
++# gone, and the game closes at main+0x1383a8 (a read of 0x70), after about an hour and a half in the report. The compare-and-swap after it checks the read index only and does not notice.
++# Both places that take a job get a barrier there. The four atomic helpers have theirs on one side only; each gets the other. All old barriers stay, so nothing is ordered less than before
++cut	2607a74f5df7754cc0357b5df7e49693	0x45d050	010000b9	01fc9f88	atomic integer store: str w1, [x0] -> stlr w1, [x0]
++cut	2607a74f5df7754cc0357b5df7e49693	0x45d064	000040b9	00fcdf88	atomic integer load: ldr w0, [x0] -> ldar w0, [x0]
++cut	2607a74f5df7754cc0357b5df7e49693	0x45d070	000000bdbf3b03d5c0035fd600000000	bf3b03d5000000bdbf3b03d5c0035fd6	atomic float store: dmb ish before the store as well as after it (the ret moves into the alignment word)
++cut	2607a74f5df7754cc0357b5df7e49693	0x45d088	c0035fd600000000	bf3b03d5c0035fd6	atomic float load: dmb ish after the load as well as before it (the ret moves into the alignment word)
++cut	2607a74f5df7754cc0357b5df7e49693	0x515bfc	690500116a0110113f0100714ab58b1a4a5516122c010a4b	bf3b03d56c0500118c2500121f2003d51f2003d51f2003d5	job ring, worker takes a job: dmb ish between reading the write index and reading the slot; (index + 1) & 0x3ff in the room of the signed remainder
++cut	2607a74f5df7754cc0357b5df7e49693	0x516100	e8030032680200b9	bf3b03d51f2003d5	job ring, waiting thread: dmb ish in the place of state 1, which state 3 overwrites two instructions later
++cut	2607a74f5df7754cc0357b5df7e49693	0x516154	690500116a0110113f0100714ab58b1a4a5516122c010a4b	bf3b03d56c0500118c2500121f2003d51f2003d51f2003d5	job ring, waiting thread takes a job: dmb ish between reading the write index and reading the slot, as in the worker
++binding	what=job ring and atomic helper barriers	now=build	goal=game	purpose=race	why=the game's own job ring reads a slot without ordering it after the index that publishes it
 --- a/dm/tools/tests/test_maxwell_int_ops.py
 +++ b/dm/tools/tests/test_maxwell_int_ops.py
-@@ -0,0 +1,84 @@
-+"""PRMT, IADD.PO / ISCADD.PO and TXQ's depth of a 2D texture, on synthetic Maxwell shaders whose inputs are constants: the translator folds them, so the value the shader stores is the result.
+@@ -0,0 +1,88 @@
++"""PRMT, IADD.PO / ISCADD.PO, ATOMS on 64 bits and TXQ's depth of a 2D texture, on synthetic Maxwell shaders whose inputs are constants: the translator folds them, so the value the shader stores is the result.
 +
 +  DMSH_TEST_XLATE=<translator> python3 -m unittest discover -s dm/tools/tests -p test_maxwell_int_ops.py -v      (needs spirv-dis; no game inputs)
 +"""
@@ -455,6 +704,10 @@ diff -urN a/dm/tools/tests/test_maxwell_int_ops.py b/dm/tools/tests/test_maxwell
 +    def test_txq_depth(self):   # TXQ dimension, mask Z (R0 = the third size) of a 2D texture, bound (Tid 8): 1
 +        op = base('Txq') | 8 << 36 | 4 << 31 | 1 << 22 | PT << 16 | 4 << 8
 +        self.assertEqual(self.stored(mov(4, 0), op, tex={'8': 'Texture2D'}), 1)
++
++    def test_atoms_64(self):   # ATOMS.ADD.U64 R0, [RZ], R2: a carrying pair of 32-bit adds; it was dropped, with the shader's other work
++        dis = self.dis(mov(2, 5), mov(3, 1), base('Atoms') | 2 << 28 | 2 << 20 | PT << 16 | RZ << 8, sts(0))
++        self.assertEqual(dis.count('OpAtomicIAdd'), 2, dis)
 +
 +
 +if __name__ == '__main__': unittest.main()
