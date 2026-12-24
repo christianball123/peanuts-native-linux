@@ -1717,6 +1717,74 @@ static void thr_yield(thr_t *me, const uint64_t *regs) {
 """),
 ]
 
+# The replay on its own thread with the game's command memory guarded (PNL_GRANT_GUARD=1; Xenoverse 2 at 60 fps, launcher/src/core.cpp). Its models burst when the game recorded
+# over a list the replay thread had not read yet; replaying on the game's thread and waiting for the GPU at each acquire cure that, at 12 ms a frame. Here only a grant of
+# command memory that work still queued may read waits for the replay: one whose bytes were not last granted two to four frames ago, the turn of a game with a set for each frame
+EDITS += [
+    ('dm/gfx/vk_android/vka_worker.c',
+     'uint64_t mtl_present(const tex_t *t, double period_s, const int crop[4]) {\n',
+     r"""#ifdef PEANUTS_LINUX
+// PNL (scripts/patch_upstream.py): everything queued so far was replayed; waits for it at most 250 ms. The time waited in ns (0: nothing was queued), UINT64_MAX: it ran out
+uint64_t pnl_worker_catch_up(void) {
+    if (g_up <= 0 || t_worker) return 0;
+    uint64_t t0 = wns(); int ok = 1;
+    pthread_mutex_lock(&g_mu);
+    uint64_t want = g_qin;
+    if (g_qout >= want) { pthread_mutex_unlock(&g_mu); return 0; }
+    while (g_qout < want && ok) {
+        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 20000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+        pthread_cond_timedwait(&g_cv, &g_mu, &dl);
+        if (g_qout < want && wns() - t0 > 250000000ull) ok = 0;
+    }
+    pthread_mutex_unlock(&g_mu);
+    return ok ? wns() - t0 + 1 : UINT64_MAX;
+}
+#endif
+uint64_t mtl_present(const tex_t *t, double period_s, const int crop[4]) {
+"""),
+    ('dm/gfx/nvn/hle_nvn.c',
+     'NVN(nvnCommandBufferAddCommandMemory, void, NVNcommandBuffer *c, const NVNmemoryPool *p, ptrdiff_t off, size_t n) {\n    const pool_t *pl = (const pool_t *)p;\n',
+     r"""#ifdef PEANUTS_LINUX
+// PNL (scripts/patch_upstream.py): PNL_GRANT_GUARD=1. The frame each 256 bytes of command memory were last granted in; 1: a grant now may be of bytes the replay has yet to read
+__attribute__((weak)) uint64_t pnl_worker_catch_up(void);
+enum { PNL_GG_N = 1 << 18 };
+static struct { uint32_t tag, frame; } *g_pnl_gg;
+static int pnl_grant_risky(uint64_t lo, uint64_t hi, uint32_t f) {
+    uint64_t a = lo >> 8, b = (hi - 1) >> 8, skip = b - a >= 2; int risky = 0;   // the ends of a longer grant share their 256 bytes with its neighbours'
+    for (uint64_t k = a; k <= b; k++) {
+        uint32_t i = (uint32_t)(k & (PNL_GG_N - 1)), t = (uint32_t)(k >> 18) + 1, age = f - g_pnl_gg[i].frame;
+        if (!(skip && (k == a || k == b)) && (g_pnl_gg[i].tag != t || age < 2 || age > 4)) risky = 1;
+        g_pnl_gg[i].tag = t; g_pnl_gg[i].frame = f;
+    }
+    return risky;
+}
+static void pnl_grant_guard(uint64_t lo, uint64_t hi) {
+    static _Atomic int on = -1; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static uint64_t n, nw, ns, late, f0; int k = atomic_load_explicit(&on, memory_order_acquire);
+    if (!k || hi <= lo) return;
+    pthread_mutex_lock(&mu);
+    if ((k = atomic_load(&on)) < 0) {
+        const char *e = getenv("PNL_GRANT_GUARD"); k = e && *e == '1' && pnl_worker_catch_up && (g_pnl_gg = calloc(PNL_GG_N, sizeof *g_pnl_gg)); atomic_store_explicit(&on, k, memory_order_release);
+        if (k) LOG("[nvn] PNL: command memory the replay may still read is not granted again before it did (PNL_GRANT_GUARD=1)");
+    }
+    if (!k) { pthread_mutex_unlock(&mu); return; }
+    uint64_t f = dm_nvn_frame_count(); int risky = pnl_grant_risky(lo, hi, (uint32_t)f); n++;
+    pthread_mutex_unlock(&mu);
+    uint64_t w = risky ? pnl_worker_catch_up() : 0;
+    pthread_mutex_lock(&mu);
+    if (w == UINT64_MAX) { if (++late <= 4 || !(late & 63)) LOG("[RED] PNL: the replay did not catch up in 250 ms: the command memory is granted all the same (%llu times)", (unsigned long long)late); }
+    else if (w) { nw++; ns += w; }
+    if (f - f0 >= 1200) { if (f0) LOG("[nvn] PNL: command memory grants, a frame: %.1f, %.2f of them waited for the replay, %.2f ms", n / (double)(f - f0), nw / (double)(f - f0), ns / 1e6 / (double)(f - f0)); f0 = f; n = nw = ns = 0; }
+    pthread_mutex_unlock(&mu);
+}
+#endif
+NVN(nvnCommandBufferAddCommandMemory, void, NVNcommandBuffer *c, const NVNmemoryPool *p, ptrdiff_t off, size_t n) {
+    const pool_t *pl = (const pool_t *)p;
+#ifdef PEANUTS_LINUX
+    if (pl && pl->mem && n >= 64) pnl_grant_guard((uint64_t)(uintptr_t)(pl->mem + off), (uint64_t)(uintptr_t)(pl->mem + off + n));   // PNL
+#endif
+"""),
+]
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)

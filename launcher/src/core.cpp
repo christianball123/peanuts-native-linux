@@ -1428,6 +1428,11 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         if (g.tid != "010078D000F88000") env.push_back("DM_VK_PLACE_PART_MB=2048");
         env.push_back(needs_mirror ? "PNL_B2T_REPEAT_FRAMES=60" : "DM_VK_B2T_MIRROR=0");
     }
+    // Xenoverse 2 with its 60 fps patch reached 30 to 49 frames a second (log e9ff5424): the GPU needs 8 ms a frame, but the replay on the game's thread (6 ms) and the wait for the
+    // GPU at each acquire (6 ms) come on top of the game's own work. With the patch on, the replay runs beside the game again and only command memory it may still read is waited for
+    // (patch_upstream.py PNL_GRANT_GUARD), and the busy threads keep to the fast cores. Fix broken models, or the patch off: the careful way above
+    else if (!aw && g.tid == "010078D000F88000" && C.game(g.tid, "fps_patch", "0") == "1" && C.game(g.tid, "profile_fps", "1") == "1")
+        for (const char *e : {"DM_VK_WORKER=1", "PNL_ACQUIRE_STRICT=0", "PNL_GRANT_GUARD=1", "PNL_FAST_CORES=1", "PNL_HOTSPOTS=1"}) env.push_back(e);
     // Luigi's Mansion 3 froze at its first loading screen with nothing in the log: when no frame comes for 4 seconds, what each of the game's threads waits for is
     // written to the log (four times a freeze; the game goes on), and every 2 s how much of its files it has read. "DM_STALL_DUMP=0" in the extra environment: off
     if (g.tid == "0100DCA0064A6000") env.push_back("DM_STALL_DUMP=4");
