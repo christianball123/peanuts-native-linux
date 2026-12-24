@@ -1163,11 +1163,13 @@ static void screen_settings() {
     { std::string v = C.get("quit_combo", "1");
       if (choice_row("Quit a game", "Hold these buttons for 1.5 seconds while playing to close the game", {{"1", "Select + Start"}, {"2", "L + R + Select + Start"}, {"3", "L3 + R3"}, {"0", "Off"}}, v, w)) C.set("quit_combo", v); }
     if (toggle_row("Max clocks while playing", clocks_helper_installed() ? "CPU and GPU held at their highest speed while a game runs" : "Needs a one-time setup with your password (below)", C.on("max_clocks", true), w)) C.set("max_clocks", C.on("max_clocks", true) ? "0" : "1");
-    if (!clocks_helper_installed()) link_row("Set up max clocks", "Installs a small helper so no password is asked each time", w, [] {
+    if (toggle_row("Keep graphics memory in place", gpu_memory_helper_installed() ? "While a game runs its graphics are not moved out to swap, which may break models and textures in long sessions. For every game" : "May stop models and textures breaking in long sessions, in every game. Needs a one-time setup with your password (below)",
+                   C.get("gpu_keep", "1") == "1", w)) C.set("gpu_keep", C.get("gpu_keep", "1") == "1" ? "0" : "1");
+    if (!clocks_helper_installed() || !gpu_memory_helper_installed()) link_row(clocks_helper_installed() ? "Set up graphics memory" : "Set up max clocks and graphics memory", "Installs small helpers so no password is asked each time", w, [] {
         std::string inst = clocks_installer_path(); std::string out; const char *user = getenv("USER");
         int rc = run_capture({"pkexec", "env", std::string("PN_USER=") + (user ? user : ""), "sh", inst}, {}, out);
-        if (rc == 0 && clocks_helper_installed()) message("Max clocks are set up", "Games now run with the CPU and GPU at full speed. You can turn it off here or per game.");
-        else message("Set up max clocks in a terminal", "Open a terminal (Konsole) in Desktop Mode and run:\n\n    sudo sh " + inst + "\n\nThen come back here." + (out.empty() ? "" : "\n\n" + trim(out))); });
+        if (rc == 0 && clocks_helper_installed() && gpu_memory_helper_installed()) message("All set up", "While a game runs, the CPU and GPU run at full speed and its graphics memory stays in place. Each has its own switch here.");
+        else message("Set it up in a terminal", "Open a terminal (Konsole) in Desktop Mode and run:\n\n    sudo sh " + inst + "\n\nThen come back here." + (out.empty() ? "" : "\n\n" + trim(out))); });
     if (toggle_row("Motion controls", "The controller's gyro, and the Thor's own motion sensor, for games that use it", C.on("gyro", true), w)) C.set("gyro", C.on("gyro", true) ? "0" : "1");
     if (toggle_row("Rumble", nullptr, C.on("rumble", true), w)) C.set("rumble", C.on("rumble", true) ? "0" : "1");
     if (toggle_row("Background shader builds", "Smoother start; a few effects may pop in late the first time", C.on("pso_async", true), w)) C.set("pso_async", C.on("pso_async", true) ? "0" : "1");

@@ -227,7 +227,8 @@ static void mem_log(const std::string &path, const std::string &line) {
 // The last of the memory: under 250 MB left and under 350 with the swap. A run of the same game that went well had 513 and 1274
 bool mem_gone(long avail, long swap) { return avail < 250 && avail + swap < 350; }
 // Whether the system may move the GPU's own memory out to swap (the msm driver's enable_eviction): Asterwake's notes suspect it of pictures that come back broken once memory is short
-static std::string gpu_swap() { std::string v = trim(read_file("/sys/module/msm/parameters/enable_eviction")); return v.empty() ? "" : "; the GPU's memory can go to swap: " + v; }
+static std::string gpu_memory_status();   // (below)
+static std::string gpu_swap() { std::string v = gpu_memory_status(); return v.empty() ? "" : "; the GPU's memory can go to swap: " + v; }
 static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8) + gpu_swap(); }
 static void mem_guard(pid_t pid, const std::string &log) {
     { std::lock_guard<std::mutex> l(g_mem_mu); g_mem_note.clear(); }
@@ -1020,6 +1021,16 @@ void clocks(bool on) {
     std::string out; run_capture({"sudo", "-n", CLOCKS_HELPER, on ? "on" : "off"}, {}, out);
 }
 
+// The GPU's memory kept in RAM while a game runs, not moved out to swap: Xenoverse 2's models burst for good in long runs, with stalls in the driver; the first long run without it moved was clean (not proven yet)
+static const char *GPU_HELPER = "/etc/peanuts-native/pn-gpu-memory";
+bool gpu_memory_helper_installed() { return is_file(GPU_HELPER) && is_file("/etc/sudoers.d/peanuts-native-gpu-memory"); }
+static std::string gpu_memory(const char *what) { std::string out; if (gpu_memory_helper_installed()) run_capture({"sudo", "-n", GPU_HELPER, what}, {}, out); return trim(out); }
+static std::string gpu_memory_status() {
+    std::string v = trim(read_file("/sys/module/msm/parameters/enable_eviction")); if (!v.empty()) return v;   // (root's alone on ArmadaOS: the helper reads it)
+    v = gpu_memory("status"); return !v.empty() && (v.back() == 'Y' || v.back() == 'N') ? v.substr(v.size() - 1) : "";
+}
+static void gpu_memory_hold() { if (C.get("gpu_keep", "1") == "1") gpu_memory("hold"); }
+
 // ---------- play ----------
 // Games whose own Unreal allocator the build keeps (scripts/patch_upstream.py, patch_nso.py PNL_UE_OWN_MALLOC): part of the build's stamp, so a game built before asks for a build
 bool pso_async_on(const std::string &tid) {
@@ -1238,12 +1249,12 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     std::string head = "Peanuts Native " + P.version + " (Switch 2: Asterwake " + trim(read_file(P.cherry_src + "/CHERRY_COMMIT")).substr(0, 12) + ") — " + g.name + " [" + g.tid + "] " + version_display(g.version) + "\n";
     for (auto &e : env) head += "  " + e + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
-    if (C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
+    gpu_memory_hold(); if (C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({"sh", "-c", "cd \"$1\" && exec \"$2\" \"$1\"", "sh", g.pack_dir, host}, e2, fd, true);
     close(fd);
-    if (pid < 0) { error = "The Switch 2 engine did not start."; clocks(false); return -1; }
+    if (pid < 0) { error = "The Switch 2 engine did not start."; clocks(false); gpu_memory("free"); return -1; }
     mem_guard(pid, log_path);
     aw_layer_start(pid, g);
     return pid;
@@ -1533,12 +1544,13 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     for (auto &e : env) head += "  " + log_env_line(e) + "\n";
     if (!online_off.empty()) head += "[RED] Rustendo: this game plays offline this time. " + online_off + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
+    if (replay.empty()) gpu_memory_hold();
     if (replay.empty() && C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({P.bin + "/peanuts-run", g.pack_dir}, e2, fd, true);
     close(fd);
-    if (pid < 0) { error = "The game player did not start."; clocks(false); online_host_end(); rustendo_play_end(); return -1; }
+    if (pid < 0) { error = "The game player did not start."; clocks(false); gpu_memory("free"); online_host_end(); rustendo_play_end(); return -1; }
     mem_guard(pid, log_path);
     if (live_sh) { std::string dump = live_dump_dir(g); for (auto &e : env) if (e.rfind("DM_NVN_SHDUMP=", 0) == 0) dump = e.substr(14); live_shaders_start(pid, g, dump); }
     return pid;
@@ -1548,7 +1560,7 @@ bool play_poll(pid_t pid, int &rc) {
     if (r == 0) { rustendo_play_tick(); return false; }
     rc = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     g_mem_pid = -1;
-    clocks(false);
+    clocks(false); gpu_memory("free");
     online_host_end();   // the router's port, when this game was an online host
     rustendo_play_end();
     return true;
