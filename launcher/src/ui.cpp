@@ -534,7 +534,12 @@ static void start_play(const Game &g) {
     if (!player_ask()) { start_play_now(g); return; }
     g_who_then = [g] { start_play_now(g); }; g_who_game = g.name; go(Screen::Who); g_focus_first = true;
 }
+static void start_play_go(const Game &g);
 static void start_play_now(const Game &g) {
+    std::string low = play_memory_warning(g); if (low.empty()) { start_play_go(g); return; }
+    confirm("Little memory is free", low, "Play anyway", [g] { start_play_go(g); });
+}
+static void start_play_go(const Game &g) {
     std::string err;
     pid_t pid = play_start(g, g_play_log, err);
     if (pid < 0) { message("The game could not start", err); return; }
@@ -1617,7 +1622,7 @@ static void screen_game_settings() {
     if (toggle_row("Background shader builds", nullptr, pso_async_on(g.tid), w)) C.set(key("pso_async"), pso_async_on(g.tid) ? "0" : "1");
     if (toggle_row("Make missing shaders while playing", "Parts that draw black or invisible are translated in the background and appear a few seconds later, without a rebuild", gv("live_shaders", "1") == "1", w)) C.set(key("live_shaders"), gv("live_shaders", "1") == "1" ? "0" : "1");
     if (toggle_row("Profile frame rate", "On: the game's profile sets its frame rate as on Android (60 fps unlocks, frame limits). Off: the game's own rate", gv("profile_fps", "1") == "1", w)) C.set(key("profile_fps"), gv("profile_fps", "1") == "1" ? "0" : "1");
-    if (toggle_row("RAM saver", "Keeps big texture pools in a file instead of memory (for the largest games)", gv("ram_saver", "0") == "1", w)) C.set(key("ram_saver"), gv("ram_saver", "0") == "1" ? "0" : "1");
+    if (toggle_row("RAM saver", aw_mode(g) ? "Uses much less memory; textures are a little softer. For a game that is closed because the memory ran out" : "Keeps big texture pools in a file instead of memory (for the largest games)", gv("ram_saver", "0") == "1", w)) C.set(key("ram_saver"), gv("ram_saver", "0") == "1" ? "0" : "1");
     { std::string cap = latest_capture(g.tid);   // a debug capture saved from the in-game menu (PNL_CAPTURE_MENU=1): replayed here, pictures of each drawing step beside it
       if (!cap.empty()) { Game gg = g; link_row("Replay the debug capture", basename_of(cap) + " · writes a picture of each drawing step", w, [gg, cap] {
           std::string log, err; pid_t pid = play_start(gg, log, err, cap);
@@ -2062,6 +2067,11 @@ static int launch_direct(std::string tid) {
     sigaction(SIGTERM, &sa, nullptr); sigaction(SIGINT, &sa, nullptr); sigaction(SIGHUP, &sa, nullptr);
     int rc = 0; double t0 = (double)SDL_GetTicks() / 1000;
     while (!play_poll(pid, rc)) usleep(100000);
+    if (std::string mem = play_memory_note(); !mem.empty()) {
+        box("The game closed: the memory ran out", "It was closed before the whole system froze." + (mem == "?" ? std::string() : "\n\nWhat held the most memory: " + mem + ".") +
+            "\n\nClose the web browser, Discord and other programs, or restart the handheld and start the game first.\n\nFull log: " + log);
+        return rc;
+    }
     if (rc != 0 && rc != 143 && rc != 130 && rc != 128 + SIGTERM) {
         std::string tail = read_file(log, 8 << 20); auto lines = split(tail, '\n'); std::string last;
         for (size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); i++) last += lines[i] + "\n";
@@ -2180,7 +2190,7 @@ int main(int argc, char **argv) {
                 std::string mem = play_memory_note();
                 if (!mem.empty())
                     message("The game closed: the memory ran out", "It was closed before the whole system froze.\n\n" + (mem == "?" ? std::string() : "What held the most memory: " + mem + ".\n\n") +
-                            "Restart the handheld and start the game first, with no other game or download open. If it happens again, turn on RAM saver in the game's settings, or turn off its bottom screen companion, and send the log:\n\n" + g_play_log);
+                            "Close the web browser, Discord and other programs, or restart the handheld and start the game first. If it happens again, turn on RAM saver in the game's settings, or turn off its bottom screen companion, and send the log:\n\n" + g_play_log);
                 else if (hang)   // the GPU stopped (the driver lost the device): the engine ends the game cleanly, so its exit code is 0
                     message("The game closed: the GPU stopped responding", "The graphics driver stopped answering after " + std::to_string((int)(secs / 60)) + " min, so the game could not go on (the log says \"GPU hang\").\n\n"
                             "Try another graphics driver: Settings › Graphics driver (Stable or Newest). If it happens again at the same place, send the log:\n\n" + g_play_log);

@@ -185,13 +185,50 @@ static std::string mem_users(size_t most) {   // the programs that hold the most
         snprintf(t, sizeof t, " %.1f GB", v[i].second.first / 1048576.0); o += (i ? ", " : "") + v[i].first + t; if (v[i].second.second > 1) o += " (" + std::to_string(v[i].second.second) + ")"; }
     return o;
 }
+// Before a game starts: "" when there is memory enough, else which programs the player can close hold a lot of it. Splatoon Raiders, log db1d337b (2026-12-23): 3.8 GB free at the
+// start with a browser and Discord open beside it: a frame rate that swapping held down, and six minutes later nothing was left
+static std::string mem_warning(long avail_mb, bool s2, const std::function<long(const char *const *)> &held_kb) {
+    if (avail_mb <= 0 || avail_mb >= (s2 ? 5500 : 3000)) return "";
+    struct Prog { const char *title; const char *names[10]; };   // the names as /proc cuts them (15 letters)
+    static const Prog progs[] = {
+        {"the web browser", {"firefox", "firefox-bin", "Isolated Web Co", "Web Content", "WebExtensions", "chrome", "chromium", "brave", "zen", nullptr}},
+        {"Discord", {"vesktop.bin", "vesktop", "Discord", "discord", "legcord", nullptr}},
+        {"the performance overlay (MangoHud)", {"mangoapp", nullptr}},
+    };
+    std::string o; long sum = 0; bool overlay = false; char t[32];
+    for (auto &p : progs) {
+        long kb = held_kb(p.names); if (kb < 300 << 10) continue;
+        snprintf(t, sizeof t, ": %.1f GB", kb / 1048576.0); o += "    " + std::string(p.title) + t + "\n"; sum += kb; overlay |= !strcmp(p.names[0], "mangoapp");
+    }
+    if (sum < 600 << 10) return "";
+    snprintf(t, sizeof t, "%.1f GB", avail_mb / 1024.0);
+    return "Only " + std::string(t) + " of memory is free, and these hold a lot of it:\n\n" + o + "\nClose them first: with too little memory a game runs slowly, can show broken text and pictures, and may be closed after a while." +
+           (overlay ? " The performance overlay gives its memory back when the handheld is restarted." : "");
+}
+static long held_kb(const char *const *names) {
+    long sum = 0; DIR *d = opendir("/proc"); if (!d) return 0;
+    while (dirent *e = readdir(d)) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        FILE *f = fopen((std::string("/proc/") + e->d_name + "/status").c_str(), "re"); if (!f) continue;
+        char l[256]; bool ours = false;
+        while (fgets(l, sizeof l, f)) {
+            if (!strncmp(l, "Name:", 5)) { std::string n = trim(l + 5); for (auto p = names; *p; p++) if (n == *p) ours = true; if (!ours) break; }
+            else if (!strncmp(l, "RssAnon:", 8) || !strncmp(l, "RssShmem:", 9) || !strncmp(l, "VmSwap:", 7)) sum += strtol(strchr(l, ':') + 1, nullptr, 10);
+        }
+        fclose(f);
+    }
+    closedir(d); return sum;
+}
+std::string play_memory_warning(const Game &g) { long a = 0, s = 0; return mem_free(a, s) ? mem_warning(a, g.cat && g.cat->s2, held_kb) : ""; }
 static std::atomic<pid_t> g_mem_pid{-1}; static std::mutex g_mem_mu; static std::string g_mem_note;
 std::string play_memory_note() { std::lock_guard<std::mutex> l(g_mem_mu); return g_mem_note; }
 static void mem_log(const std::string &path, const std::string &line) {
     int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC); if (fd < 0) return; std::string t = "[launcher] " + line + "\n"; if (write(fd, t.data(), t.size()) < 0) {} close(fd); }
 // The last of the memory: under 250 MB left and under 350 with the swap. A run of the same game that went well had 513 and 1274
 bool mem_gone(long avail, long swap) { return avail < 250 && avail + swap < 350; }
-static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8); }
+// Whether the system may move the GPU's own memory out to swap (the msm driver's enable_eviction): Asterwake's notes suspect it of pictures that come back broken once memory is short
+static std::string gpu_swap() { std::string v = trim(read_file("/sys/module/msm/parameters/enable_eviction")); return v.empty() ? "" : "; the GPU's memory can go to swap: " + v; }
+static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8) + gpu_swap(); }
 static void mem_guard(pid_t pid, const std::string &log) {
     { std::lock_guard<std::mutex> l(g_mem_mu); g_mem_note.clear(); }
     g_mem_pid = pid;
@@ -1157,7 +1194,11 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
       if (!want.empty()) for (auto &r : aw_resolutions(g.tid)) if (r.size == want) {
           env.erase(std::remove_if(env.begin(), env.end(), [](const std::string &e) { return e.rfind("DM_OPMODE=", 0) == 0; }), env.end());
           env.push_back("DM_GRAPHICS_SCALE=" + std::to_string(r.scale)); env.push_back(std::string("DM_OPMODE=") + (r.handheld ? "0" : "1")); break; } }
-    if (C.game(g.tid, "ram_saver", "0") == "1") { env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); }
+    // RAM saver: big pools in a file is this engine's default already on a handheld with 12 GB, so here it also leaves the finest level out of large textures (a quarter of
+    // their memory each) and holds the texture cache lower
+    if (C.game(g.tid, "ram_saver", "0") == "1") {
+        for (auto &e : env) if (e.rfind("DM_VK_IMG_LIMIT_MB=", 0) == 0) e = "DM_VK_IMG_LIMIT_MB=1600";
+        env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); env.push_back("DM_VK_TEX_SOFT=1"); }
     { std::string l = C.game(g.tid, "language", ""); if (l.empty()) l = system_lang_code(); if (!l.empty()) env.push_back("DM_LANG=" + l); }
     // The bottom screen: the same companion package Peanuts uses (Game settings › Companion package; converted Android modules run on libpnl_bionic.so, which
     // LD_LIBRARY_PATH below finds), put in place as for Peanuts and shown by Asterwake on the Thor's lower panel (linux/host/companion_panel.c: Gamescope's lease)

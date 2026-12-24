@@ -14,7 +14,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 int pnl_stats_init(void);                      // pnl_stats.c
 void pnl_stats_draw(uint32_t *px, int w, int h);
@@ -77,6 +80,7 @@ static void *starfox_thread(void *arg) {
 static void *stats_thread(void *arg) {
     (void)arg;
     pthread_setname_np(pthread_self(), "pnl-stats");
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);   // behind the game's threads
     // after the game's first frames, as a companion opens its package once the game has drawn
     for (int i = 0; i < 600; i++) { pthread_mutex_lock(&g_ft_mu); unsigned n = g_ft_n; pthread_mutex_unlock(&g_ft_mu); if (n >= 2) break; struct timespec s = {0, 100000000}; nanosleep(&s, NULL); }
     if (!pnl_stats_init()) { fprintf(stderr, "[companion] stats page: no font: the lower panel stays as it is\n"); return NULL; }
@@ -91,10 +95,10 @@ static void *stats_thread(void *arg) {
     uint64_t next = 0;
     while (drmlease_alive()) {
         uint64_t t = now_ns(); int changed = 0;
-        if (t >= next) {   // 4 times a second, as peanuts-run draws it
+        if (t >= next) {   // 2 times a second, as peanuts-run draws it
             pnl_stats_draw(page, w, h);
             for (size_t i = 0, n = (size_t)w * h; i < n; i++) { uint32_t v = page[i]; pic[i] = (v & 0xff) << 16 | (v & 0xff00) | (v >> 16 & 0xff); }   // R, G, B bytes -> XRGB8888
-            changed = 1; next = t + 250000000ull;
+            changed = 1; next = t + 500000000ull;
         }
         drmlease_present(pic, w, changed);
         struct timespec s = {0, 16000000}; nanosleep(&s, NULL);

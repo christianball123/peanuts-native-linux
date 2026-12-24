@@ -1,7 +1,7 @@
 """ci/build_s2.sh: fixes and speed-ups for Asterwake from Alpine 2.0.744 (github.com/AlpineBuilds/alpine-releases, its source archive; MIT, some of them Banana Native's, GPL),
 a build of the same engine tuned on the AYN Thor. Each group below goes in whole or not at all, with a line that says so.
   patch_alpine.py <engine root>"""
-import sys
+import os, shutil, sys
 R = sys.argv[1] + '/dm/gfx/'
 NVN, OBJ, DIRTY = 'nvn/hle_nvn.c', 'nvn/nvn_obj.h', 'nvn/nvn_dirty.c'
 DEV, VKA, TEX, EXEC, WORK = ('vk_android/' + f for f in ('vka_dev.c', 'vka.h', 'vka_tex.c', 'vka_exec.c', 'vka_worker.c'))
@@ -94,42 +94,12 @@ GROUPS = [
    '    }\n'
    '    if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok('),
  ]),
- # The thread that records the game's drawing stays on the fastest core, where there is a single one (the Thor's X3): 4.1-4.8 us a draw there, 6.3-6.6 on any core.
- # Looked at twice a second: a parked core refuses. DM_VK_AFF_TOP=0: off
- ('the drawing thread on the fastest core', [
-  (WORK, '#include <sched.h>\n#include <dirent.h>\n', '#include <sched.h>\n#include <dirent.h>\n#include <sys/syscall.h>\n#include <unistd.h>\n#include <time.h>\n'),
+ # The fastest core, where there is a single one (the Thor's X3), for the thread that needs it most: ci/aw/pnl_topcore.h (Alpine keeps the thread that records the game's drawing
+# there: 4.1-4.8 us a draw, 6.3-6.6 on any core)
+ ('the fastest core for the thread that needs it', [
+  (WORK, '#include <sched.h>\n#include <dirent.h>\n', '#include <sched.h>\n#include <dirent.h>\n#include "pnl_topcore.h"\n'),
   (WORK, '    if (r != r_was) { r_was = r; if (r) { aff_set(0, r); VLOG("DM_VK_AFF_REPLAY=%#x", r); } }\n}\n',
-   '    if (r != r_was) { r_was = r; if (r) { aff_set(0, r); VLOG("DM_VK_AFF_REPLAY=%#x", r); } }\n'
-   '    // PNL (Alpine)\n'
-   '    static int on; int want = !r && !a && VKA_ENV("DM_VK_AFF_TOP", 1);\n'
-   '    if (!want && !on) return;\n'
-   '    static unsigned top, all; static int looked;\n'
-   '    if (!looked) {\n'
-   '        looked = 1; long best = 0; int nbest = 0; cpu_set_t may; CPU_ZERO(&may); sched_getaffinity(0, sizeof may, &may);   // (the cores this program may use)\n'
-   '        for (int c = 0; c < 32; c++) {\n'
-   '            char p[80]; long v = 0; snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpu_capacity", c); FILE *fc = CPU_ISSET(c, &may) ? fopen(p, "re") : NULL; if (!fc) continue;\n'
-   '            if (fscanf(fc, "%ld", &v) != 1) v = 0;\n'
-   '            fclose(fc); all |= 1u << c; if (v > best) { best = v; top = 0; nbest = 0; } if (v == best && v) { top |= 1u << c; nbest++; }\n'
-   '        }\n'
-   '        if (nbest != 1) top = 0;\n'
-   '        VLOG("DM_VK_AFF_TOP: cores %#x, the fastest %#x%s", all, top, top ? "" : " (no single fastest core: off)");\n'
-   '    }\n'
-   '    if (!top) return;\n'
-   '    static uint64_t looked_at; static unsigned nset, nref; struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); uint64_t tn = (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;\n'
-   '    if (want == on && tn - looked_at < 500) return;\n'
-   '    looked_at = tn;\n'
-   '    // a thread this one started takes its cores over (the texture upload helpers, the savers): those are put back on every core, not left to share the one\n'
-   '    static uint64_t swept; if (on && tn - swept >= 2000) {\n'
-   '        swept = tn; DIR *d = opendir("/proc/self/task"); struct dirent *e; pid_t me = (pid_t)syscall(SYS_gettid); cpu_set_t one, every, ts; CPU_ZERO(&one); CPU_ZERO(&every);\n'
-   '        for (int c = 0; c < 32; c++) { if (top >> c & 1) CPU_SET(c, &one); if (all >> c & 1) CPU_SET(c, &every); }\n'
-   '        while (d && (e = readdir(d))) { pid_t t_ = (pid_t)atoi(e->d_name); if (t_ > 0 && t_ != me && !sched_getaffinity(t_, sizeof ts, &ts) && CPU_EQUAL(&ts, &one)) sched_setaffinity(t_, sizeof every, &every); }\n'
-   '        if (d) closedir(d);\n'
-   '    }\n'
-   '    cpu_set_t cs, is; CPU_ZERO(&cs); unsigned mask = want ? top : all; for (int c = 0; c < 32; c++) if (mask >> c & 1) CPU_SET(c, &cs);\n'
-   '    on = want; if (!sched_getaffinity(0, sizeof is, &is) && CPU_EQUAL(&is, &cs)) return;\n'
-   '    if (sched_setaffinity(0, sizeof cs, &cs)) { nref++; if (!(nref & (nref - 1))) VLOG("replay thread: the fastest core refused (errno %d; %u times so far): tried again in half a second", errno, nref); }\n'
-   '    else { nset++; if (!(nset & (nset - 1))) VLOG("replay thread: %s (set %u times, refused %u)", want ? "on the fastest core alone" : "on any core", nset, nref); }\n'
-   '}\n'),
+   '    if (r != r_was) { r_was = r; if (r) { aff_set(0, r); VLOG("DM_VK_AFF_REPLAY=%#x", r); } }\n    ptc_check(r || a ? 0 : VKA_ENV("DM_VK_AFF_TOP", 1));   // PNL\n}\n'),
  ]),
 ]
 src = {}
@@ -147,4 +117,5 @@ for name, edits in GROUPS:
     else:
         src.update(new); print(f'Alpine: {name}')
 for f, s in src.items(): open(R + f, 'w', encoding='utf-8').write(s)
+if '#include "pnl_topcore.h"' in get(WORK): shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pnl_topcore.h'), os.path.join(os.path.dirname(R + WORK), 'pnl_topcore.h'))
 sys.exit(0)

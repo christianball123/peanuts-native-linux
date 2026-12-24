@@ -1484,6 +1484,71 @@ def runtime_shaders(root):
                 f.write_text(new, encoding='utf-8')
         print(f'{m.parent.name}: {len(keys)} shaders of its own compiler left to the first run')
 
+# DRAGON QUEST XI S stopped at its first pipelines ("PSO CommandMemory OOM Event"): Unreal gives each pipeline state's recording a buffer sized for the hardware's commands, with a
+# callback that asserts when it is full. The host's records are larger (a BindProgram record holds a copy of the program), so the host asked that callback where the Switch never does.
+# A callback like that is not asked: the host lends the rest of the recording a room (cmdarena_room), whose unused tail goes back when the recording ends, and the game's count
+# of its command memory stays what it was when its own ran out
+EDITS += [
+    ('dm/gfx/nvn/hle_nvn.c',
+     '// Get space for one record and keep `keep` bytes after it (OP_RESERVE, 0 for the END); if not enough, call back into the game per the NVN convention to add command memory\nstatic uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {\n    size = (size + 7) & ~7u;\n',
+     """#ifdef PEANUTS_LINUX
+// PNL (scripts/patch_upstream.py): whether a command memory callback only asserts: its first instructions name Unreal's message for a full pipeline state buffer, or it is
+// DRAGON QUEST XI S 1.0.4's
+static int pnl_str_is(uint64_t a) {   // "PSO CommandMemory" at a, as bytes or as 16-bit characters
+    static const char w[] = "PSO CommandMemory"; enum { N = sizeof w - 1 }; uint8_t b[2 * N]; int n8 = 0, n16 = 0;
+    if (plat_mem_read(a, b, sizeof b)) return 0;
+    for (int i = 0; i < N; i++) { n8 += b[i] == (uint8_t)w[i]; n16 += b[2 * i] == (uint8_t)w[i] && !b[2 * i + 1]; }
+    return n8 == N || n16 == N;
+}
+static int pnl_cb_scan(uint64_t cb) {
+    uint32_t in[64]; uint64_t page[32] = {0};
+    if (plat_mem_read(cb, in, sizeof in)) return 0;
+    for (int i = 0; i < 64; i++) {
+        uint32_t x = in[i], rd = x & 31, rn = x >> 5 & 31;
+        if ((x & 0x1F000000u) == 0x10000000u) {   // ADR, ADRP
+            int64_t im = ((int64_t)(int32_t)(x << 8) >> 13) * 4 + (x >> 29 & 3); uint64_t pc = cb + 4u * (unsigned)i;
+            page[rd] = x >> 31 ? (pc & ~0xfffull) + (uint64_t)(im * 4096) : pc + (uint64_t)im;
+            if (!(x >> 31) && pnl_str_is(page[rd])) return 1;
+        } else if ((x & 0xFF800000u) == 0x91000000u && page[rn]) {   // ADD Xd, Xn, #imm
+            uint64_t a = page[rn] + ((uint64_t)(x >> 10 & 0xfff) << (x >> 22 & 1 ? 12 : 0));
+            if (pnl_str_is(a)) return 1;
+        }
+    }
+    return 0;
+}
+static int pnl_cb_asserts(const cmd_t *o) {
+    static _Atomic uint64_t yes, no; uint64_t cb = (uint64_t)(uintptr_t)o->cb;
+    if (!cb || cb == atomic_load_explicit(&no, memory_order_relaxed)) return 0;
+    if (cb == atomic_load_explicit(&yes, memory_order_relaxed)) return 1;
+    module_t *m = module_of((void *)o->cb); uint64_t off = m ? cb - (uint64_t)(uintptr_t)m->base : 0;
+    int r = m && ((!strcmp(m->build_id, "1719aabfa5eae42b132b65770b871288") && off < 0x16dc620 && off >= 0x16dc620 - 0x100) || pnl_cb_scan(cb));
+    if (r) LOG("[nvn] PNL: the game's command memory callback %s+%#llx only asserts (Unreal's pipeline states): not asked, the host lends a room to a recording that needs more", m->name, (unsigned long long)off);
+    atomic_store_explicit(r ? &yes : &no, cb, memory_order_relaxed);
+    return r;
+}
+#endif
+// Get space for one record and keep `keep` bytes after it (OP_RESERVE, 0 for the END); if not enough, call back into the game per the NVN convention to add command memory
+static uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
+    size = (size + 7) & ~7u;
+#ifdef PEANUTS_LINUX
+    if (o->cb && (!o->cur || o->cur + size + keep > o->end) && size + keep <= HOSTSEG_SMALL && pnl_cb_asserts(o)) {   // PNL
+        uint8_t *room = cmdarena_room();
+        if (room) { cmd_new_segment(o, room, HOSTSEG_SMALL); if (t_pnl_room != o) { t_pnl_room = o; t_pnl_used = o->used; } }
+    }
+#endif
+"""),
+    ('dm/gfx/nvn/hle_nvn.c',
+     '    o->recording = 0;\n    cmdarena_end(o);',
+     '    o->recording = 0;\n#ifdef PEANUTS_LINUX\n    if (t_pnl_room == o) { o->used = t_pnl_used; t_pnl_room = NULL; }   // PNL: the room is not the game\'s memory\n#endif\n    cmdarena_end(o);'),
+    ('dm/gfx/nvn/hle_nvn.c',
+     '#define HOSTSEG_SZ (256u << 10)\n',
+     '#define HOSTSEG_SZ (256u << 10)\n#ifdef PEANUTS_LINUX\nstatic __thread const cmd_t *t_pnl_room; static __thread uint64_t t_pnl_used;   // PNL: the recording with a lent room on this thread, and the bytes of its own memory it had used\n#endif\n'),
+    # (between two of its own grants the count starts again: the note of the earlier room goes with it)
+    ('dm/gfx/nvn/hle_nvn.c',
+     '    CB(c)->used = 0;   // GetCommandMemoryUsed counts from the start',
+     '#ifdef PEANUTS_LINUX\n    if (t_pnl_room == CB(c)) t_pnl_room = NULL;   // PNL\n#endif\n    CB(c)->used = 0;   // GetCommandMemoryUsed counts from the start'),
+]
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)

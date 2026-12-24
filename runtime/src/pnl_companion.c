@@ -224,9 +224,9 @@ static void *companion_thread(void *arg) {
         }
         if (!blank && blank_sent) { blank_sent = 0; if (!stats) nxhost_peanuts_frame_again(); else next_stats = 0; }
 
-        /* The stats page: drawn here 4 times a second, at the panel's size */
+        /* The stats page: drawn here 2 times a second, at the panel's size */
         if (stats && presented && !blank && panel_w && panel_h && now >= next_stats) {
-            next_stats = now + 250;
+            next_stats = now + 500;
             uint32_t sw = panel_w < PNB_MAX_W ? panel_w : PNB_MAX_W, sh = panel_h < PNB_MAX_H ? panel_h : PNB_MAX_H;
             pnl_stats_draw((uint32_t *)pnb_pixels(g_map, seq + 1), (int)sw, (int)sh);
             PNB_STORE32(&h->frame_w, sw); PNB_STORE32(&h->frame_h, sh);
