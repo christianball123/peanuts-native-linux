@@ -150,7 +150,8 @@ int pnl_menu_is_open(void) { return M.open; }
 
 // ---- Drawing (premultiplied RGBA, as the overlay takes it) ----
 typedef struct { float r, g, b, a; } col;
-// The highlight: Peanuts' amber, or the launcher's Settings › Colours (PNL_ACCENT=rrggbb), with dark or white text on it by its brightness
+// The highlight: Peanuts' amber, or the launcher's Settings › Theme (PNL_ACCENT=rrggbb, PNL_THEME), with dark or white text on it by its brightness
+static int menu_galaxy(void);
 static void menu_accent(col *accent, col *on) {
     static int done; static col a = {1.f, .80f, .20f, 1}, t = {.08f, .08f, .10f, 1};
     if (!done) {
@@ -161,7 +162,7 @@ static void menu_accent(col *accent, col *on) {
             if (.2126f * a.r + .7152f * a.g + .0722f * a.b <= .55f) t = (col){1, 1, 1, 1};
         }
     }
-    *accent = a; *on = t;
+    *accent = a; *on = menu_galaxy() ? (col){1, 1, 1, 1} : t;
 }
 static inline void blend(uint32_t *d, col c, float cov) {
     float a = c.a * cov; if (a <= 0) return;
@@ -179,6 +180,37 @@ static void rrect(uint32_t *px, int W, int H, float x, float y, float w, float h
         float cov = d <= -.5f ? 1 : d >= .5f ? 0 : .5f - d;
         if (cx < x || cx > x + w || cy < y || cy > y + h) cov = fminf(cov, 0);
         if (cov > 0) blend(&px[(size_t)j * W + i], c, cov);
+    }
+}
+static int menu_galaxy(void) { static int g = -1; if (g < 0) { const char *e = getenv("PNL_THEME"); g = e && !strcmp(e, "galaxy"); } return g; }
+static col col_mix(col a, col b, float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return (col){a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }
+// A menu's panel. The launcher's Galaxy theme: deep violet to blue with a few stars and a thin lit edge
+static void menu_panel(uint32_t *px, int W, int H, float x, float y, float w, float h, float s, col plain) {
+    const float rad = 28 * s; if (!menu_galaxy()) { rrect(px, W, H, x, y, w, h, rad, plain); return; }
+    const col edge0 = {.45f, .62f, 1.f, .75f}, edge1 = {.85f, .42f, .86f, .75f}, c0 = {.070f, .055f, .165f, .97f}, c1 = {.165f, .085f, .270f, .97f}, c2 = {.050f, .080f, .185f, .97f};
+    int x0 = (int)x, y0 = (int)y, x1 = (int)ceilf(x + w), y1 = (int)ceilf(y + h); if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > W) x1 = W; if (y1 > H) y1 = H;
+    const float th = fmaxf(1.5f, 2 * s);
+    for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) {
+        float cx = i + .5f, cy = j + .5f, u = (cx - x) / w, v = (cy - y) / h, qx = fmaxf(fmaxf(x + rad - cx, cx - (x + w - rad)), 0), qy = fmaxf(fmaxf(y + rad - cy, cy - (y + h - rad)), 0);
+        float in = fminf(fminf(cx - x, x + w - cx), fminf(cy - y, y + h - cy)), d = qx > 0 && qy > 0 ? rad - sqrtf(qx * qx + qy * qy) : in, cov = d + .5f; if (cov <= 0) continue; if (cov > 1) cov = 1;
+        float a = 1 - ((u - .95f) * (u - .95f) * 1.6f + (v - .05f) * (v - .05f) * 2.2f), b = 1 - (u * u * 1.8f + (v - 1) * (v - 1) * 2.f);
+        col c = col_mix(col_mix(c0, c1, a), c2, b);
+        float e = th + .5f - d; if (e > 0) c = col_mix(c, col_mix(edge0, edge1, u), (e > 1 ? 1 : e) * .8f);
+        c.a = .97f; blend(&px[(size_t)j * W + i], c, cov);
+    }
+    unsigned k = 7; for (int i = 0; i < 46; i++) {
+        float f[4]; for (int q = 0; q < 4; q++) { k = k * 1103515245u + 12345u; f[q] = (k >> 16 & 0x7fff) / 32767.f; }
+        float z = (f[2] * f[2] * 2.2f + 1.4f) * s; rrect(px, W, H, x + 20 * s + f[0] * (w - 40 * s), y + 20 * s + f[1] * (h - 40 * s), z, z, z / 2, (col){.86f, .84f, 1, .10f + .34f * f[3]});
+    }
+}
+// What the cursor is on
+static void menu_sel(uint32_t *px, int W, int H, float x, float y, float w, float h, float rad, col accent) {
+    if (!menu_galaxy()) { rrect(px, W, H, x, y, w, h, rad, accent); return; }
+    int x0 = (int)x < 0 ? 0 : (int)x, y0 = (int)y < 0 ? 0 : (int)y, x1 = (int)ceilf(x + w) > W ? W : (int)ceilf(x + w), y1 = (int)ceilf(y + h) > H ? H : (int)ceilf(y + h);
+    for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) {
+        float cx = i + .5f, cy = j + .5f, qx = fmaxf(fmaxf(x + rad - cx, cx - (x + w - rad)), 0), qy = fmaxf(fmaxf(y + rad - cy, cy - (y + h - rad)), 0), cov = rad - sqrtf(qx * qx + qy * qy) + .5f;
+        if (cx < x || cx > x + w || cy < y || cy > y + h || cov <= 0) continue;
+        blend(&px[(size_t)j * W + i], col_mix((col){.44f, .32f, .94f, 1}, (col){.80f, .275f, .72f, 1}, (cx - x) / w), cov > 1 ? 1 : cov);
     }
 }
 // UTF-8: the next code point (é in Pokémon), advancing *s
@@ -261,7 +293,7 @@ void pnl_menu_redraw(void) {
     float x = (W - pw) / 2, y = (H - ph) / 2;
     const col panel = {.105f, .114f, .141f, .97f}, line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1};
     col accent, dark; menu_accent(&accent, &dark);
-    rrect(px, W, H, x, y, pw, ph, 28 * s, panel);
+    menu_panel(px, W, H, x, y, pw, ph, s, panel);
     // header
     text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 58 * s, "IN-GAME MENU", dim);
     char t[128]; snprintf(t, sizeof t, "%s", M.title);
@@ -274,7 +306,7 @@ void pnl_menu_redraw(void) {
     // rows
     for (int r = 0; r < n; r++) {
         int it = items[r]; float ry = y + top + r * row; int on = M.sel == it;
-        if (on) rrect(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
+        if (on) menu_sel(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
         const char *label = it == IT_RESUME ? "Resume" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
         char val[64] = "";
         if (it == IT_AMIIBO) { int sr = 0; char on[160] = ""; pnl_amiibo_status(&sr, on, sizeof on);
@@ -317,7 +349,7 @@ static void redraw_amiibo(uint32_t *px, int W, int H, float s) {
     float x = (W - pw) / 2, y = (H - ph) / 2;
     const col panel = {.105f, .114f, .141f, .97f}, line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1};
     col accent, dark; menu_accent(&accent, &dark);
-    rrect(px, W, H, x, y, pw, ph, 28 * s, panel);
+    menu_panel(px, W, H, x, y, pw, ph, s, panel);
     int sr = 0; char on[160] = ""; pnl_amiibo_status(&sr, on, sizeof on);
     text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 58 * s, sr ? "AMIIBO - THE GAME IS LOOKING FOR ONE" : "AMIIBO", dim);
     char t[200]; snprintf(t, sizeof t, *on ? "On the stand: %.60s" : "Place an amiibo", on);
@@ -325,7 +357,7 @@ static void redraw_amiibo(uint32_t *px, int W, int H, float s) {
     rrect(px, W, H, x + 44 * s, y + top - 12 * s, pw - 88 * s, 2 * s, 0, line);
     for (int r = 0; r < vis; r++) {
         int i = M.atop + r; float ry = y + top + r * row; int sel = M.asel == i;
-        if (sel) rrect(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
+        if (sel) menu_sel(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
         const char *label = i == 0 ? "Take it off the stand" : l[i - 1].title;
         text(px, W, H, &M.bold, 30 * s, x + 56 * s, ry + row / 2 + 10 * s, label, sel ? dark : (i == 0 ? dim : white));
     }
@@ -364,7 +396,7 @@ static void redraw_local(uint32_t *px, int W, int H, float s) {
     float pw = 980 * s, ph = 640 * s, x = (W - pw) / 2, y = (H - ph) / 2;
     const col panel = {.105f, .114f, .141f, .97f}, line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1}, box = {1, 1, 1, .10f};
     col accent, dark; menu_accent(&accent, &dark);
-    rrect(px, W, H, x, y, pw, ph, 28 * s, panel);
+    menu_panel(px, W, H, x, y, pw, ph, s, panel);
     text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 58 * s, local_net() ? "ONLINE ROOM" : "LOCAL PLAY (SAME WI-FI)", dim);
     char code[16] = "", t[200]; uint32_t ip = lan_ip(); if (ip) rc_encode(ip, code);
     if (local_net()) { redraw_online(px, W, H, s, x, y, pw, code); return; }
@@ -376,7 +408,7 @@ static void redraw_local(uint32_t *px, int W, int H, float s) {
     float bw = 62 * s, bh = 84 * s, gap = 10 * s, bx = x + (pw - (12 * bw + 11 * gap)) / 2, by = y + 270 * s;
     for (int i = 0; i < 12; i++) {
         int sel = M.cpos == i; float cx = bx + i * (bw + gap);
-        rrect(px, W, H, cx, by, bw, bh, 12 * s, sel ? accent : box);
+        if (sel) menu_sel(px, W, H, cx, by, bw, bh, 12 * s, accent); else rrect(px, W, H, cx, by, bw, bh, 12 * s, box);
         char ch[2] = { M.code[i] >= 0 ? RC[(int)M.code[i]] : (sel ? '_' : ' '), 0 };
         if (ch[0] != ' ') text(px, W, H, &M.bold, 44 * s, cx + (bw - text_w(&M.bold, 44 * s, ch)) / 2, by + bh / 2 + 16 * s, ch, sel ? dark : white);
     }
@@ -503,7 +535,8 @@ static void amiibo_toast(uint64_t now_ms) {
         const char *t = "The game is looking for an amiibo: Start + Select, then amiibo";
         int w = (int)(text_w(&M.bold, 28 * s, t) + 60 * s), h = (int)(64 * s);
         uint32_t *px = calloc((size_t)w * h, 4);
-        if (px) { rrect(px, w, h, 0, 0, w, h, 16 * s, (col){.06f, .06f, .08f, .88f}); text(px, w, h, &M.bold, 28 * s, 30 * s, h / 2 + 10 * s, t, (col){1.f, .80f, .20f, 1});
+        col hi, on_; menu_accent(&hi, &on_);
+        if (px) { rrect(px, w, h, 0, 0, w, h, 16 * s, (col){.06f, .06f, .08f, .88f}); text(px, w, h, &M.bold, 28 * s, 30 * s, h / 2 + 10 * s, t, hi);
                   nxhost_overlay_set(0, px, w, h, w * 4); free(px); }
     }
     M.searching = sr;

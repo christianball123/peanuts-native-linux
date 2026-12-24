@@ -423,11 +423,12 @@ std::vector<std::string> detect_keys() {
 }
 
 // ---------- the library ----------
+std::string ui_theme() { std::string t = C.get("theme", "galaxy"); return t == "peanuts" || t == "steam" ? t : "galaxy"; }
 int ui_accent() {
     static std::string mode; static int rgb = -1;
-    std::string m = C.get("colours", "peanuts");
+    std::string m = ui_theme();
     if (m == mode) return rgb;
-    mode = m; rgb = -1;
+    mode = m; rgb = m == "galaxy" ? 0xa78bfa : -1;
     if (m == "steam") {
         std::string out; run_capture({P.python, P.engine_src + "/pnl_tool.py", "steam-accent"}, tool_env(), out);
         // The helper's stderr shares the pipe: started from Steam, its LD_PRELOAD (the overlay) makes ld.so print errors before the colour, so read the last line
@@ -1229,6 +1230,7 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     // the in-game menu (ci/aw/pnl_aw_menu.c): its title, its A / B by the layout, its highlight colour, as peanuts-run gets them
     env.push_back("PNL_TITLE=" + g.name); env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
+    env.push_back("PNL_THEME=" + ui_theme());
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     log_path = P.logs + "/" + g.tid + "-" + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
@@ -1474,7 +1476,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (amiibo_on(g.tid)) { env.push_back("PN_AMIIBO=1"); env.push_back("PNL_AMIIBO_DIR=" + amiibo_dir()); env.push_back("PNL_AMIIBO_DB=" + P.share + "/amiibo_db.tsv"); }
     env.push_back("PNL_BOTTOM_VIDEO=" + C.get("bottom_video", "wayland"));   // the bottom screen window: X11 or Wayland (Settings)
     env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
-    if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }   // the in-game menu's highlight (Settings › Colours)
+    if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
+    env.push_back("PNL_THEME=" + ui_theme());   // the in-game menu's highlight (Settings › Theme)
     env.push_back("PNL_DISPLAY=" + C.game(g.tid, "display", "0"));
     env.push_back("PNL_WINDOWED=" + C.game(g.tid, "windowed", "0"));
     { std::string l = C.game(g.tid, "language", ""); if (l.empty()) l = system_lang_code();   // Game settings › Game language: the system's by default

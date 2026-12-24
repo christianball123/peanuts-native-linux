@@ -29,61 +29,201 @@ static float S = 1.f;   // scale: 1 at 1080 pixels of height
 static ImFont *F_REG, *F_SEMI, *F_DISP;
 static const ImU32 C_TEXT = IM_COL32(236, 239, 244, 255), C_OK = IM_COL32(91, 209, 139, 255), C_WARN = IM_COL32(242, 166, 90, 255), C_ERR = IM_COL32(242, 109, 109, 255);
 static ImU32 C_BG, C_PANEL, C_CARD, C_CARD_HI, C_ACCENT, C_ACCENT_SOFT, C_ON_ACCENT, C_DIM, C_FAINT, C_SCROLL, C_SCROLL_HI;   // set_palette()
+static ImU32 C_G0, C_G1, C_G2, C_ON_FILL, C_EDGE;   // the gradient of highlights (G0 to G1 fills, all three round a focus ring), text on such a fill, a card's edge
 static ImVec4 v4(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 static ImU32 alpha(ImU32 c, float a) { return (c & 0x00FFFFFF) | ((ImU32)(a * 255) << 24); }
 static ImU32 mix(ImU32 a, ImU32 b, float t) {   // a towards b; alpha from a
     auto ch = [&](int s) { return (ImU32)std::lround(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t) << s; };
     return ch(0) | ch(8) | ch(16) | (a & 0xFF000000);
 }
-// Settings › Colours. Peanuts: amber on charcoal. Steam: Steam's own accent (a Decky CSS Loader theme's, or Steam's blue) on navy, as the Steam interface around it
+// Settings › Theme. Galaxy: violet, pink and blue glass over a nebula. Peanuts: amber on charcoal. Steam: Steam's own accent (a Decky CSS Loader theme's, or Steam's blue) on
+// navy, as the Steam interface around it. Cards and panels let the sky behind them through (sky_draw)
 static void set_palette() {
-    int a = ui_accent();
-    if (a < 0) {
-        C_BG = IM_COL32(13, 15, 20, 255); C_PANEL = IM_COL32(22, 25, 32, 255); C_CARD = IM_COL32(28, 32, 41, 255); C_CARD_HI = IM_COL32(37, 42, 54, 255);
+    int a = ui_accent(); const bool galaxy = ui_theme() == "galaxy";
+    if (galaxy) {
+        C_BG = IM_COL32(9, 8, 24, 255); C_PANEL = IM_COL32(19, 16, 42, 214); C_CARD = IM_COL32(44, 38, 84, 150); C_CARD_HI = IM_COL32(74, 62, 134, 190);
+        C_ACCENT = IM_COL32(167, 139, 250, 255); C_ACCENT_SOFT = IM_COL32(207, 192, 255, 255);
+        C_DIM = IM_COL32(190, 187, 216, 255); C_FAINT = IM_COL32(146, 142, 180, 255); C_SCROLL = IM_COL32(120, 108, 180, 130); C_SCROLL_HI = IM_COL32(167, 139, 250, 220);
+    } else if (a < 0) {
+        C_BG = IM_COL32(13, 15, 20, 255); C_PANEL = IM_COL32(22, 25, 32, 222); C_CARD = IM_COL32(40, 44, 56, 176); C_CARD_HI = IM_COL32(58, 62, 76, 214);
         C_ACCENT = IM_COL32(232, 176, 75, 255); C_ACCENT_SOFT = IM_COL32(243, 208, 138, 255);
         C_DIM = IM_COL32(184, 191, 204, 255); C_FAINT = IM_COL32(136, 144, 160, 255); C_SCROLL = IM_COL32(64, 71, 87, 255); C_SCROLL_HI = IM_COL32(96, 104, 122, 255);
     } else {
-        C_BG = IM_COL32(12, 18, 30, 255); C_PANEL = IM_COL32(19, 29, 45, 255); C_CARD = IM_COL32(25, 36, 54, 255); C_CARD_HI = IM_COL32(34, 55, 71, 255);
+        C_BG = IM_COL32(12, 18, 30, 255); C_PANEL = IM_COL32(19, 29, 45, 222); C_CARD = IM_COL32(34, 50, 76, 170); C_CARD_HI = IM_COL32(46, 74, 100, 214);
         C_ACCENT = IM_COL32((a >> 16) & 255, (a >> 8) & 255, a & 255, 255); C_ACCENT_SOFT = mix(C_ACCENT, IM_COL32(255, 255, 255, 255), 0.45f);
         C_DIM = IM_COL32(178, 193, 212, 255); C_FAINT = IM_COL32(136, 155, 180, 255); C_SCROLL = IM_COL32(86, 107, 131, 255); C_SCROLL_HI = IM_COL32(130, 164, 182, 255);
     }
     float lum = 0.2126f * (C_ACCENT & 255) + 0.7152f * ((C_ACCENT >> 8) & 255) + 0.0722f * ((C_ACCENT >> 16) & 255);   // ImU32 is ABGR
     C_ON_ACCENT = lum > 140 ? mix(C_BG, IM_COL32(0, 0, 0, 255), 0.4f) : IM_COL32(255, 255, 255, 255);   // text on an accent fill
+    const ImU32 white = IM_COL32(255, 255, 255, 255);
+    C_EDGE = galaxy ? IM_COL32(190, 176, 255, 38) : IM_COL32(255, 255, 255, 20);
+    if (galaxy) { C_G0 = IM_COL32(112, 82, 240, 255); C_G1 = IM_COL32(204, 70, 184, 255); C_G2 = IM_COL32(86, 200, 250, 255); C_ON_FILL = white; }
+    else { C_G0 = C_ACCENT; C_G1 = mix(C_ACCENT, C_ACCENT_SOFT, 0.6f); C_G2 = C_ACCENT_SOFT; C_ON_FILL = C_ON_ACCENT; }
 }
 static float px(float v) { return std::round(v * S); }
 
 static void apply_style() {
     set_palette();
     ImGuiStyle &st = ImGui::GetStyle(); st = ImGuiStyle();
-    st.WindowRounding = px(18); st.ChildRounding = px(16); st.FrameRounding = px(12); st.GrabRounding = px(12); st.PopupRounding = px(16); st.ScrollbarRounding = px(10);
+    st.WindowRounding = px(26); st.ChildRounding = px(20); st.FrameRounding = px(18); st.GrabRounding = px(12); st.PopupRounding = px(26); st.ScrollbarRounding = px(10);
     st.WindowPadding = ImVec2(px(28), px(24)); st.FramePadding = ImVec2(px(22), px(14)); st.ItemSpacing = ImVec2(px(16), px(14)); st.ItemInnerSpacing = ImVec2(px(12), px(10));
-    st.ScrollbarSize = px(22); st.ScrollbarPadding = px(7); st.WindowBorderSize = 0; st.ChildBorderSize = 0; st.FrameBorderSize = 0; st.PopupBorderSize = 0;
+    st.ScrollbarSize = px(22); st.ScrollbarPadding = px(7); st.WindowBorderSize = 0; st.ChildBorderSize = 0; st.FrameBorderSize = 0; st.PopupBorderSize = std::max(1.f, px(2));
     st.FontSizeBase = px(26); st.FontScaleMain = 1.f;
     ImVec4 *c = st.Colors;
-    c[ImGuiCol_Text] = v4(C_TEXT); c[ImGuiCol_TextDisabled] = v4(C_FAINT); c[ImGuiCol_WindowBg] = v4(C_BG); c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_PopupBg] = v4(C_PANEL); c[ImGuiCol_FrameBg] = v4(C_CARD); c[ImGuiCol_FrameBgHovered] = v4(C_CARD_HI); c[ImGuiCol_FrameBgActive] = v4(C_CARD_HI);
-    c[ImGuiCol_Button] = v4(C_CARD); c[ImGuiCol_ButtonHovered] = v4(C_CARD_HI); c[ImGuiCol_ButtonActive] = v4(IM_COL32(48, 54, 68, 255));
-    c[ImGuiCol_Header] = v4(C_CARD); c[ImGuiCol_HeaderHovered] = v4(C_CARD_HI); c[ImGuiCol_HeaderActive] = v4(IM_COL32(48, 54, 68, 255));
+    c[ImGuiCol_Text] = v4(C_TEXT); c[ImGuiCol_TextDisabled] = v4(C_FAINT); c[ImGuiCol_WindowBg] = ImVec4(0, 0, 0, 0);   // the sky shows
+    c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_PopupBg] = v4(mix(C_BG, C_CARD_HI, 0.22f)); c[ImGuiCol_Border] = v4(alpha(C_ACCENT, 0.45f)); c[ImGuiCol_FrameBg] = v4(C_CARD); c[ImGuiCol_FrameBgHovered] = v4(C_CARD_HI); c[ImGuiCol_FrameBgActive] = v4(C_CARD_HI);
+    c[ImGuiCol_Button] = v4(C_CARD); c[ImGuiCol_ButtonHovered] = v4(C_CARD_HI); c[ImGuiCol_ButtonActive] = v4(mix(C_CARD_HI, C_ACCENT, 0.25f));
+    c[ImGuiCol_Header] = v4(C_CARD); c[ImGuiCol_HeaderHovered] = v4(C_CARD_HI); c[ImGuiCol_HeaderActive] = v4(mix(C_CARD_HI, C_ACCENT, 0.25f));
     c[ImGuiCol_CheckMark] = v4(C_ACCENT); c[ImGuiCol_SliderGrab] = v4(C_ACCENT); c[ImGuiCol_SliderGrabActive] = v4(C_ACCENT_SOFT);
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0); c[ImGuiCol_ScrollbarGrab] = v4(C_SCROLL); c[ImGuiCol_ScrollbarGrabHovered] = v4(C_SCROLL_HI);
-    c[ImGuiCol_NavCursor] = v4(C_ACCENT); c[ImGuiCol_Separator] = v4(IM_COL32(40, 45, 57, 255)); c[ImGuiCol_TextSelectedBg] = v4(alpha(C_ACCENT, 90 / 255.f));
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.6f); c[ImGuiCol_PlotHistogram] = v4(C_ACCENT);
+    c[ImGuiCol_NavCursor] = v4(C_ACCENT); c[ImGuiCol_Separator] = v4(C_EDGE); c[ImGuiCol_TextSelectedBg] = v4(alpha(C_ACCENT, 90 / 255.f));
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.01f, 0.01f, 0.04f, 0.66f); c[ImGuiCol_PlotHistogram] = v4(C_ACCENT);
 }
 
 // ---------- textures ----------
 static SDL_Renderer *R;
 static std::map<std::string, SDL_Texture *> g_tex;
+struct Mood { ImU32 tint = 0; SDL_Texture *blur = nullptr; };   // of a picture: the colour it is about, and itself far out of focus (a backdrop)
+static std::map<std::string, Mood> g_mood;
+static SDL_Texture *make_texture(int w, int h, const void *rgba) {
+    SDL_Texture *t = SDL_CreateTexture(R, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (t) { SDL_UpdateTexture(t, nullptr, rgba, w * 4); SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); }
+    return t;
+}
+static Mood mood_of(const unsigned char *p, int w, int h) {
+    enum { N = 32 }; std::vector<float> a(N * N * 3), b(N * N * 3); float sum[3] = {0, 0, 0}, wt = 0; if (w < 1 || h < 1) return {};
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        int x0 = x * w / N, x1 = std::max(x0 + 1, (x + 1) * w / N), y0 = y * h / N, y1 = std::max(y0 + 1, (y + 1) * h / N), n = 0; float c[3] = {0, 0, 0};
+        const int sx = std::max(1, (x1 - x0) / 4), sy = std::max(1, (y1 - y0) / 4);
+        for (int j = y0; j < y1 && j < h; j += sy) for (int i = x0; i < x1 && i < w; i += sx, n++) for (int k = 0; k < 3; k++) c[k] += p[((size_t)j * w + i) * 4 + k];
+        for (int k = 0; k < 3; k++) a[(y * N + x) * 3 + k] = c[k] /= std::max(1, n);
+        float hi = std::max({c[0], c[1], c[2]}), sat = hi - std::min({c[0], c[1], c[2]}), k = sat * sat + 1; wt += k; for (int q = 0; q < 3; q++) sum[q] += c[q] * k;   // its vivid parts count most
+    }
+    for (int pass = 0; pass < 4; pass++) {   // across, down, twice
+        const int dx = pass & 1 ? 0 : 1, dy = pass & 1;
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) for (int k = 0; k < 3; k++) { float v = 0; for (int d = -4; d <= 4; d++) v += a[(std::clamp(y + d * dy, 0, N - 1) * N + std::clamp(x + d * dx, 0, N - 1)) * 3 + k]; b[(y * N + x) * 3 + k] = v / 9; }
+        a.swap(b);
+    }
+    std::vector<ImU32> o(N * N); for (int i = 0; i < N * N; i++) o[i] = IM_COL32((int)a[i * 3], (int)a[i * 3 + 1], (int)a[i * 3 + 2], 255);
+    float c[3], hi = 1; for (int k = 0; k < 3; k++) { c[k] = sum[k] / wt; hi = std::max(hi, c[k]); }
+    Mood m; const float up = std::max(1.f, 215.f / hi); m.tint = IM_COL32((int)std::min(255.f, c[0] * up), (int)std::min(255.f, c[1] * up), (int)std::min(255.f, c[2] * up), 255); m.blur = make_texture(N, N, o.data());
+    return m;
+}
 static SDL_Texture *texture(const std::string &path) {
     if (path.empty()) return nullptr;
     auto it = g_tex.find(path); if (it != g_tex.end()) return it->second;
     int w, h, n; unsigned char *px_ = stbi_load(path.c_str(), &w, &h, &n, 4); SDL_Texture *t = nullptr;
-    if (px_) { t = SDL_CreateTexture(R, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h); if (t) { SDL_UpdateTexture(t, nullptr, px_, w * 4); SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); } stbi_image_free(px_); }
+    if (px_) { t = make_texture(w, h, px_); g_mood[path] = mood_of(px_, w, h); stbi_image_free(px_); }
     g_tex[path] = t; return t;
 }
 
 // ---------- drawing helpers ----------
 static void text_at(ImDrawList *dl, ImFont *f, float size, ImVec2 p, ImU32 col, const char *s, float wrap = 0) { dl->AddText(f, px(size), p, col, s, nullptr, wrap); }
 static ImVec2 text_size(ImFont *f, float size, const char *s, float wrap = -1) { return f->CalcTextSizeA(px(size), FLT_MAX, wrap < 0 ? 0 : wrap, s); }
+static bool g_mouse = false;   // the pointer was used last, not the controller: only then does what lies under it light up (main loop)
+static bool lit() { return (g_mouse && ImGui::IsItemHovered()) || ImGui::IsItemFocused(); }
+static void shade(ImDrawList *dl, int v0, ImVec2 a, ImVec2 b, ImU32 c0, ImU32 c1) {   // what was drawn since v0 in a gradient from corner a to corner b; its transparency kept
+    float dx = b.x - a.x, dy = b.y - a.y, l = std::max(1.f, dx * dx + dy * dy);
+    for (int i = v0; i < dl->VtxBuffer.Size; i++) { ImDrawVert &v = dl->VtxBuffer[i]; float t = std::clamp(((v.pos.x - a.x) * dx + (v.pos.y - a.y) * dy) / l, 0.f, 1.f); v.col = (mix(c0, c1, t) & 0x00FFFFFF) | (v.col & 0xFF000000); }
+}
+static void grad_rect(ImDrawList *dl, ImVec2 a, ImVec2 b, float round, float al = 1) { int v0 = dl->VtxBuffer.Size; dl->AddRectFilled(a, b, alpha(IM_COL32_WHITE, al), round); shade(dl, v0, a, b, C_G0, C_G1); }
+static void ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float round, float th, float al = 1) {   // the focus: the theme's three colours, wandering round it
+    int v0 = dl->VtxBuffer.Size; dl->AddRect(a, b, alpha(IM_COL32_WHITE, al), round, 0, th);
+    const float cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, tm = (float)std::fmod(ImGui::GetTime(), 1000.0) * 1.1f; const ImU32 g[3] = {mix(C_G0, IM_COL32_WHITE, 0.25f), mix(C_G1, IM_COL32_WHITE, 0.2f), C_G2};
+    for (int i = v0; i < dl->VtxBuffer.Size; i++) {
+        ImDrawVert &v = dl->VtxBuffer[i]; float t = std::atan2((v.pos.y - cy) / std::max(1.f, b.y - a.y), (v.pos.x - cx) / std::max(1.f, b.x - a.x)) / 6.2831853f + 0.5f + tm / 6.2831853f; t = (t - std::floor(t)) * 3;
+        int k = std::min(2, (int)t); v.col = (mix(g[k], g[(k + 1) % 3], t - k) & 0x00FFFFFF) | (v.col & 0xFF000000);
+    }
+}
+static void glow(ImDrawList *dl, ImVec2 a, ImVec2 b, float round, ImU32 col, float spread, float al) {   // light falling off round a card
+    enum { ARC = 9, N = ARC * 4, RINGS = 6 }; const ImVec2 uv = ImGui::GetFontTexUvWhitePixel(), c[4] = {ImVec2(b.x - round, b.y - round), ImVec2(a.x + round, b.y - round), ImVec2(a.x + round, a.y + round), ImVec2(b.x - round, a.y + round)};
+    dl->PrimReserve((RINGS - 1) * N * 6, RINGS * N); const unsigned at = dl->_VtxCurrentIdx;   // one smooth band of rings, each fainter
+    for (int k = 0; k < RINGS; k++) { float t = k / (float)(RINGS - 1), rr = round + spread * t, f = (1 - t) * (1 - t);
+        for (int q = 0; q < N; q++) { float g = (q / ARC + (q % ARC) / (float)(ARC - 1)) * 1.5707963f; dl->PrimWriteVtx(ImVec2(c[q / ARC].x + std::cos(g) * rr, c[q / ARC].y + std::sin(g) * rr), uv, alpha(col, std::min(1.f, al * 1.9f) * f)); } }
+    for (int k = 0; k < RINGS - 1; k++) for (int q = 0; q < N; q++) { unsigned v0 = at + k * N + q, v1 = at + k * N + (q + 1) % N; for (unsigned v : {v0, v1, v1 + N, v0, v1 + N, v0 + N}) dl->PrimWriteIdx((ImDrawIdx)v); }
+}
+static void glass(ImDrawList *dl, ImVec2 a, ImVec2 b, float round, ImU32 fill) {   // a card or panel: the sky through it, brighter at the top, a thin edge
+    int v0 = dl->VtxBuffer.Size; dl->AddRectFilled(a, b, fill, round); shade(dl, v0, a, ImVec2(a.x, b.y), mix(fill, IM_COL32_WHITE, 0.07f), fill);
+    dl->AddRect(a, b, C_EDGE, round, 0, std::max(1.f, px(1.5f)));
+}
+static void row_bg(ImDrawList *dl, ImVec2 a, ImVec2 b, bool on, float round = 18) {
+    glass(dl, a, b, px(round), on ? C_CARD_HI : C_CARD); float t = px(3); if (on) ring(dl, ImVec2(a.x + t / 2, a.y + t / 2), ImVec2(b.x - t / 2, b.y - t / 2), px(round), t);
+}
+static void chevron(ImDrawList *dl, ImVec2 c, float r, int dir, ImU32 col) { ImVec2 p[3] = {ImVec2(c.x - dir * r * 0.5f, c.y - r), ImVec2(c.x + dir * r * 0.5f, c.y), ImVec2(c.x - dir * r * 0.5f, c.y + r)}; dl->AddPolyline(p, 3, col, 0, px(3)); }
+
+// ---------- the sky ----------
+// Behind every screen. The nebula and its small stars are painted once (a tenth of a second or so), then moved very slowly; the bright stars twinkle, and now and then one falls
+static uint32_t hash2(int x, int y, uint32_t s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
+static float noise2(float x, float y, uint32_t s) {
+    int xi = (int)std::floor(x), yi = (int)std::floor(y); float fx = x - xi, fy = y - yi; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    auto v = [&](int i, int j) { return (hash2(xi + i, yi + j, s) & 0xFFFF) / 65535.f; };
+    return (v(0, 0) * (1 - fx) + v(1, 0) * fx) * (1 - fy) + (v(0, 1) * (1 - fx) + v(1, 1) * fx) * fy;
+}
+static float fbm(float x, float y, uint32_t s, int oct) { float v = 0, a = 0.5f; for (int i = 0; i < oct; i++) { v += a * noise2(x, y, s + i); float nx = x * 1.6f + y * 1.2f, ny = y * 1.6f - x * 1.2f; x = nx; y = ny; a *= 0.5f; } return v; }
+static float sstep(float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.f, 1.f); return x * x * (3 - 2 * x); }
+static SDL_Texture *sky_paint() {
+    enum { GW = 384, GH = 216, K = 5, SW = GW * K, SH = GH * K };
+    const bool galaxy = ui_theme() == "galaxy"; auto rgb = [](ImU32 c, float *o) { for (int k = 0; k < 3; k++) o[k] = (float)(c >> (8 * k) & 255); };
+    float base[3], n0[3], n1[3], n2[3]; rgb(C_BG, base);
+    if (galaxy) { rgb(IM_COL32(104, 62, 214, 255), n0); rgb(IM_COL32(214, 66, 160, 255), n1); rgb(IM_COL32(44, 128, 226, 255), n2); }
+    else { rgb(mix(C_ACCENT, C_BG, 0.45f), n0); rgb(mix(C_ACCENT, C_BG, 0.25f), n1); rgb(C_CARD_HI, n2); }
+    const float gain = galaxy ? 1.f : 0.45f; std::vector<float> f((size_t)(GW + 1) * (GH + 1) * 3), lum((size_t)(GW + 1) * (GH + 1));
+    for (int y = 0; y <= GH; y++) for (int x = 0; x <= GW; x++) {
+        float u = (float)x / GH, v = (float)y / GH, wx = fbm(u * 2.1f + 3, v * 2.1f, 11, 4), wy = fbm(u * 2.1f, v * 2.1f + 7, 23, 4);
+        float d = fbm(u * 2.4f + wx * 1.7f, v * 2.4f + wy * 1.7f, 37, 6), e = fbm(u * 3.4f - wy * 1.4f + 9, v * 3.4f + wx, 53, 5), dust = fbm(u * 4.2f + wx * 2.2f, v * 4.2f - wy * 2, 71, 6);
+        float along = (v - 0.50f) + (u - 0.89f) * 0.42f, band = std::exp(-along * along * 6.5f);   // the milky way: from the lower left to the upper right
+        float a = sstep(0.38f, 0.80f, d) * (0.20f + 0.95f * band), b = sstep(0.42f, 0.78f, e) * band, c = sstep(0.36f, 0.78f, 1 - d) * (0.28f + 0.35f * (1 - band));
+        float dark = 1 - 0.72f * sstep(0.46f, 0.70f, dust) * band, core = std::exp(-((u - 1.36f) * (u - 1.36f) * 5 + (v - 0.27f) * (v - 0.27f) * 11));
+        size_t i = (size_t)y * (GW + 1) + x; lum[i] = band;
+        for (int k = 0; k < 3; k++) f[i * 3 + k] = base[k] * (0.75f + 0.3f * band) + gain * dark * (n0[k] * a * 0.50f + n1[k] * b * 0.34f + n2[k] * c * 0.22f + (n1[k] * 0.55f + 95) * core * (0.10f + 0.28f * a));
+    }
+    std::vector<ImU32> o((size_t)SW * SH);
+    for (int y = 0; y < SH; y++) {
+        int gy = y / K; float fy = (y % K) / (float)K; const float edge = 1 - 0.38f * sstep(0.55f, 1.05f, std::fabs(y / (float)SH - 0.5f) * 2);
+        for (int x = 0; x < SW; x++) {
+            int gx = x / K; float fx = (x % K) / (float)K, dth = (hash2(x, y, 5) & 255) / 255.f - 0.5f; const float *p = &f[((size_t)gy * (GW + 1) + gx) * 3], *q = p + (GW + 1) * 3; int c[3];
+            for (int k = 0; k < 3; k++) c[k] = (int)std::clamp(((p[k] * (1 - fx) + p[k + 3] * fx) * (1 - fy) + (q[k] * (1 - fx) + q[k + 3] * fx) * fy) * edge + 0.5f + dth, 0.f, 255.f);   // dithered: no bands in the dark
+            o[(size_t)y * SW + x] = IM_COL32(c[0], c[1], c[2], 255);
+        }
+    }
+    for (int i = 0; i < 5200; i++) {   // small stars, more of them along the band
+        int x = 1 + (int)(hash2(i, 1, 91) % (SW - 2)), y = 1 + (int)(hash2(i, 2, 91) % (SH - 2)); float r = (hash2(i, 3, 91) & 0xFFFF) / 65535.f;
+        if ((hash2(i, 4, 91) & 0xFFFF) / 65535.f > 0.22f + 0.78f * lum[(size_t)(y / K) * (GW + 1) + x / K]) continue;
+        float br = 0.16f + 0.84f * std::pow(r, 7.f); uint32_t hue = hash2(i, 5, 91) % 10; const ImU32 col = hue < 2 ? IM_COL32(255, 214, 186, 255) : hue < 5 ? IM_COL32(178, 204, 255, 255) : IM_COL32(245, 240, 255, 255);
+        auto put = [&](int px_, int py, float k) { ImU32 &d = o[(size_t)py * SW + px_]; d = mix(d, col, std::min(1.f, k)); };
+        put(x, y, br); if (br > 0.4f) for (int k = 0; k < 4; k++) put(x + (k == 0) - (k == 1), y + (k == 2) - (k == 3), br * 0.38f);
+    }
+    return make_texture(SW, SH, o.data());
+}
+static void star_glow(ImDrawList *dl, ImVec2 c, float r, ImU32 col, float al) {   // a soft disc: bright in the middle, nothing at its edge
+    const int n = 18; dl->PrimReserve(n * 3, n + 1); ImDrawIdx b = (ImDrawIdx)dl->_VtxCurrentIdx; const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    dl->PrimWriteVtx(c, uv, alpha(col, al)); for (int i = 0; i < n; i++) { float a = i * 6.2831853f / n; dl->PrimWriteVtx(ImVec2(c.x + std::cos(a) * r, c.y + std::sin(a) * r), uv, alpha(col, 0)); }
+    for (int i = 0; i < n; i++) { dl->PrimWriteIdx(b); dl->PrimWriteIdx((ImDrawIdx)(b + 1 + i)); dl->PrimWriteIdx((ImDrawIdx)(b + 1 + (i + 1) % n)); }
+}
+static void sky_draw() {
+    static SDL_Texture *t = nullptr; static std::string of; std::string now = ui_theme(); if (!t || of != now) { if (t) SDL_DestroyTexture(t); t = sky_paint(); of = now; }
+    ImDrawList *dl = ImGui::GetBackgroundDrawList(); ImVec2 ds = ImGui::GetIO().DisplaySize; const bool move = C.get("sky_motion", "1") == "1"; const float tm = move ? (float)std::fmod(ImGui::GetTime(), 36000.0) : 3.f;
+    const float scale = std::max(ds.x / 1920.f, ds.y / 1080.f) * 1.07f, w = 1920 * scale, h = 1080 * scale; ImVec2 c(ds.x / 2 + std::sin(tm * 0.021f) * (w - ds.x) * 0.45f, ds.y / 2 + std::cos(tm * 0.017f) * (h - ds.y) * 0.45f);
+    if (t) dl->AddImage((ImTextureID)(intptr_t)t, ImVec2(c.x - w / 2, c.y - h / 2), ImVec2(c.x + w / 2, c.y + h / 2));
+    for (int i = 0; i < 64; i++) {   // nearer: they drift by, and twinkle each at its own pace
+        auto rnd = [&](int k) { return (hash2(i, k, 173) & 0xFFFF) / 65535.f; };
+        float sp = 0.6f + 2.2f * rnd(4), x = std::fmod(rnd(1) * (ds.x + 40) + tm * sp * S, ds.x + 40) - 20, y = rnd(2) * ds.y, tw = 0.5f + 0.5f * std::sin(tm * (0.5f + 1.5f * rnd(3)) + rnd(5) * 6.28f), big = rnd(6); if (y < px(110)) big *= 0.8f;   // no bright one behind the headings
+        float al = (0.22f + 0.6f * tw) * (big > 0.86f ? 1.f : 0.7f), r = px(big > 0.86f ? 2.3f : 1.4f); ImU32 col = rnd(7) < 0.35f ? mix(C_G2, IM_COL32_WHITE, 0.55f) : rnd(7) < 0.6f ? mix(C_G1, IM_COL32_WHITE, 0.6f) : IM_COL32_WHITE; col |= 0xFF000000;
+        star_glow(dl, ImVec2(x, y), r * (big > 0.86f ? 7 : 4), col, al * 0.42f); dl->AddCircleFilled(ImVec2(x, y), r, alpha(col, al), 10);
+        if (big > 0.86f) { float l = r * (3 + 3 * tw); dl->AddLine(ImVec2(x - l, y), ImVec2(x + l, y), alpha(col, al * 0.2f), 1); dl->AddLine(ImVec2(x, y - l), ImVec2(x, y + l), alpha(col, al * 0.2f), 1); }
+    }
+    if (move) {   // a shooting star every 17 seconds
+        const float every = 17, len = 1.1f; int n = (int)(tm / every); float k = (tm - n * every - 6) / len;
+        if (k > 0 && k < 1) {
+            auto rnd = [&](int q) { return (hash2(n, q, 311) & 0xFFFF) / 65535.f; }; float x0 = ds.x * (0.25f + 0.7f * rnd(1)), y0 = ds.y * 0.32f * rnd(2), go = px(760) * k, fade = std::sin(k * 3.14159f), tail = px(230) * fade;
+            ImVec2 dir(-0.87f, 0.49f), p(x0 + dir.x * go, y0 + dir.y * go); const int n2 = 16;
+            for (int i = 0; i < n2; i++) { float a = i / (float)n2, b = (i + 1) / (float)n2; dl->AddLine(ImVec2(p.x - dir.x * tail * a, p.y - dir.y * tail * a), ImVec2(p.x - dir.x * tail * b, p.y - dir.y * tail * b), IM_COL32(235, 228, 255, (int)(210 * fade * (1 - a) * (1 - a))), px(2.6f) * (1 - a) + 0.6f); }
+            star_glow(dl, p, px(16), IM_COL32(220, 210, 255, 255), 0.7f * fade);
+        }
+    }
+}
+static void draw_logo(ImDrawList *dl, ImVec2 c, float r);
 static void draw_peanut(ImDrawList *dl, ImVec2 c, float r, ImU32 col) {   // the mark: a peanut shell, tilted, two lobes with a waist, a little texture
     float ang = -0.5f, ca = std::cos(ang), sa = std::sin(ang);
     auto P_ = [&](float x, float y) { return ImVec2(c.x + (x * ca - y * sa) * r, c.y + (x * sa + y * ca) * r); };
@@ -95,9 +235,14 @@ static void draw_peanut(ImDrawList *dl, ImVec2 c, float r, ImU32 col) {   // the
     for (auto &q : d) dl->AddCircleFilled(P_(q[0], q[1]), r * 0.07f, dot, 12);
     dl->AddCircleFilled(P_(-0.52f, -0.30f), r * 0.12f, IM_COL32(255, 255, 255, 50), 16);
 }
+static void draw_logo(ImDrawList *dl, ImVec2 c, float r) {   // the peanut as a planet: a ring round it, the near half in front
+    const float rx = r * 1.5f, ry = r * 0.40f, rot = -0.42f, cs = std::cos(rot), sn = std::sin(rot); auto at = [&](float a) { float x = std::cos(a) * rx, y = std::sin(a) * ry; return ImVec2(c.x + x * cs - y * sn, c.y + x * sn + y * cs); };
+    auto half = [&](float from, float al) { ImVec2 p[29]; for (int i = 0; i < 29; i++) p[i] = at(from + 3.14159f * i / 28); int v0 = dl->VtxBuffer.Size; dl->AddPolyline(p, 29, alpha(IM_COL32_WHITE, al), 0, std::max(1.5f, r * 0.11f)); shade(dl, v0, ImVec2(c.x - rx, c.y), ImVec2(c.x + rx, c.y), C_G2, mix(C_G1, IM_COL32_WHITE, 0.2f)); };
+    star_glow(dl, c, r * 1.9f, C_ACCENT, 0.22f); half(3.14159f, 0.45f); draw_peanut(dl, c, r * 0.86f, IM_COL32(236, 184, 92, 255)); half(0, 1.f);
+}
 static void button_glyph(ImDrawList *dl, ImVec2 c, float r, const char *label, ImU32 bg) {
-    dl->AddCircleFilled(c, r, bg, 32);
-    ImVec2 ts = text_size(F_SEMI, 18, label); text_at(dl, F_SEMI, 18, ImVec2(c.x - ts.x / 2, c.y - ts.y / 2), C_BG, label);
+    ImVec2 ts = text_size(F_SEMI, 18, label); const float e = std::max(0.f, ts.x / 2 + px(8) - r);   // a longer name (L1/R1): a pill
+    if (e > 0) dl->AddRectFilled(ImVec2(c.x - r - e, c.y - r), ImVec2(c.x + r + e, c.y + r), bg, r); else dl->AddCircleFilled(c, r, bg, 40); text_at(dl, F_SEMI, 18, ImVec2(c.x - ts.x / 2, c.y - ts.y / 2), C_BG, label);
 }
 static void pill(ImDrawList *dl, ImVec2 p, const char *s, ImU32 fg, ImU32 bg) {
     ImVec2 ts = text_size(F_SEMI, 18, s); ImVec2 q(p.x + ts.x + px(24), p.y + ts.y + px(10));
@@ -118,10 +263,18 @@ static bool nav_button(const char *id, ImVec2 size) {
 static bool big_button(const char *label, float w, bool primary = false, bool enabled = true) {
     ImGui::PushFont(F_SEMI, px(26));
     ImGui::BeginDisabled(!enabled);
-    if (primary) { ImGui::PushStyleColor(ImGuiCol_Button, v4(C_ACCENT)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, v4(C_ACCENT_SOFT)); ImGui::PushStyleColor(ImGuiCol_ButtonActive, v4(C_ACCENT_SOFT)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_ON_ACCENT)); }
+    for (ImGuiCol k : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, ImGuiCol_NavCursor}) ImGui::PushStyleColor(k, ImVec4(0, 0, 0, 0));   // drawn here, under its text
+    ImGui::PushStyleColor(ImGuiCol_Text, v4(primary ? C_ON_FILL : C_TEXT));
+    ImDrawList *dl = ImGui::GetWindowDrawList(); dl->ChannelsSplit(2); dl->ChannelsSetCurrent(1);
     bool r = ImGui::Button(label, ImVec2(w, px(68)));
+    dl->ChannelsSetCurrent(0);
+    { ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); const bool on = enabled && lit(), down = on && ImGui::IsItemActive(); const float rd = px(20), t = px(3); if (down) { a.x += t; a.y += t / 2; b.x -= t; b.y -= t / 2; }
+      if (primary) { grad_rect(dl, a, b, rd, enabled ? 1.f : 0.32f); int v0 = dl->VtxBuffer.Size; dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, on ? 62 : 34), rd); for (int i = v0; i < dl->VtxBuffer.Size; i++) if (dl->VtxBuffer[i].pos.y > (a.y + b.y) / 2) dl->VtxBuffer[i].col &= 0x00FFFFFF;   // light from above
+                     if (on) dl->AddRect(ImVec2(a.x + t / 2, a.y + t / 2), ImVec2(b.x - t / 2, b.y - t / 2), alpha(IM_COL32_WHITE, 0.92f), rd, 0, t); }
+      else { glass(dl, a, b, rd, enabled ? (on ? C_CARD_HI : C_CARD) : alpha(C_CARD, 0.3f)); if (on) ring(dl, ImVec2(a.x + t / 2, a.y + t / 2), ImVec2(b.x - t / 2, b.y - t / 2), rd, t); } }
+    dl->ChannelsMerge();
     if (enabled) restore_focus();
-    if (primary) ImGui::PopStyleColor(4);
+    ImGui::PopStyleColor(5);
     ImGui::EndDisabled(); ImGui::PopFont();
     return r && enabled;
 }
@@ -209,8 +362,8 @@ static void topbar(const char *subtitle) {
     ImDrawList *dl = ImGui::GetWindowDrawList(); ImVec2 o = ImGui::GetWindowPos(); float w = ImGui::GetWindowWidth();
     bool library = cur() == Screen::Library;
     const char *heading = library ? "Library" : (subtitle && *subtitle ? subtitle : "Peanuts Native");
-    draw_peanut(dl, ImVec2(o.x + px(79), o.y + px(59)), px(28), C_ACCENT);
-    std::string meta = "Peanuts Native   /   " + P.version;
+    draw_logo(dl, ImVec2(o.x + px(86), o.y + px(59)), px(27));
+    std::string meta = (isdigit((unsigned char)P.version[0]) ? "v" : "") + P.version;
     ImVec2 vs = text_size(F_SEMI, 23, meta.c_str());
     SDL_Texture *me = texture(rustendo_picture());   // signed in to Rustendo: the player's profile picture, in the corner
     float edge = o.x + w - px(56) - (me ? px(78) : 0), right = edge - vs.x, meta_x = right;
@@ -219,13 +372,13 @@ static void topbar(const char *subtitle) {
     if (library && players().size() > 1) {   // several players: whose saves games start with, beside the version
         Player who = player_now(); std::string n = fit_text(F_SEMI, 23, who.label(), px(260)); ImVec2 ns = text_size(F_SEMI, 23, n.c_str());
         float cw = ns.x + px(78), x1 = right - px(24), x0 = x1 - cw;
-        dl->AddRectFilled(ImVec2(x0, o.y + px(34)), ImVec2(x1, o.y + px(84)), C_CARD, px(25)); draw_player(dl, ImVec2(x0 + px(26), o.y + px(59)), px(20), who);
+        glass(dl, ImVec2(x0, o.y + px(34)), ImVec2(x1, o.y + px(84)), px(25), C_CARD); draw_player(dl, ImVec2(x0 + px(26), o.y + px(59)), px(20), who);
         text_at(dl, F_SEMI, 23, ImVec2(x0 + px(56), o.y + px(59) - ns.y / 2), C_TEXT, n.c_str()); right = x0; meta_x = edge - vs.x; }
-    text_at(dl, F_SEMI, 23, ImVec2(meta_x, o.y + px(48)), C_DIM, meta.c_str());
+    text_at(dl, F_SEMI, 21, ImVec2(meta_x, o.y + px(47)), C_FAINT, meta.c_str());
     dl->PushClipRect(o, ImVec2(right - px(32), o.y + px(100)), true);
-    text_at(dl, F_DISP, 46, ImVec2(o.x + px(124), o.y + px(34)), C_TEXT, heading);
+    { int v0 = dl->VtxBuffer.Size; ImVec2 hs = text_size(F_DISP, 46, heading), h0(o.x + px(144), o.y + px(34)); text_at(dl, F_DISP, 46, h0, C_TEXT, heading); shade(dl, v0, h0, ImVec2(h0.x + hs.x, h0.y + hs.y), IM_COL32_WHITE, mix(C_ACCENT_SOFT, IM_COL32_WHITE, 0.15f)); }
     if (library && subtitle)
-        text_at(dl, F_REG, 24, ImVec2(o.x + px(152) + text_size(F_DISP, 46, heading).x, o.y + px(49)), C_DIM, subtitle);
+        text_at(dl, F_REG, 24, ImVec2(o.x + px(170) + text_size(F_DISP, 46, heading).x, o.y + px(49)), C_DIM, subtitle);
     dl->PopClipRect();
     ImGui::SetCursorPosY(px(124)); ImGui::Dummy(ImVec2(0, 0)); ImGui::SetCursorPosY(px(124));
 }
@@ -234,11 +387,11 @@ static void hints(std::initializer_list<std::pair<const char *, const char *>> i
     float y = ds.y - px(48), x = ds.x - px(48);
     std::vector<std::pair<const char *, const char *>> v(items); std::reverse(v.begin(), v.end());
     dl->AddRectFilled(ImVec2(0, ds.y - px(88)), ds, C_PANEL);
-    dl->AddLine(ImVec2(0, ds.y - px(88)), ImVec2(ds.x, ds.y - px(88)), alpha(C_DIM, 0.16f));
+    { ImVec2 a(0, ds.y - px(88)), b(ds.x, ds.y - px(86)), m(ds.x / 2, b.y); ImU32 c = alpha(C_ACCENT, 0.55f), z = alpha(C_ACCENT, 0); dl->AddRectFilledMultiColor(a, m, z, c, c, z); dl->AddRectFilledMultiColor(ImVec2(m.x, a.y), b, c, z, z, c); }
     for (auto &it : v) {
         ImVec2 ts = text_size(F_REG, 22, it.second); x -= ts.x; text_at(dl, F_REG, 22, ImVec2(x, y - ts.y / 2), C_DIM, it.second);
         x -= px(30); ImU32 bg = !strcmp(it.first, "A") ? C_OK : !strcmp(it.first, "B") ? C_ERR : !strcmp(it.first, "X") ? IM_COL32(110, 160, 255, 255) : C_ACCENT;
-        button_glyph(dl, ImVec2(x, y), px(18), it.first, bg); x -= px(40);
+        { float e = std::max(0.f, text_size(F_SEMI, 18, it.first).x / 2 + px(8) - px(18)); x -= e; button_glyph(dl, ImVec2(x, y), px(18), it.first, bg); x -= px(40) + e; }
     }
 }
 static bool drawing_message;
@@ -280,8 +433,8 @@ static void screen_prepare() {
 static void setup_card_begin(int n, const char *title, const char *text, bool done, const std::string &status, float w, float h) {
     ImGui::BeginChild(title, ImVec2(w, h), 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
     ImDrawList *dl = ImGui::GetWindowDrawList(); ImVec2 p = ImGui::GetWindowPos();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), C_PANEL, px(20));
-    if (done) dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(C_OK, 0.5f), px(20), 0, px(2));
+    glass(dl, p, ImVec2(p.x + w, p.y + h), px(24), C_CARD);
+    if (done) dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(C_OK, 0.5f), px(24), 0, px(2));
     ImVec2 c(p.x + px(52), p.y + px(56));
     dl->AddCircleFilled(c, px(26), done ? C_OK : C_ACCENT, 40);
     if (done) { dl->AddLine(ImVec2(c.x - px(11), c.y + px(1)), ImVec2(c.x - px(3), c.y + px(9)), C_ON_ACCENT, px(4)); dl->AddLine(ImVec2(c.x - px(3), c.y + px(9)), ImVec2(c.x + px(12), c.y - px(8)), C_ON_ACCENT, px(4)); }
@@ -366,11 +519,10 @@ static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float 
     SDL_Texture *t = texture(g.icon_path);
     if (t) dl->AddImageRounded((ImTextureID)(intptr_t)t, a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding);
     else {
-        dl->AddRectFilledMultiColor(a, b, IM_COL32(44, 50, 64, 255), IM_COL32(34, 38, 50, 255), IM_COL32(26, 29, 38, 255), IM_COL32(34, 38, 50, 255));
-        dl->AddRect(a, b, IM_COL32(0, 0, 0, 0), rounding);
+        int v0 = dl->VtxBuffer.Size; dl->AddRectFilled(a, b, IM_COL32_WHITE, rounding); shade(dl, v0, a, b, mix(C_G0, C_BG, 0.62f), mix(C_G1, C_BG, 0.74f));
         std::string ini; for (auto &w : split(g.name, ' ')) if (!w.empty() && isalnum((unsigned char)w[0]) && ini.size() < 2) ini += (char)toupper((unsigned char)w[0]);
         float sz = (b.y - a.y) * 0.32f / S; ImVec2 ts = text_size(F_DISP, sz, ini.c_str());
-        text_at(dl, F_DISP, sz, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), IM_COL32(120, 130, 150, 255), ini.c_str());
+        text_at(dl, F_DISP, sz, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), alpha(C_ACCENT_SOFT, 0.6f), ini.c_str());
     }
 }
 // ---------- updates ----------
@@ -469,7 +621,7 @@ static void screen_library() {
     if (games.empty() && !LIB.scanning) {
         const char *t = LIB.scan_error.empty() ? "No games found yet" : "Your games folder is missing";
         std::string s = LIB.scan_error.empty() ? "Put your .nsp, .xci, .nsz, .xcz or .nup files in\n" + C.get("games_dir") + "\nand rescan." : LIB.scan_error;
-        draw_peanut(dl, ImVec2(ds.x / 2, ds.y / 2 - px(120)), px(60), mix(C_ACCENT, C_BG, 0.5f));
+        draw_logo(dl, ImVec2(ds.x / 2, ds.y / 2 - px(140)), px(64));
         ImVec2 ts = text_size(F_SEMI, 34, t); text_at(dl, F_SEMI, 34, ImVec2((ds.x - ts.x) / 2, ds.y / 2 - px(30)), C_TEXT, t);
         for (int i = 0; auto &l : split(s, '\n')) { ts = text_size(F_REG, 22, l.c_str()); text_at(dl, F_REG, 22, ImVec2((ds.x - ts.x) / 2, ds.y / 2 + px(24) + i++ * px(32)), C_DIM, l.c_str()); }
         ImGui::SetCursorPos(ImVec2((ds.x - px(640)) / 2, ds.y / 2 + px(140)));
@@ -479,14 +631,14 @@ static void screen_library() {
         ImGui::SameLine(); if (big_button("Change folder", px(310))) browse("Choose your games folder", C.get("games_dir"), true, {}, [](const std::string &p) { C.set("games_dir", p); LIB.rescan(); });
         ImGui::EndGroup();
     } else {
-        float gap = px(32), avail = ds.x - px(112);
+        float gap = px(30), avail = ds.x - px(112);
         int cols = std::max(1, (int)std::round((avail + gap) / px(308)));
         float cw = std::min(px(286), std::floor((avail - (cols - 1) * gap) / cols));
-        float ch = cw + px(102);
+        float ch = cw + px(92);
         float total = cols * cw + (cols - 1) * gap, x0 = (ImGui::GetWindowWidth() - total) / 2;
-        ImGui::SetCursorPos(ImVec2(0, px(150)));
-        ImGui::BeginChild("grid", ImVec2(ImGui::GetWindowWidth(), ds.y - px(150) - px(92)), 0, ImGuiWindowFlags_NoBackground);
-        bool shown_unsupported_header = false; int col = 0; float y = px(12);
+        ImGui::SetCursorPos(ImVec2(0, px(126)));
+        ImGui::BeginChild("grid", ImVec2(ImGui::GetWindowWidth(), ds.y - px(126) - px(88)), 0, ImGuiWindowFlags_NoBackground);
+        bool shown_unsupported_header = false; int col = 0; float y = px(36);
         for (size_t i = 0; i < games.size(); i++) {
             const Game &g = games[i];
             if (!g.cat && !shown_unsupported_header) {
@@ -500,14 +652,18 @@ static void screen_library() {
             ImGui::PushID(g.tid.c_str());
             bool pressed = nav_button("card", ImVec2(cw, ch));
             if (i == 0) focus_here();
-            bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            bool hov = lit();
+            if (!hov && !ImGui::IsItemVisible()) { ImGui::PopID(); if (++col == cols) { col = 0; y += ch + gap; } continue; }   // scrolled away
             ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); ImDrawList *gdl = ImGui::GetWindowDrawList();
-            if (hov) gdl->AddRect(ImVec2(a.x - px(6), a.y - px(6)), ImVec2(b.x + px(6), b.y + px(6)), C_ACCENT, px(20), 0, px(4));
-            gdl->AddRectFilled(a, b, hov ? C_CARD_HI : C_CARD, px(16));
-            ImVec2 art_end(b.x, a.y + cw);
-            draw_cover(gdl, g, a, art_end, px(16));
-            if (!g.cat) gdl->AddRectFilled(a, art_end, alpha(C_BG, 0.55f), px(16));
-            float tx = a.x + px(16), ty = art_end.y + px(10);
+            static std::map<std::string, float> lift; float &up = lift[g.tid]; up += ((hov ? 1.f : 0.f) - up) * std::min(1.f, ImGui::GetIO().DeltaTime * 13); if (up < 0.004f) up = 0;   // rises as the cursor comes
+            a.y -= px(6) * up; b.y -= px(6) * up;
+            const float in = px(12) - px(4) * up; ImVec2 art(a.x + in, a.y + in), art_end(b.x - in, a.y + cw - in);
+            if (up > 0) { texture(g.icon_path); auto mo = g_mood.find(g.icon_path); glow(gdl, a, b, px(24), mo != g_mood.end() && mo->second.tint ? mo->second.tint : C_ACCENT, px(30), 0.34f * up); }   // in the colour of its picture
+            glass(gdl, a, b, px(24), mix(C_CARD, C_CARD_HI, up));
+            draw_cover(gdl, g, art, art_end, px(16));
+            if (!g.cat) gdl->AddRectFilled(art, art_end, alpha(C_BG, 0.55f), px(16));
+            if (up > 0) ring(gdl, a, b, px(24), px(4), up);
+            float tx = a.x + px(18), ty = a.y + cw + px(2);
             gdl->PushClipRect(ImVec2(tx, ty), ImVec2(b.x - px(12), ty + 2 * px(23)), true);
             text_at(gdl, F_SEMI, 23, ImVec2(tx, ty), C_TEXT, g.name.c_str(), cw - px(28));
             gdl->PopClipRect();
@@ -520,7 +676,7 @@ static void screen_library() {
               if (hov) {   // the card under the cursor says it in words, over its picture
                   std::string t = os == RustendoState::No ? "Online doesn't work yet" : os == RustendoState::On ? "Online works" : os == RustendoState::SignIn ? "Online works: sign in" : os == RustendoState::Off ? "Online is off" : "Online needs another version";
                   ImVec2 ts = text_size(F_SEMI, 18, t.c_str()), q(b.x - px(10) - ts.x - px(24), art_end.y - px(42));
-                  pill(gdl, q, t.c_str(), os == RustendoState::No ? C_TEXT : online_colour(os), alpha(IM_COL32(10, 13, 20, 255), 0.86f));
+                  pill(gdl, q, t.c_str(), os == RustendoState::No ? C_TEXT : online_colour(os), alpha(C_BG, 0.86f));
               } }
             if (ImGui::IsItemFocused()) selected = g.name;
             if (pressed) { g_sel_tid = g.tid; go(Screen::Game); g_focus_first = true; }
@@ -611,16 +767,21 @@ static void info_row(const char *k, const std::string &v, ImU32 col = C_TEXT) {
 }
 static void screen_game() {
     Game g; if (!find_game(g_sel_tid, g)) { back(); return; }
-    topbar("Game details");
     ImVec2 ds = ImGui::GetIO().DisplaySize; float m = px(56), cover = std::min(px(420), ds.y - px(330));
     ImDrawList *dl = ImGui::GetWindowDrawList(); ImVec2 o = ImGui::GetWindowPos();
-    // a soft wash of the accent behind the cover
-    dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + px(110)), ImVec2(o.x + ds.x, o.y + ds.y), alpha(C_ACCENT, 0.08f), alpha(C_ACCENT, 0.02f), alpha(C_ACCENT, 0.0f), alpha(C_ACCENT, 0.0f));
-    draw_cover(dl, g, ImVec2(o.x + m, o.y + px(140)), ImVec2(o.x + m + cover, o.y + px(140) + cover), px(22));
+    texture(g.icon_path); Mood mood = g_mood.count(g.icon_path) ? g_mood[g.icon_path] : Mood();
+    if (mood.blur) {   // the game's own picture far out of focus, fading into the sky
+        int v0 = dl->VtxBuffer.Size; float side = ds.x; dl->AddImage((ImTextureID)(intptr_t)mood.blur, ImVec2(o.x, o.y + ds.y / 2 - side / 2), ImVec2(o.x + side, o.y + ds.y / 2 + side / 2));
+        for (int i = v0; i < dl->VtxBuffer.Size; i++) dl->VtxBuffer[i].col = alpha(IM_COL32_WHITE, dl->VtxBuffer[i].pos.x < o.x + side / 2 ? 0.36f : 0.06f);
+    }
+    topbar("Game details");
+    ImVec2 ca(o.x + m, o.y + px(150)), cb(ca.x + cover, ca.y + cover);
+    glow(dl, ca, cb, px(28), mood.tint ? mood.tint : C_ACCENT, px(54), 0.26f);
+    draw_cover(dl, g, ca, cb, px(28)); dl->AddRect(ca, cb, IM_COL32(255, 255, 255, 46), px(28), 0, px(2));
     float x = m + cover + px(56), w = ds.x - x - m;
     ImGui::SetCursorPos(ImVec2(x, px(132)));
     ImGui::BeginChild("info", ImVec2(w, ds.y - px(132) - px(100)), 0, ImGuiWindowFlags_NoBackground);
-    ImGui::PushFont(F_DISP, px(44)); ImGui::PushTextWrapPos(w); ImGui::TextUnformatted(g.name.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::PushFont(F_DISP, px(50)); ImGui::PushTextWrapPos(w); ImGui::TextUnformatted(g.name.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
     ImU32 fg, bg; const char *st = state_text(g, fg, bg);
     bool building = g_job && g_job->running && g_job_tid == g.tid;
     ImVec2 pp = ImGui::GetCursorScreenPos(); pill(ImGui::GetWindowDrawList(), pp, building ? "Building" : st, fg, bg); ImGui::Dummy(ImVec2(0, px(44)));
@@ -755,14 +916,15 @@ static void screen_build() {
     text_at(dl, F_DISP, 40, ImVec2(o.x + m, o.y + px(136)), done ? (ok ? C_OK : C_ERR) : C_TEXT, ph.c_str());
     ImVec2 ts = text_size(F_REG, 26, tm); text_at(dl, F_REG, 26, ImVec2(o.x + ds.x - m - ts.x, o.y + px(148)), C_DIM, tm);
     float by = o.y + px(206), p = g_job->progress;
-    dl->AddRectFilled(ImVec2(o.x + m, by), ImVec2(o.x + m + w, by + px(12)), C_CARD, px(6));
-    if (done) dl->AddRectFilled(ImVec2(o.x + m, by), ImVec2(o.x + m + w, by + px(12)), ok ? C_OK : C_ERR, px(6));
-    else if (p >= 0) dl->AddRectFilled(ImVec2(o.x + m, by), ImVec2(o.x + m + w * std::min(1.f, p), by + px(12)), C_ACCENT, px(6));
-    else { float t = std::fmod((float)ImGui::GetTime() * 0.5f, 1.3f) - 0.3f; dl->AddRectFilled(ImVec2(o.x + m + w * std::max(0.f, t), by), ImVec2(o.x + m + w * std::min(1.f, t + 0.3f), by + px(12)), C_ACCENT, px(6)); }
+    auto bar = [&](float x0, float x1) { if (x1 - x0 < px(14)) x1 = x0 + px(14); grad_rect(dl, ImVec2(x0, by), ImVec2(x1, by + px(14)), px(7)); star_glow(dl, ImVec2(x1 - px(5), by + px(7)), px(34), mix(C_G1, IM_COL32_WHITE, 0.4f), 0.55f); dl->AddCircleFilled(ImVec2(x1 - px(7), by + px(7)), px(5), IM_COL32_WHITE, 20); };   // a comet
+    dl->AddRectFilled(ImVec2(o.x + m, by), ImVec2(o.x + m + w, by + px(14)), C_CARD, px(7));
+    if (done) dl->AddRectFilled(ImVec2(o.x + m, by), ImVec2(o.x + m + w, by + px(14)), ok ? C_OK : C_ERR, px(7));
+    else if (p >= 0) bar(o.x + m, o.x + m + w * std::min(1.f, p));
+    else { float t = std::fmod((float)ImGui::GetTime() * 0.5f, 1.3f) - 0.3f; bar(o.x + m + w * std::max(0.f, t), o.x + m + w * std::min(1.f, t + 0.3f)); }
     // the output, newest at the bottom
     ImGui::SetCursorPos(ImVec2(m, px(246)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, v4(C_PANEL));
-    ImGui::BeginChild("log", ImVec2(w, ds.y - px(246) - px(200)), 0, 0);
+    ImGui::BeginChild("log", ImVec2(w, ds.y - px(246) - px(200)), ImGuiChildFlags_AlwaysUseWindowPadding, 0);
     ImGui::PushFont(F_REG, px(19));
     { std::lock_guard<std::mutex> g(g_job->mu);
       for (auto &l : g_job->lines) { bool red = l.find("[RED]") != std::string::npos; if (red) ImGui::PushStyleColor(ImGuiCol_Text, v4(C_ERR)); else ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextWrapped("%s", l.c_str()); ImGui::PopStyleColor(); } }
@@ -840,8 +1002,8 @@ static void screen_browser() {
     auto row = [&](const std::string &name, int kind) -> bool {   // kind: 0 up, 1 folder, 2 file
         ImGui::PushID(name.c_str()); ImVec2 p = ImGui::GetCursorScreenPos(); float h = px(58);
         bool pressed = nav_button("r", ImVec2(rw, h));
-        bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
-        if (hov) { dl->AddRectFilled(p, ImVec2(p.x + rw, p.y + h), C_CARD_HI, px(10)); dl->AddRect(p, ImVec2(p.x + rw, p.y + h), C_ACCENT, px(10), 0, px(2)); }
+        bool hov = lit(); ImDrawList *dl = ImGui::GetWindowDrawList();
+        if (hov) row_bg(dl, p, ImVec2(p.x + rw, p.y + h), true, 14);
         float ix = p.x + px(22), iy = p.y + h / 2;
         if (kind == 1) { dl->AddRectFilled(ImVec2(ix, iy - px(10)), ImVec2(ix + px(30), iy + px(12)), C_ACCENT, px(3)); dl->AddRectFilled(ImVec2(ix, iy - px(14)), ImVec2(ix + px(13), iy - px(8)), C_ACCENT, px(2)); }
         else if (kind == 2) { dl->AddRectFilled(ImVec2(ix + px(4), iy - px(14)), ImVec2(ix + px(26), iy + px(14)), C_DIM, px(3)); dl->AddRectFilled(ImVec2(ix + px(8), iy - px(6)), ImVec2(ix + px(22), iy - px(4)), C_PANEL); dl->AddRectFilled(ImVec2(ix + px(8), iy + px(1)), ImVec2(ix + px(22), iy + px(3)), C_PANEL); }
@@ -882,32 +1044,31 @@ static bool toggle_row(const char *label, const char *desc, bool v, float w) {
     float h = desc ? px(76) + text_size(F_REG, 20, desc, wrap).y : px(70);
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool pressed = nav_button("row", ImVec2(w, h));
-    bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? C_CARD_HI : C_CARD, px(14));
-    if (hov) dl->AddRect(p, ImVec2(p.x + w, p.y + h), C_ACCENT, px(14), 0, px(3));
+    bool hov = lit(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    row_bg(dl, p, ImVec2(p.x + w, p.y + h), hov);
     text_at(dl, F_SEMI, 25, ImVec2(p.x + px(24), p.y + px(desc ? 14 : 20)), C_TEXT, label);
     if (desc) text_at(dl, F_REG, 20, ImVec2(p.x + px(24), p.y + px(54)), C_DIM, desc, wrap);
     float sw = px(72), sh = px(38), sx = p.x + w - sw - px(24), sy = p.y + (h - sh) / 2;
-    dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + sw, sy + sh), v ? C_ACCENT : IM_COL32(60, 66, 80, 255), sh / 2);
-    dl->AddCircleFilled(ImVec2(v ? sx + sw - sh / 2 : sx + sh / 2, sy + sh / 2), sh / 2 - px(4), v ? C_BG : C_TEXT, 24);
+    dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + sw, sy + sh), alpha(C_FAINT, 0.35f), sh / 2); if (v) grad_rect(dl, ImVec2(sx, sy), ImVec2(sx + sw, sy + sh), sh / 2);
+    dl->AddCircleFilled(ImVec2(v ? sx + sw - sh / 2 : sx + sh / 2, sy + sh / 2), sh / 2 - px(4), C_TEXT, 24);
     ImGui::PopID();
     return pressed;
 }
 static bool choice_row(const char *label, const char *desc, const std::vector<std::pair<std::string, std::string>> &opts, std::string &value, float w) {
     size_t idx = 0; for (size_t i = 0; i < opts.size(); i++) if (opts[i].first == value) idx = i;
-    std::string shown = "<  " + opts[idx].second + "  >";
+    const std::string &shown = opts[idx].second;
     ImVec2 ts = text_size(F_SEMI, 24, shown.c_str());
     ImGui::PushID(label);
-    float wrap = std::max(px(120), w - ts.x - px(88));
+    float wrap = std::max(px(120), w - ts.x - px(190));
     float h = desc ? px(76) + text_size(F_REG, 20, desc, wrap).y : px(70);
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool pressed = nav_button("row", ImVec2(w, h));
-    bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? C_CARD_HI : C_CARD, px(14));
-    if (hov) dl->AddRect(p, ImVec2(p.x + w, p.y + h), C_ACCENT, px(14), 0, px(3));
+    bool hov = lit(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    row_bg(dl, p, ImVec2(p.x + w, p.y + h), hov);
     text_at(dl, F_SEMI, 25, ImVec2(p.x + px(24), p.y + px(desc ? 14 : 20)), C_TEXT, label);
     if (desc) text_at(dl, F_REG, 20, ImVec2(p.x + px(24), p.y + px(54)), C_DIM, desc, wrap);
-    text_at(dl, F_SEMI, 24, ImVec2(p.x + w - ts.x - px(28), p.y + (h - ts.y) / 2), C_ACCENT_SOFT, shown.c_str());
+    { float x1 = p.x + w - px(24), x0 = x1 - ts.x - px(92), cy = p.y + h / 2; dl->AddRectFilled(ImVec2(x0, cy - px(23)), ImVec2(x1, cy + px(23)), alpha(C_ACCENT, hov ? 0.26f : 0.14f), px(23));
+      text_at(dl, F_SEMI, 24, ImVec2(x0 + px(46), cy - ts.y / 2), hov ? C_TEXT : C_ACCENT_SOFT, shown.c_str()); chevron(dl, ImVec2(x0 + px(23), cy), px(7), -1, C_ACCENT_SOFT); chevron(dl, ImVec2(x1 - px(23), cy), px(7), 1, C_ACCENT_SOFT); }
     bool changed = false;
     if (pressed || (ImGui::IsItemFocused() && (pad_pressed(ImGuiKey_GamepadDpadRight) || pad_pressed(ImGuiKey_RightArrow)))) { idx = (idx + 1) % opts.size(); changed = true; }
     if (ImGui::IsItemFocused() && (pad_pressed(ImGuiKey_GamepadDpadLeft) || pad_pressed(ImGuiKey_LeftArrow))) { idx = (idx + opts.size() - 1) % opts.size(); changed = true; }
@@ -931,18 +1092,19 @@ static void link_row(const char *label, const std::string &value, float w, std::
     ImGui::PushID(label);
     ImVec2 p = ImGui::GetCursorScreenPos(); float h = px(96);
     bool pressed = nav_button("row", ImVec2(w, h));
-    bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? C_CARD_HI : C_CARD, px(14));
-    if (hov) dl->AddRect(p, ImVec2(p.x + w, p.y + h), C_ACCENT, px(14), 0, px(3));
+    bool hov = lit(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    row_bg(dl, p, ImVec2(p.x + w, p.y + h), hov);
     text_at(dl, F_SEMI, 25, ImVec2(p.x + px(24), p.y + px(14)), C_TEXT, label);
     dl->PushClipRect(p, ImVec2(p.x + w - px(60), p.y + h), true);
     text_at(dl, F_REG, 20, ImVec2(p.x + px(24), p.y + px(54)), value.empty() ? C_FAINT : C_DIM, value.empty() ? "not set" : value.c_str());
     dl->PopClipRect();
-    text_at(dl, F_SEMI, 30, ImVec2(p.x + w - px(48), p.y + px(28)), C_DIM, ">");
+    chevron(dl, ImVec2(p.x + w - px(38), p.y + h / 2), px(9), 1, hov ? C_TEXT : C_FAINT);
     ImGui::PopID();
     if (pressed) on();
 }
-static void section(const char *t, bool first = false) { if (!first) ImGui::Dummy(ImVec2(0, px(10))); ImGui::PushFont(F_SEMI, px(22)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_ACCENT_SOFT)); ImGui::TextUnformatted(t); ImGui::PopStyleColor(); ImGui::PopFont(); }
+static void section(const char *t, bool first = false) { if (!first) ImGui::Dummy(ImVec2(0, px(16))); ImGui::PushFont(F_SEMI, px(24)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_ACCENT_SOFT));
+    { ImVec2 p = ImGui::GetCursorScreenPos(); float h = ImGui::GetTextLineHeight(); grad_rect(ImGui::GetWindowDrawList(), ImVec2(p.x + px(2), p.y + px(3)), ImVec2(p.x + px(7), p.y + h - px(3)), px(3)); ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(20)); }
+    ImGui::TextUnformatted(t); ImGui::PopStyleColor(); ImGui::PopFont(); }
 
 // ---------- Settings › Online play: the Rustendo account ----------
 static void rustendo_settings(float w) {
@@ -1032,8 +1194,10 @@ static void screen_settings() {
     link_row("Add all built games to Steam", steam_users().empty() ? "Steam is not set up on this handheld" : "Shortcuts with artwork, so they can be played from Game Mode", w, [] {
         std::vector<Game> ready; for (auto &g : LIB.snapshot()) if (g.state == GameState::Ready) ready.push_back(g);
         if (ready.empty()) message("No games to add", "Build a game first; built games can then be added to Steam."); else add_to_steam(ready); });
-    { std::string v = C.get("colours", "peanuts");
-      if (choice_row("Colours", "The highlight colour here and in the in-game menu. Steam: the accent of Steam's interface, a Decky CSS Loader theme's when one sets it", {{"peanuts", "Peanuts"}, {"steam", "Steam"}}, v, w)) { C.set("colours", v); apply_style(); } }
+    section("Look");
+    { std::string v = ui_theme();
+      if (choice_row("Theme", "Galaxy: a violet nebula. Peanuts: amber on charcoal. Steam: the accent of Steam's interface, a Decky CSS Loader theme's when one sets it. The in-game menu takes its colour too", {{"galaxy", "Galaxy"}, {"peanuts", "Peanuts"}, {"steam", "Steam"}}, v, w)) { C.set("theme", v); apply_style(); } }
+    if (toggle_row("Moving stars", "The sky behind every page drifts and twinkles. Off: it stands still", C.get("sky_motion", "1") == "1", w)) C.set("sky_motion", C.get("sky_motion", "1") == "1" ? "0" : "1");
     section("Updates");
     if (toggle_row("Check for updates when it starts", "Asks GitHub for a newer Peanuts Native for Linux; it never updates without asking you", C.get("update_check", "1") == "1", w))
         C.set("update_check", C.get("update_check", "1") == "1" ? "0" : "1");
@@ -1126,9 +1290,8 @@ static bool num_row(const MiiField &f, Mii &m, float w) {
     ImGui::PushID(f.key);
     ImVec2 p = ImGui::GetCursorScreenPos(); float h = px(70);
     bool pressed = nav_button("row", ImVec2(w, h));
-    bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? C_CARD_HI : C_CARD, px(14));
-    if (hov) dl->AddRect(p, ImVec2(p.x + w, p.y + h), C_ACCENT, px(14), 0, px(3));
+    bool hov = lit(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    row_bg(dl, p, ImVec2(p.x + w, p.y + h), hov);
     text_at(dl, F_SEMI, 24, ImVec2(p.x + px(22), p.y + px(20)), C_TEXT, f.label);
     int v = m.get(f.key); std::string k = f.key; bool colour = k.find("color") != std::string::npos;
     std::string shown = k == "gender" ? (v ? "Female" : "Male") : (k == "hair_flip" || k == "mole_type") ? (v ? "Yes" : "No")
@@ -1241,10 +1404,10 @@ static void ed_set_tab(int t) { int n = (int)mii_tabs().size(); ED.tab = ((t % n
 // A swatch: the colour, ringed when it is the field's value
 static bool ed_swatch(const char *id, uint32_t rgb, bool on, ImVec2 sz) {
     ImGui::PushID(id); ImVec2 p = ImGui::GetCursorScreenPos();
-    bool pr = nav_button("s", sz); bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+    bool pr = nav_button("s", sz); bool hov = lit();
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), rgb_col(rgb), px(9));
-    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), on ? C_ACCENT : hov ? C_ACCENT_SOFT : IM_COL32(60, 66, 80, 255), px(9), 0, px(on ? 4 : hov ? 3 : 1));
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), on ? C_ACCENT : hov ? C_ACCENT_SOFT : alpha(C_FAINT, 0.4f), px(9), 0, px(on ? 4 : hov ? 3 : 1));
     ImGui::PopID(); return pr;
 }
 static void ed_palette(const char *field, int palette, float w) {
@@ -1290,7 +1453,7 @@ static void ed_place(const char *across, const char *down, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos(); ImVec2 sz(w, px(120));
     ImGui::InvisibleButton("pad", sz, ImGuiButtonFlags_MouseButtonLeft);
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(32, 37, 48, 255), px(14)); dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(60, 66, 80, 255), px(14));
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), C_CARD, px(14)); dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), alpha(C_FAINT, 0.4f), px(14));
     const char *t = across && down ? "Drag here: up and down moves it, sideways spaces it" : "Drag here: up and down moves it";
     ImVec2 ts = text_size(F_REG, 19, t); text_at(dl, F_REG, 19, ImVec2(p.x + (sz.x - ts.x) / 2, p.y + (sz.y - ts.y) / 2), C_DIM, t);
     if (ImGui::IsItemActivated()) { ED.pad_start[0] = across ? ED.m.get(across) : 0; ED.pad_start[1] = down ? ED.m.get(down) : 0; ED.undo.push_back(ED.m.v); ED.pad_drag = true; }
@@ -1332,7 +1495,7 @@ static void screen_mii_edit() {
     {
         ImDrawList *bg = ImGui::GetWindowDrawList();
         ImVec2 a(left, y0), b(left + pw, y0 + std::min(h, pw * 1.25f));
-        bg->AddRectFilled(a, b, C_PANEL, px(18));
+        glass(bg, a, b, px(22), C_PANEL);
         float rx = ImGui::GetKeyData(ImGuiKey_GamepadRStickRight)->AnalogValue - ImGui::GetKeyData(ImGuiKey_GamepadRStickLeft)->AnalogValue;
         if (std::fabs(rx) > 0.2f) ED.yaw = std::clamp(ED.yaw + rx * 3.f, -80.f, 80.f);
         ImGui::SetCursorScreenPos(a); ImGui::InvisibleButton("turn", ImVec2(b.x - a.x, b.y - a.y));
@@ -1375,7 +1538,7 @@ static void screen_mii_edit() {
                 if (on && current && ED.focus_tile) { ImGui::SetKeyboardFocusHere(); ED.focus_tile = false; g_focus_first = false; }
                 ImVec2 p = ImGui::GetCursorScreenPos();
                 bool pr = nav_button("t", ImVec2(ts, ts));
-                bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(), vis = ImGui::IsItemVisible();
+                bool hov = lit(), vis = ImGui::IsItemVisible();
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 dl->AddRectFilled(p, ImVec2(p.x + ts, p.y + ts), hov ? C_CARD_HI : C_CARD, px(14));
                 if (vis) {
@@ -1386,7 +1549,7 @@ static void screen_mii_edit() {
                         if (tx) { dl->PushClipRect(p, ImVec2(p.x + ts, p.y + ts), true); dl->AddImageRounded((ImTextureID)(intptr_t)tx, p, ImVec2(p.x + ts, p.y + ts), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(14)); dl->PopClipRect(); }
                     } else { char n[8]; snprintf(n, sizeof n, "%d", k + 1); ImVec2 q = text_size(F_SEMI, 24, n); text_at(dl, F_SEMI, 24, ImVec2(p.x + (ts - q.x) / 2, p.y + (ts - q.y) / 2), C_DIM, n); }
                 }
-                dl->AddRect(p, ImVec2(p.x + ts, p.y + ts), on ? C_ACCENT : hov ? C_ACCENT_SOFT : IM_COL32(44, 50, 63, 255), px(14), 0, px(on ? 4 : hov ? 3 : 1));
+                dl->AddRect(p, ImVec2(p.x + ts, p.y + ts), on ? C_ACCENT : hov ? C_ACCENT_SOFT : C_EDGE, px(14), 0, px(on ? 4 : hov ? 3 : 1));
                 if (pr) { ED.group = g.field; ed_change(g.field, k); }
                 if (ImGui::IsItemFocused() && ED.group != g.field && t.groups.size() > 1) ED.group = g.field;   // the tools follow the group the cursor is in
                 ImGui::PopID(); ImGui::PopID();
@@ -1489,9 +1652,8 @@ static void screen_miis() {
         ImGui::PushID(i);
         ImVec2 p = ImGui::GetCursorScreenPos(); float h = px(110);
         bool pressed = nav_button("mii", ImVec2(w, h));
-        bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? C_CARD_HI : C_CARD, px(14));
-        if (hov) dl->AddRect(p, ImVec2(p.x + w, p.y + h), C_ACCENT, px(14), 0, px(3));
+        bool hov = lit(); ImDrawList *dl = ImGui::GetWindowDrawList();
+        row_bg(dl, p, ImVec2(p.x + w, p.y + h), hov);
         dl->PushClipRect(p, ImVec2(p.x + w, p.y + h), true);
         SDL_Texture *pic = mii_parts_present() && mii_render_status().empty() ? mii_pic("l:" + mii_key(g_miis[i]), g_miis[i], 200, 0, 1.f, false) : nullptr;
         if (pic) dl->AddImage((ImTextureID)(intptr_t)pic, ImVec2(p.x + px(16), p.y + px(4)), ImVec2(p.x + px(118), p.y + px(106)));
@@ -1817,10 +1979,7 @@ static void text_mid(ImDrawList *dl, ImFont *f, float size, ImVec2 at, ImU32 col
 static bool player_card(const Player *p, const char *under, ImVec2 size, bool mark) {
     ImGui::PushID(p ? p->id.empty() ? "/first" : p->id.c_str() : "/add");
     ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y); bool pressed = nav_button("card", size);
-    static bool mouse = false; ImGuiIO &io = ImGui::GetIO();   // a pointer left lying on a card does not light it beside the one the controller is on
-    if (io.MouseDelta.x || io.MouseDelta.y) mouse = ImGui::GetFrameCount() > 5; 
-    for (ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, ImGuiKey_LeftArrow, ImGuiKey_RightArrow}) if (ImGui::IsKeyDown(k)) mouse = false;
-    bool hov = (mouse && ImGui::IsItemHovered()) || ImGui::IsItemFocused(); ImDrawList *dl = ImGui::GetWindowDrawList();
+    bool hov = lit(); ImDrawList *dl = ImGui::GetWindowDrawList();
     static std::map<ImGuiID, float> grow; float &t = grow[ImGui::GetItemID()]; t += ((hov ? 1.f : 0.f) - t) * std::min(1.f, ImGui::GetIO().DeltaTime * 14);   // eases in and out
     ImU32 col = p ? player_colour(p->colour) : C_ACCENT;
     ImU32 base = mix(C_CARD, C_CARD_HI, t); int v0 = dl->VtxBuffer.Size;
@@ -1829,6 +1988,7 @@ static bool player_card(const Player *p, const char *under, ImVec2 size, bool ma
         ImDrawVert &v = dl->VtxBuffer[i]; float k = std::clamp(1 - (v.pos.y - a.y) / size.y, 0.f, 1.f);
         v.col = (mix(base, col, k * (0.10f + 0.12f * t)) & 0x00FFFFFF) | (v.col & 0xFF000000);
     }
+    dl->AddRect(a, b, C_EDGE, px(24), 0, std::max(1.f, px(1.5f)));
     if (t > 0.02f) dl->AddRect(a, b, alpha(col, t), px(24), 0, px(4));
     float r = size.y * 0.235f * (1 + 0.06f * t); ImVec2 c(a.x + size.x / 2, a.y + size.y * 0.36f);
     if (p) {
@@ -1922,8 +2082,8 @@ static void screen_pictures() {
     auto tile = [&](const char *id, const std::function<void(ImVec2, float, bool)> &draw) {
         if (at % per) ImGui::SameLine(0, 0); else if (at) ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + gap);
         ImGui::SetCursorPosX(x0 + (at % per) * (cell + gap)); at++;
-        ImGui::PushID(id); ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + cell, a.y + cell); bool hit = nav_button("tile", ImVec2(cell, cell)), hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
-        dl->AddRectFilled(a, b, hov ? C_CARD_HI : C_CARD, px(20)); if (hov) dl->AddRect(a, b, col, px(20), 0, px(4));
+        ImGui::PushID(id); ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + cell, a.y + cell); bool hit = nav_button("tile", ImVec2(cell, cell)), hov = lit();
+        row_bg(dl, a, b, hov, 20);
         if (ImGui::IsItemVisible()) draw(ImVec2(a.x + cell / 2, a.y + cell / 2), cell * 0.40f, hov);
         focus_here(); ImGui::PopID(); return hit;
     };
@@ -2015,7 +2175,7 @@ static void screen_player_edit() {
     for (int i = 0; i < PLAYERS_MAX; i++) {
         if (i) ImGui::SameLine(0, 0);
         ImGui::PushID(i); ImVec2 q = ImGui::GetCursorScreenPos(); if (nav_button("colour", ImVec2(cell, cell))) g_pl_colour = i;
-        bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImVec2 m(q.x + cell / 2, q.y + cell / 2); float r = cell * 0.31f;
+        bool hov = lit(); ImVec2 m(q.x + cell / 2, q.y + cell / 2); float r = cell * 0.31f;
         dl->AddCircleFilled(m, r, player_colour(i), 48);
         if (i == g_pl_colour) { dl->AddLine(ImVec2(m.x - r * 0.42f, m.y + r * 0.02f), ImVec2(m.x - r * 0.1f, m.y + r * 0.36f), IM_COL32_WHITE, px(4)); dl->AddLine(ImVec2(m.x - r * 0.1f, m.y + r * 0.36f), ImVec2(m.x + r * 0.46f, m.y - r * 0.34f), IM_COL32_WHITE, px(4)); }
         if (hov) dl->AddCircle(m, r + px(7), C_TEXT, 48, px(3));
@@ -2055,6 +2215,8 @@ static void draw_message() {
     ImVec2 ds = ImGui::GetIO().DisplaySize; float w = std::min(ds.x - px(160), px(1100));
     ImGui::SetNextWindowSize(ImVec2(w, 0)); ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("msg", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        { ImDrawList *dl = ImGui::GetWindowDrawList(); ImVec2 a = ImGui::GetWindowPos(), b(a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight()); const float rd = ImGui::GetStyle().WindowRounding;
+          dl->PushClipRect(ImVec2(0, 0), ds, false); glow(dl, a, b, rd, C_ACCENT, px(60), 0.16f); ring(dl, a, b, rd, px(2), 0.8f); dl->PopClipRect(); }
         ImGui::PushFont(F_DISP, px(36)); ImGui::TextWrapped("%s", g_message_title.c_str()); ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, px(6)));
         ImGui::PushFont(F_REG, px(23)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM));
@@ -2189,6 +2351,7 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "player")) { auto v = players(); player_open(&v.back(), (int)v.size()); }
         if (sc && !strcmp(sc, "pictures")) { auto v = players(); go(Screen::Players); player_open(&v.back(), (int)v.size()); go(Screen::Pictures); }
         if (sc && !strcmp(sc, "photo") && getenv("PNL_DEMO_PHOTO")) { auto v = players(); player_open(&v.back(), (int)v.size()); go(Screen::Pictures); photo_open(getenv("PNL_DEMO_PHOTO")); }
+        if (sc && !strcmp(sc, "message")) confirm("Update Peanuts Native?", "Version 9.9.9 is available (you have " + P.version + ").\n\nIt downloads now and starts again when it is done.", "Update now", [] {});
         if (sc && !strcmp(sc, "miis")) go(Screen::Miis);
         if (sc && !strcmp(sc, "miiedit")) { g_miis = mii_load(); g_miis_loaded = true; if (g_miis.empty()) { g_miis.push_back(mii_default(0, "Christian")); g_miis.push_back(mii_random("Rex")); } g_mii_at = 0;
                                             mii_edit_open(0, g_miis[0]);
@@ -2244,6 +2407,10 @@ int main(int argc, char **argv) {
             apply_style();
         }
         ImGui_ImplSDLRenderer3_NewFrame(); ImGui_ImplSDL3_NewFrame(); ImGui::NewFrame();
+        if (io.MouseDelta.x || io.MouseDelta.y || io.MouseDown[0]) g_mouse = ImGui::GetFrameCount() > 5;   // a pointer left lying on a card does not light it beside the one the controller is on
+        for (ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown,
+                           ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow}) if (ImGui::IsKeyDown(k)) g_mouse = false;
+        { static bool first = true; Uint64 t0 = SDL_GetTicks(); sky_draw(); if (first && getenv("PNL_DEMO")) fprintf(stderr, "sky: %d ms\n", (int)(SDL_GetTicks() - t0)); first = false; }
         ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings);
         ImGui::PushFont(F_REG, px(26));

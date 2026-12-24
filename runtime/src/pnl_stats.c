@@ -203,8 +203,12 @@ static void sample_devices(void) {
 
 // ---- drawing (RGBA, opaque) ----
 typedef struct { float r, g, b, a; } col;
-static const col BG = {0, 0, 0, 1}, CARD = {.075f, .075f, .085f, 1}, LINE = {.2f, .2f, .22f, 1}, TXT = {1, 1, 1, 1}, DIM = {.55f, .55f, .58f, 1},
+static col BG = {0, 0, 0, 1}, CARD = {.075f, .075f, .085f, 1}, LINE = {.2f, .2f, .22f, 1}, TXT = {1, 1, 1, 1}, DIM = {.55f, .55f, .58f, 1},
                  GREEN = {.29f, .87f, .5f, 1}, ORANGE = {1, .62f, .2f, 1}, RED = {1, .33f, .33f, 1}, BLUE = {.4f, .65f, 1, 1};
+static void theme(void) {   // the launcher's Settings › Theme: violet cards on the same black
+    static int done; if (done) return; done = 1; const char *e = getenv("PNL_THEME"); if (!e || strcmp(e, "galaxy")) return;
+    CARD = (col){.088f, .070f, .170f, 1}; LINE = (col){.235f, .200f, .380f, 1}; DIM = (col){.655f, .635f, .775f, 1}; BLUE = (col){.655f, .545f, .98f, 1};
+}
 static inline void blend(uint32_t *d, col c, float cov) {
     float a = c.a * cov; if (a <= 0) return; if (a > 1) a = 1;
     uint32_t v = *d; float dr = (v & 255) / 255.f, dg = (v >> 8 & 255) / 255.f, db = (v >> 16 & 255) / 255.f;
@@ -304,7 +308,7 @@ static int target_fps(void) {
 }
 
 void pnl_stats_draw(uint32_t *px, int W, int H) {
-    double t = now_s();
+    double t = now_s(); theme();
     sample_frames(t);
     if (t - S.last_dev >= 1.0) { sample_gpu(t); sample_devices(); S.last_dev = t; }
     for (size_t i = 0, n = (size_t)W * H; i < n; i++) px[i] = 0xff000000u;
