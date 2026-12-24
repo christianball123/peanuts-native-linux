@@ -52,6 +52,9 @@ Peanuts Native offers to close it for you. The games are under Library → Non-S
 wins, each with its own on/off switch. Code mods (`exefs` `.ips` or `.pchtxt` patches, replaced modules, `exefs_patches`) are applied when the game is built,
 so adding, removing or switching one asks for a build. Cheats inside a mod are kept but not used yet.
 
+**Newer game updates:** the games list marks each Switch 1 game that has a newer update than yours, and the game's page says which one and whether Peanuts
+Native supports it. The versions are titledb's public list, read whole twice a day (Settings → *Updates*); your games are not sent anywhere.
+
 **Updates & DLC folder:** Settings → *Updates & DLC folder* points at a separate folder of updates and DLC (any depth); they are matched to the
 games in your games folder by title ID, and games found only there are not listed.
 

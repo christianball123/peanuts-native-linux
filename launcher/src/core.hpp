@@ -262,6 +262,17 @@ bool mod_remove(const std::string &tid, const std::string &name);
 void mod_enable(const std::string &tid, const std::string &name, bool on);
 std::string code_mods_key(const std::string &tid);   // what the enabled code mods are: part of a build's stamp, so changing them asks for a build
 // ---------- Game versions ----------
+// A newer update than the player's, from titledb's list (gameupd.cpp); Switch 1 games
+struct GameUpdate {
+    enum Fit { Unknown, Works, OlderWorks, NotYet } fit = Unknown;   // whether Peanuts Native supports it; OlderWorks: not this one, but `works`, newer than the player's too
+    bool any = false; uint32_t version = 0, works = 0; std::string date, name, works_name;
+    std::string label() const, text() const;
+};
+GameUpdate game_update(const Game &g);
+bool game_updates_check(std::string *why = nullptr);   // reads the list now (blocking)
+bool versions_parse(const std::string &json, std::map<std::string, std::pair<uint32_t, std::string>> &out);
+long long game_updates_checked();                       // when it was last read (0: never)
+void game_updates_watch();
 std::vector<uint32_t> versions_available(const Game &g);   // 0 for the base game, then the updates found
 
 // ---------- Updates (the port's GitHub releases) ----------

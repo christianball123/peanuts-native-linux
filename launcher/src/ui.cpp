@@ -515,6 +515,14 @@ static void online_icon(ImDrawList *dl, ImVec2 c, float r, RustendoState s) {   
     float d = r * 1.15f;
     dl->AddLine(ImVec2(c.x - d, c.y + d), ImVec2(c.x + d, c.y - d), C_CARD, t * 4); dl->AddLine(ImVec2(c.x - d, c.y + d), ImVec2(c.x + d, c.y - d), C_DIM, t * 1.4f);
 }
+// ---------- a newer update of the game (gameupd.cpp) ----------
+static bool upd_worth(const GameUpdate &u) { return u.any && u.fit != GameUpdate::NotYet; }
+static ImU32 upd_colour(const GameUpdate &u) { return upd_worth(u) ? C_ACCENT_SOFT : C_DIM; }
+static void upd_icon(ImDrawList *dl, ImVec2 c, float r, ImU32 col) {   // an arrow up, on a disc
+    float t = std::max(1.5f, r * 0.2f), h = r * 0.5f; dl->AddCircleFilled(c, r, alpha(C_BG, 0.86f), 32); dl->AddCircle(c, r, col, 32, std::max(1.f, r * 0.1f));
+    ImVec2 p[3] = {ImVec2(c.x - h * 0.85f, c.y - h * 0.1f), ImVec2(c.x, c.y - h), ImVec2(c.x + h * 0.85f, c.y - h * 0.1f)};
+    dl->AddPolyline(p, 3, col, 0, t); dl->AddLine(ImVec2(c.x, c.y - h * 0.9f), ImVec2(c.x, c.y + h), col, t);
+}
 static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float rounding) {
     SDL_Texture *t = texture(g.icon_path);
     if (t) dl->AddImageRounded((ImTextureID)(intptr_t)t, a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding);
@@ -609,7 +617,9 @@ static void screen_library() {
     }
     std::string selected;
     char sub[96]; auto games = LIB.snapshot(); int nsup = 0, nready = 0; for (auto &g : games) { if (g.cat) nsup++; if (!g.pack_dir.empty()) nready++; }
-    snprintf(sub, sizeof sub, "%d games · %d installed", (int)games.size(), nready); topbar(sub);
+    int nupd = 0; for (auto &g : games) if (upd_worth(game_update(g))) nupd++;
+    int sn = snprintf(sub, sizeof sub, "%d games · %d installed", (int)games.size(), nready); if (nupd) snprintf(sub + sn, sizeof sub - sn, " · %d update%s out", nupd, nupd == 1 ? "" : "s");
+    topbar(sub);
     ImDrawList *dl = ImGui::GetWindowDrawList(); ImVec2 ds = ImGui::GetIO().DisplaySize;
     if (LIB.scanning) {
         char s[96]; snprintf(s, sizeof s, "Looking through your games… %d / %d", LIB.scan_done.load(), LIB.scan_total.load());
@@ -677,6 +687,16 @@ static void screen_library() {
                   std::string t = os == RustendoState::No ? "Online doesn't work yet" : os == RustendoState::On ? "Online works" : os == RustendoState::SignIn ? "Online works: sign in" : os == RustendoState::Off ? "Online is off" : "Online needs another version";
                   ImVec2 ts = text_size(F_SEMI, 18, t.c_str()), q(b.x - px(10) - ts.x - px(24), art_end.y - px(42));
                   pill(gdl, q, t.c_str(), os == RustendoState::No ? C_TEXT : online_colour(os), alpha(C_BG, 0.86f));
+              } }
+            { GameUpdate u = game_update(g);   // a newer update: in words where it is of use here, else the arrow alone until the cursor comes
+              if (u.any) {
+                  ImU32 col = upd_colour(u); const char *t = upd_worth(u) ? "Update out" : "Update out · not supported yet"; ImVec2 at(art.x + px(10), art.y + px(10));
+                  if (upd_worth(u) || hov) {
+                      ImVec2 ts = text_size(F_SEMI, 18, t), q(at.x + ts.x + px(46), at.y + px(32));
+                      gdl->AddRectFilled(at, q, alpha(C_BG, 0.86f), px(100)); gdl->AddRect(at, q, alpha(col, 0.55f), px(100), 0, std::max(1.f, px(1.5f)));
+                      text_at(gdl, F_SEMI, 18, ImVec2(at.x + px(34), at.y + px(16) - ts.y / 2), col, t);
+                  }
+                  upd_icon(gdl, ImVec2(at.x + px(16), at.y + px(16)), px(upd_worth(u) || hov ? 11 : 13), col);
               } }
             if (ImGui::IsItemFocused()) selected = g.name;
             if (pressed) { g_sel_tid = g.tid; go(Screen::Game); g_focus_first = true; }
@@ -789,6 +809,8 @@ static void screen_game() {
     if (!g.is_nup) { for (auto &u : g.updates) files += ", " + version_label(g, u.version); if (!g.dlcs.empty()) files += ", " + std::to_string(g.dlcs.size()) + " DLC"; }
     info_row("Title ID", g.tid);
     info_row("Your files", files);
+    if (GameUpdate u = game_update(g); u.any) {
+        ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Newer update", "       " + u.text(), upd_colour(u)); upd_icon(ImGui::GetWindowDrawList(), ImVec2(p.x + px(270), p.y + px(13)), px(11), upd_colour(u)); }
     if (players().size() > 1) { Player who = player_now(); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Player", "       " + who.label());
         draw_player(ImGui::GetWindowDrawList(), ImVec2(p.x + px(272), p.y + px(14)), px(14), who); }
     { std::string t; RustendoState os = rustendo_state(g, &t); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Online", "       " + t, os == RustendoState::No ? C_DIM : online_colour(os));
@@ -1208,6 +1230,15 @@ static void screen_settings() {
     { int st = g_upd_state; std::string v; { std::lock_guard<std::mutex> l(g_upd_mu); v = st == 2 ? "Version " + g_upd.version + " is available (you have " + P.version + ")" : st == 3 ? "You have the newest version (" + P.version + ")" : st == 1 ? "Checking…" : st == 4 ? "Could not check: " + g_upd_why : "You have " + P.version; }
       if (st == 2) link_row("Update now", v, w, [] { update_offer(); });
       else link_row("Check for updates", v, w, [] { update_check_async(); }); }
+    if (toggle_row("Newer game updates", "Marks the Switch 1 games in your list that have a newer update than yours, and says whether Peanuts Native supports it. Reads titledb's public list twice a day; your own games are not sent anywhere", C.get("game_updates", "1") == "1", w))
+        C.set("game_updates", C.get("game_updates", "1") == "1" ? "0" : "1");
+    if (C.get("game_updates", "1") == "1") {
+        static std::atomic<int> chk{0};   // 1 reading, 2 could not
+        long long at = game_updates_checked(); std::string v = "Not checked yet"; int n = 0; for (auto &g : LIB.snapshot()) if (game_update(g).any) n++;
+        if (at) { long long m = std::max(0LL, ((long long)time(nullptr) - at) / 60); v = std::to_string(n) + " of your games have one · checked " + (m < 2 ? std::string("just now") : m < 120 ? std::to_string(m) + " minutes ago" : m < 2880 ? std::to_string(m / 60) + " hours ago" : std::to_string(m / 1440) + " days ago"); }
+        link_row("Check your games now", chk == 1 ? "Reading the list…" : (chk == 2 ? "The list could not be reached. " : "") + v, w, [] {
+            if (chk != 1) { chk = 1; std::thread([] { chk = game_updates_check() ? 0 : 2; }).detach(); } });
+    }
     if (big_button("Quit Peanuts Native", px(480))) request_quit();
     // One read-only navigation stop. Let ImGui scroll the whole text into
     // view without making the individual lines look or behave like buttons.
@@ -2325,7 +2356,7 @@ int main(int argc, char **argv) {
     else if (!keys_ok() || !is_dir(C.get("games_dir"))) go(Screen::Setup);
     else { go(Screen::Library); LIB.rescan(); }
     if (!g_launch_mode && C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
-    if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); logs_shrink_async(); }
+    if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); game_updates_watch(); logs_shrink_async(); }
     std::string why; if (!g_launch_mode && !tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
     // ---- screenshot hooks for the build machine's checks: PNL_SHOT=<file.bmp> after PNL_SHOT_FRAMES frames; PNL_DEMO=1 fills the library with sample games ----
     const char *shot = getenv("PNL_SHOT"); int shot_frames = getenv("PNL_SHOT_FRAMES") ? atoi(getenv("PNL_SHOT_FRAMES")) : 30, frame = 0;

@@ -113,11 +113,31 @@ static void test_pictures(const std::string &base) {   // after test_players: th
     b = picture_cut(b, 0, 0, 20, PICTURE_SIZE); check(b.w == 256 && b.rgba.size() == 256 * 256 * 4 && b.rgba[3] == 255, "cut");
     write_file(base + "/bad.png", "not a picture"); check(!photo_load(base + "/bad.png", b, why) && !why.empty() && !photo_load(base + "/none.png", b, why), "a broken photo is refused");
 }
+static void test_game_updates(const std::string &base) {   // gameupd.cpp: what the list says of a game, by what the player has and what Peanuts supports
+    std::map<std::string, std::pair<uint32_t, std::string>> m;
+    check(versions_parse("{\n \"0100000000000002\": {\"65536\": \"2020-01-01\", \"262144\": \"2026-12-21\", \"131072\": \"2021-01-01\"}, \"01000000000000ab\": {}, \"0100000000000003\": {\"0\": \"2020-01-01\"}}", m), "list not read");
+    check(m.size() == 2 && m["0100000000000002"].first == 262144 && m["0100000000000002"].second == "2026-12-21", "newest version of the list");
+    for (const char *bad : {"", "404: Not Found", "{", "{}", "[1]", "{\"0100000000000002\": {\"65536\": \"2020-01-01\"}", "{\"0100000000000002\": {\"65536\": \"20", "{\"a\": {\"b\": {\"c\": \"d\"}}}"}) check(!versions_parse(bad, m), "a broken list was taken");
+    P.cache = base + "/cache-upd"; mkdirs(P.cache);
+    write_file(P.cache + "/game-versions.json", "{\"0100000000000002\": {\"65536\": \"2020-01-01\", \"262144\": \"2026-12-21\"}, \"0400000000000002\": {\"65536\": \"2026-01-01\"}}");
+    CatalogEntry all{"0100000000000002", "T", {{"1.0", 0}, {"1.4", 262144}}}, some{"0100000000000002", "T", {{"1.0", 0}, {"1.2", 131072}}}, ahead{"0100000000000002", "T", {{"1.5", 327680}}}, own{"0100000000000002", "T", {{"v0", 0}}, false, true}, s2{"0400000000000002", "T", {{"1.1", 65536}}, false, false, true};
+    auto at = [](uint32_t v, const CatalogEntry *c) { Game g; g.tid = c ? c->tid : "0100000000000002"; g.version = v; g.cat = c; return game_update(g); };
+    auto u = at(65536, &all); check(u.any && u.fit == GameUpdate::Works && u.label() == "1.4" && u.date == "2026-12-21", "a supported update");
+    u = at(65536, &some); check(u.any && u.fit == GameUpdate::OlderWorks && u.version == 262144 && u.works_name == "1.2", "a supported one before the newest");
+    u = at(131072, &some); check(u.any && u.fit == GameUpdate::NotYet, "an update not supported yet");
+    u = at(262144, &ahead); check(u.any && u.version == 327680 && u.fit == GameUpdate::Works && u.date.empty(), "the catalog knows a newer one");
+    u = at(0, &own); check(u.any && u.fit == GameUpdate::Unknown && u.label() == "v262144", "an experimental profile");
+    u = at(0, nullptr); check(u.any && u.fit == GameUpdate::Unknown, "a game without a profile");
+    check(!at(262144, &all).any && !at(262144, nullptr).any && !at(0, &s2).any, "nothing newer");
+    Game g; g.tid = "0100000000000002"; g.version = 0; g.cat = &all; GameFile f; f.version = 262144; g.updates.push_back(f); check(!game_update(g).any, "the update is among the files, the build uses another");
+    g.updates.clear(); C.kv["game_updates"] = "0"; check(!game_update(g).any, "turned off"); C.kv.erase("game_updates"); check(game_update(g).any, "turned on again");
+}
+
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");
