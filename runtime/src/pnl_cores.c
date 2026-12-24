@@ -6,6 +6,8 @@
 //   - PNL_FAST_CORES=1: threads of the process that are busy (15 % of a core and more over a second), and not in the background (nice above 0), keep to the fast cores, as long as
 //     all of them together leave a quarter of those free; let go when that no longer holds, or after ten quiet seconds. The host's own threads that work for the frame count too
 //   - PNL_HOTSPOTS=1: 100 times a second of its CPU time, where a busy thread's code is (perf, this process alone, no signals): the places met most, every 30 s
+//   - what the system did with memory: pages swapped out and in, and reports of the GPU driver about a fault (/sys/class/devcoredump). Xenoverse 2's models burst for good in the
+//     moment a hand-over to the driver took 150 ms (logs 6e207900 and abbf3f52), in the second a page of the game's pool read back as zeros: the kernel moving graphics memory out?
 // SPDX-License-Identifier: GPL-3.0-or-later
 #define _GNU_SOURCE
 #include "pnl.h"
@@ -21,6 +23,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -154,6 +157,30 @@ static void say(uint64_t dt) {
     }
     memset(g_pc, 0, sizeof g_pc); g_pc_n = g_pc_lost = 0;
 }
+#ifndef CORES_VMSTAT
+#define CORES_VMSTAT "/proc/vmstat"
+#define CORES_DUMPS "/sys/class/devcoredump"
+#endif
+static void mem_watch(int say30) {   // once a second
+    static const char *const nm[4] = {"pswpout ", "pswpin ", "allocstall_normal ", "allocstall_movable "};
+    static uint64_t was[4], at30[4]; static int ready, lines, dumps; static char b[16384];
+    uint64_t v[4] = {0}; int fd = open(CORES_VMSTAT, O_RDONLY | O_CLOEXEC); if (fd < 0) return;
+    size_t n = 0; for (ssize_t k; n < sizeof b - 1 && (k = read(fd, b + n, sizeof b - 1 - n)) > 0;) n += (size_t)k;
+    close(fd); b[n] = 0;
+    for (int i = 0; i < 4; i++) for (char *p = b; (p = strstr(p, nm[i])); p++) if (p == b || p[-1] == '\n') { v[i] = strtoull(p + strlen(nm[i]), NULL, 10); break; }
+    int d = 0; DIR *dir = opendir(CORES_DUMPS); if (dir) { for (struct dirent *e; (e = readdir(dir));) d += !strncmp(e->d_name, "devcd", 5); closedir(dir); }
+    if (!ready) { struct utsname u; ready = 1; memcpy(was, v, sizeof v); memcpy(at30, v, sizeof v); dumps = d; if (!uname(&u)) SAY("kernel %s; %d driver fault reports from before", u.release, d); return; }
+    if (d > dumps) SAY("the driver made a fault report just now (%d in all): the GPU met an address it could not read, or hung", d);
+    dumps = d;
+    const uint64_t out = v[0] - was[0], in = v[1] - was[1], st = v[2] + v[3] - was[2] - was[3];
+    if ((out >= 4096 || in >= 4096 || st >= 8) && lines++ < 400) SAY("memory in the last second: %llu MiB swapped out, %llu MiB in, %llu threads made to wait for free memory", (unsigned long long)out >> 8, (unsigned long long)in >> 8, (unsigned long long)st);
+    memcpy(was, v, sizeof v);
+    if (say30) { if (v[0] != at30[0] || v[1] != at30[1]) SAY("memory in the last 30 s: %llu MiB swapped out, %llu MiB in", (unsigned long long)(v[0] - at30[0]) >> 8, (unsigned long long)(v[1] - at30[1]) >> 8); memcpy(at30, v, sizeof v); }
+}
+static void *mem_thread(void *arg) {   // on its own: the rest stops where all cores are alike
+    (void)arg; pthread_setname_np(pthread_self(), "pnl-mem"); for (unsigned t = 0;; t++) { mem_watch(t % 30 == 29); usleep(1000000); }
+    return NULL;
+}
 static void *cores_thread(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "pnl-cores"); setpriority(PRIO_PROCESS, (id_t)gettid(), 5);
     const char *e = getenv("PNL_FAST_CORES"); const int fast = e && atoi(e); e = getenv("PNL_HOTSPOTS"); g_hot_off = !(e && atoi(e));
@@ -178,4 +205,5 @@ static void *cores_thread(void *arg) {
     }
     return NULL;
 }
-void pnl_cores_begin(void) { const char *e = getenv("PNL_CORES_LOG"); if (e && !strcmp(e, "0")) return; pthread_t t; if (!pthread_create(&t, NULL, cores_thread, NULL)) pthread_detach(t); }
+void pnl_cores_begin(void) { const char *e = getenv("PNL_CORES_LOG"); if (e && !strcmp(e, "0")) return; pthread_t t; if (!pthread_create(&t, NULL, cores_thread, NULL)) pthread_detach(t);
+    if (!pthread_create(&t, NULL, mem_thread, NULL)) pthread_detach(t); }
