@@ -1170,6 +1170,8 @@ static void screen_settings() {
         int rc = run_capture({"pkexec", "env", std::string("PN_USER=") + (user ? user : ""), "sh", inst}, {}, out);
         if (rc == 0 && clocks_helper_installed() && gpu_memory_helper_installed()) message("All set up", "While a game runs, the CPU and GPU run at full speed and its graphics memory stays in place. Each has its own switch here.");
         else message("Set it up in a terminal", "Open a terminal (Konsole) in Desktop Mode and run:\n\n    sudo sh " + inst + "\n\nThen come back here." + (out.empty() ? "" : "\n\n" + trim(out))); });
+    if (toggle_row("Free memory for the game", "When memory runs low while you play, closes the web browser, Discord, Spotify, the performance overlay and a running build, so the game can go on", C.get("mem_rescue", "1") == "1", w))
+        C.set("mem_rescue", C.get("mem_rescue", "1") == "1" ? "0" : "1");
     if (toggle_row("Motion controls", "The controller's gyro, and the Thor's own motion sensor, for games that use it", C.on("gyro", true), w)) C.set("gyro", C.on("gyro", true) ? "0" : "1");
     if (toggle_row("Rumble", nullptr, C.on("rumble", true), w)) C.set("rumble", C.on("rumble", true) ? "0" : "1");
     if (toggle_row("Background shader builds", "Smoother start; a few effects may pop in late the first time", C.on("pso_async", true), w)) C.set("pso_async", C.on("pso_async", true) ? "0" : "1");

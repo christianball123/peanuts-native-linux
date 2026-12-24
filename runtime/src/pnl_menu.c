@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
@@ -524,6 +525,26 @@ int pnl_menu_input(int what) {
 }
 
 // The frame rate counter (top right), redrawn twice a second while it is on
+static void toast_draw(const char *t) {
+    float s = M.h / 1080.f; if (s < .5f) s = .5f;
+    float wide = text_w(&M.bold, 28 * s, t) + 60 * s; if (wide > M.w * .94f) { s *= M.w * .94f / wide; wide = text_w(&M.bold, 28 * s, t) + 60 * s; }
+    int w = (int)wide, h = (int)(64 * s); uint32_t *px = calloc((size_t)w * h, 4); if (!px) return;
+    col hi, on_; menu_accent(&hi, &on_);
+    rrect(px, w, h, 0, 0, w, h, 16 * s, (col){.06f, .06f, .08f, .88f}); text(px, w, h, &M.bold, 28 * s, 30 * s, h / 2 + 10 * s, t, hi);
+    nxhost_overlay_set(0, px, w, h, w * 4); free(px);
+}
+// The launcher's word to the player (PNL_NOTICE: a file it replaces with a new line, as when it made room in memory), 9 s long; behind the open menu it waits
+static void notice_toast(uint64_t now_ms) {
+    static const char *f; static int ready; static uint64_t last; static struct timespec seen; static ino_t ino;
+    if (!ready) { ready = 1; f = getenv("PNL_NOTICE"); }
+    if (!f || !*f || M.open || now_ms - last < 500) return;
+    last = now_ms;
+    if (M.toast == 2 && now_ms > M.toast_until) { M.toast = 0; nxhost_overlay_set(0, NULL, 0, 0, 0); }
+    struct stat st; if (stat(f, &st) || (st.st_ino == ino && st.st_mtim.tv_sec == seen.tv_sec && st.st_mtim.tv_nsec == seen.tv_nsec)) return;
+    ino = st.st_ino; seen = st.st_mtim;
+    char t[200] = ""; FILE *h = fopen(f, "re"); if (!h) return; if (!fgets(t, sizeof t, h)) t[0] = 0; fclose(h); t[strcspn(t, "\n")] = 0;
+    if (*t) { M.toast = 2; M.toast_until = now_ms + 9000; toast_draw(t); }
+}
 static void amiibo_toast(uint64_t now_ms) {
     // the game started looking for an amiibo: a note at the top for 5 s, once per search (the stand is in the in-game menu)
     if (!pnl_amiibo_enabled()) return;
@@ -531,19 +552,13 @@ static void amiibo_toast(uint64_t now_ms) {
     int sr = 0; pnl_amiibo_status(&sr, NULL, 0);
     if (sr && !M.searching && !M.open) {
         M.toast = 1; M.toast_until = now_ms + 5000;
-        float s = M.h / 1080.f; if (s < .5f) s = .5f;
-        const char *t = "The game is looking for an amiibo: Start + Select, then amiibo";
-        int w = (int)(text_w(&M.bold, 28 * s, t) + 60 * s), h = (int)(64 * s);
-        uint32_t *px = calloc((size_t)w * h, 4);
-        col hi, on_; menu_accent(&hi, &on_);
-        if (px) { rrect(px, w, h, 0, 0, w, h, 16 * s, (col){.06f, .06f, .08f, .88f}); text(px, w, h, &M.bold, 28 * s, 30 * s, h / 2 + 10 * s, t, hi);
-                  nxhost_overlay_set(0, px, w, h, w * 4); free(px); }
+        toast_draw("The game is looking for an amiibo: Start + Select, then amiibo");
     }
     M.searching = sr;
-    if (M.toast && !M.open && (now_ms > M.toast_until || !sr)) { M.toast = 0; nxhost_overlay_set(0, NULL, 0, 0, 0); }
+    if (M.toast == 1 && !M.open && (now_ms > M.toast_until || !sr)) { M.toast = 0; nxhost_overlay_set(0, NULL, 0, 0, 0); }
 }
 void pnl_menu_tick(uint64_t now_ms) {
-    if (M.ok) amiibo_toast(now_ms);
+    if (M.ok) { amiibo_toast(now_ms); notice_toast(now_ms); }
     if (!M.ok || !M.show_fps || now_ms - M.fps_t < 500) return;
     M.fps_t = now_ms;
     float v[3] = {0}; nxhost_fps(v, 3); int f = (int)(v[0] + .5f);

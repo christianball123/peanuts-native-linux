@@ -145,8 +145,10 @@ void Job::cancel() {
     cancelled = true; pid_t p = pid;
     if (p > 0) { kill(-p, SIGTERM); kill(p, SIGTERM); std::thread([p] { sleep(4); kill(-p, SIGKILL); kill(p, SIGKILL); }).detach(); }
 }
+static std::weak_ptr<Job> g_mem_job; static std::mutex g_mem_job_mu;   // the last game build started (mem_guard)
 std::shared_ptr<Job> start_job(const std::string &title, const std::string &log_path, std::vector<Step> steps) {
-    auto j = std::make_shared<Job>(); j->title = title; j->log_path = log_path; j->running = true; j->started = now_s();
+    auto j = std::make_shared<Job>(); if (title.rfind("Building ", 0) == 0 || title.rfind("Trying ", 0) == 0) { std::lock_guard<std::mutex> l(g_mem_job_mu); g_mem_job = j; }
+    j->title = title; j->log_path = log_path; j->running = true; j->started = now_s();
     std::thread([j, steps] {
         int rc = 0;
         for (auto &s : steps) { if (j->cancelled) { rc = 130; break; } rc = s(*j); if (rc) break; }
@@ -159,8 +161,11 @@ std::shared_ptr<Job> start_job(const std::string &title, const std::string &log_
 // Kirby's Return to Dream Land Deluxe, log fc37f958 (2026-12-23): the game started with about 1 GB less memory free than the runs before, all of it and all of the swap
 // went, and the whole handheld froze. So the log now says at the start what memory is free and which programs hold the most, and a game that is about to take the last
 // of it is ended while the system still answers
+#ifndef MEMINFO
+#define MEMINFO "/proc/meminfo"   // (a test gives its own)
+#endif
 static bool mem_free(long &avail, long &swap) {   // MiB
-    static char b[8192]; int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC); if (fd < 0) return false;
+    static char b[8192]; int fd = open(MEMINFO, O_RDONLY | O_CLOEXEC); if (fd < 0) return false;
     ssize_t n = read(fd, b, sizeof b - 1); close(fd); if (n <= 0) return false; b[n] = 0;
     const char *a = strstr(b, "MemAvailable:"), *s = strstr(b, "SwapFree:"); if (!a) return false;
     avail = strtol(a + 13, nullptr, 10) >> 10; swap = s ? strtol(s + 9, nullptr, 10) >> 10 : 0; return true;
@@ -185,18 +190,21 @@ static std::string mem_users(size_t most) {   // the programs that hold the most
         snprintf(t, sizeof t, " %.1f GB", v[i].second.first / 1048576.0); o += (i ? ", " : "") + v[i].first + t; if (v[i].second.second > 1) o += " (" + std::to_string(v[i].second.second) + ")"; }
     return o;
 }
+// Programs beside a game that can hold a lot of memory and that lose nothing much by closing (a browser opens its tabs again), by their names as /proc cuts them (15 letters);
+// first the program itself, after the first nullptr the names of its helpers
+struct Prog { const char *title; const char *names[16]; int own; };   // own: how many of the names are the program itself
+static const Prog PROGS[] = {
+    {"the web browser", {"firefox", "firefox-bin", "librewolf", "chrome", "chromium", "brave", "vivaldi-bin", "msedge", "opera", "zen", "Isolated Web Co", "Web Content", "WebExtensions", "Privileged Cont", nullptr}, 10},
+    {"Discord", {"vesktop.bin", "vesktop", "Discord", "discord", "legcord", nullptr}, 5},
+    {"Spotify", {"spotify", nullptr}, 1},
+    {"the performance overlay (MangoHud)", {"mangoapp", nullptr}, 1},
+};
 // Before a game starts: "" when there is memory enough, else which programs the player can close hold a lot of it. Splatoon Raiders, log db1d337b (2026-12-23): 3.8 GB free at the
 // start with a browser and Discord open beside it: a frame rate that swapping held down, and six minutes later nothing was left
 static std::string mem_warning(long avail_mb, bool s2, const std::function<long(const char *const *)> &held_kb) {
     if (avail_mb <= 0 || avail_mb >= (s2 ? 5500 : 3000)) return "";
-    struct Prog { const char *title; const char *names[10]; };   // the names as /proc cuts them (15 letters)
-    static const Prog progs[] = {
-        {"the web browser", {"firefox", "firefox-bin", "Isolated Web Co", "Web Content", "WebExtensions", "chrome", "chromium", "brave", "zen", nullptr}},
-        {"Discord", {"vesktop.bin", "vesktop", "Discord", "discord", "legcord", nullptr}},
-        {"the performance overlay (MangoHud)", {"mangoapp", nullptr}},
-    };
     std::string o; long sum = 0; bool overlay = false; char t[32];
-    for (auto &p : progs) {
+    for (auto &p : PROGS) {
         long kb = held_kb(p.names); if (kb < 300 << 10) continue;
         snprintf(t, sizeof t, ": %.1f GB", kb / 1048576.0); o += "    " + std::string(p.title) + t + "\n"; sum += kb; overlay |= !strcmp(p.names[0], "mangoapp");
     }
@@ -229,18 +237,73 @@ bool mem_gone(long avail, long swap) { return avail < 250 && avail + swap < 350;
 // Whether the system may move the GPU's own memory out to swap (the msm driver's enable_eviction): Asterwake's notes suspect it of pictures that come back broken once memory is short
 static std::string gpu_memory_status();   // (below)
 static std::string gpu_swap() { std::string v = gpu_memory_status(); return v.empty() ? "" : "; the GPU's memory can go to swap: " + v; }
+std::string notice_path() { return P.cache + "/game-notice"; }   // PNL_NOTICE: a line written here shows over the game (runtime/src/pnl_menu.c)
 static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8) + gpu_swap(); }
+// ---- when memory runs short in a game ----
+// First what runs beside the game gives way, so that the player's progress is not lost: the programs of PROGS are asked to close (SIGTERM, as their own Quit; never killed), then a
+// build this launcher runs is stopped, then the GPU's memory may go to swap after all, then the player is told to save. Should the last of the memory go at once, the game stands
+// still while that is done and goes on after. Only when nothing helps is it ended, before the whole system freezes. Settings › Free memory for the game (mem_rescue): off, nothing is closed
+static std::atomic<bool> g_mem_tight{false};   // no new shader builds beside the game just now
+static std::string proc_name(int pid, int *parent = nullptr) {
+    FILE *f = fopen(("/proc/" + std::to_string(pid) + "/status").c_str(), "re"); if (!f) return ""; char l[256]; std::string n;
+    while (fgets(l, sizeof l, f)) { if (!strncmp(l, "Name:", 5)) n = trim(l + 5); else if (!strncmp(l, "PPid:", 5)) { if (parent) *parent = atoi(l + 5); break; } }
+    fclose(f); return n;
+}
+static void set_oom(int pid, const char *v) { int fd = open(("/proc/" + std::to_string(pid) + "/oom_score_adj").c_str(), O_WRONLY | O_CLOEXEC); if (fd >= 0) { if (write(fd, v, strlen(v)) < 0) {} close(fd); } }
+static void each_of(const Prog &p, bool own_only, const std::function<void(int)> &f) {   // the player's processes of a program; own_only: the first of each, not those it started
+    auto has = [&](const std::string &n, int most) { for (int i = 0; i < most && p.names[i]; i++) if (n == p.names[i]) return true; return false; };
+    std::vector<int> v; DIR *d = opendir("/proc"); if (!d) return;
+    while (dirent *e = readdir(d)) {
+        int pid = atoi(e->d_name), up = 0; struct stat st; if (pid <= 1 || stat((std::string("/proc/") + e->d_name).c_str(), &st) || st.st_uid != getuid()) continue;
+        std::string n = proc_name(pid, &up); if (!has(n, own_only ? p.own : 16) || (own_only && up > 1 && has(proc_name(up), p.own))) continue;
+        v.push_back(pid);
+    }
+    closedir(d); for (int pid : v) f(pid);
+}
+static std::string close_beside() {   // asks them to close; which: "the web browser and Discord"
+    std::vector<std::string> t; if (C.get("mem_rescue", "1") != "1") return "";
+    for (auto &p : PROGS) { if (held_kb(p.names) < 200 << 10) continue; int n = 0; each_of(p, true, [&](int pid) { if (!kill(pid, SIGTERM)) n++; }); if (n) t.push_back(p.title); }
+    std::string o; for (size_t i = 0; i < t.size(); i++) o += (i ? i + 1 == t.size() ? " and " : ", " : "") + t[i]; return o;
+}
+static bool stop_build() {
+    if (C.get("mem_rescue", "1") != "1") return false; std::shared_ptr<Job> j; { std::lock_guard<std::mutex> l(g_mem_job_mu); j = g_mem_job.lock(); }
+    if (!j || !j->running || j->cancelled) return false; j->cancel(); return true;
+}
+static void notice(const std::string &t) { std::string p = notice_path(); write_file(p + ".new", t + "\n"); rename((p + ".new").c_str(), p.c_str()); }
+static void gpu_memory_give();   // (below)
 static void mem_guard(pid_t pid, const std::string &log) {
     { std::lock_guard<std::mutex> l(g_mem_mu); g_mem_note.clear(); }
-    g_mem_pid = pid;
-    { int fd = open(("/proc/" + std::to_string(pid) + "/oom_score_adj").c_str(), O_WRONLY | O_CLOEXEC); if (fd >= 0) { if (write(fd, "900", 3) < 0) {} close(fd); } }   // should the kernel have to end a program, the game, not the desktop
+    g_mem_pid = pid; g_mem_tight = false;
+    // should the kernel have to end a program: those beside the game first, then the game, not the desktop
+    set_oom(pid, "300"); if (C.get("mem_rescue", "1") == "1") for (auto &p : PROGS) each_of(p, false, [](int q) { set_oom(q, "1000"); });
     std::thread([pid, log] {
-        int low = 0; long a = 0, s = 0; double said = 0; const char *off = getenv("PNL_MEMORY_GUARD"); const bool on = !(off && !strcmp(off, "0"));
+        int low = 0, tight = 0, step = 0; long a = 0, s = 0; double said = 0, next = 0, paused = -1000, warned = -1000; const char *off = getenv("PNL_MEMORY_GUARD"); const bool on = !(off && !strcmp(off, "0"));
+        auto left = [&] { return std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free"; };
         while (g_mem_pid == pid) {
-            usleep(300000); if (!mem_free(a, s)) continue;
-            if (a + s < 900 && now_s() - said > 60) { said = now_s(); mem_log(log, "memory is low: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free"); }
+            usleep(300000); if (!mem_free(a, s)) continue; const double now = now_s();
+            if (a + s < 900 && now - said > 60) { said = now; mem_log(log, "memory is low: " + left()); }
+            if (!on || g_mem_pid != pid) continue;
+            tight = a + s < 1400 || a < 300 ? tight + 1 : 0; g_mem_tight = tight > 0;
+            if (a + s > 2200 && a > 700) step = 0;
+            if (tight >= 3 && now >= next && step < 3) {   // one thing at a time, and time for it to show
+                next = now + 6; std::string had = left();
+                if (step == 0) { step = 1; std::string who = close_beside(); if (!who.empty()) { mem_log(log, "memory is short (" + had + "): asked " + who + " to close"); notice("Memory ran low: closed " + who + " to keep the game running"); continue; } }
+                if (step == 1) { step = 2; if (stop_build()) { mem_log(log, "memory is short (" + had + "): stopped the build beside the game"); notice("Memory ran low: stopped the build to keep the game running"); continue; } }
+                if (step == 2) { step = 3; if (s > 200) { mem_log(log, "memory is short (" + had + "): the GPU's memory may go to swap from here on"); gpu_memory_give(); continue; } }
+            }
+            if (step == 3 && tight >= 3 && a + s < 900 && now >= next && now - warned > 120) { warned = now; mem_log(log, "told the player to save"); notice("Memory is almost full: save your game now"); }
             low = mem_gone(a, s) ? low + 1 : 0;
-            if (low < 2 || !on || g_mem_pid != pid) continue;
+            if (low < 2 || g_mem_pid != pid) continue;
+            if (now - paused > 60) {   // gone all at once: the game stands still while room is made
+                paused = now; kill(-pid, SIGSTOP); std::string who = close_beside(); const bool b = stop_build();
+                if (!who.empty() || b) {
+                    mem_log(log, "the memory is nearly gone (" + left() + "): the game waits while " + (who.empty() ? "" : who + (b ? " and " : "")) + (b ? "the build" : "") + " closes");
+                    while (g_mem_pid == pid && now_s() - now < 8 && (!mem_free(a, s) || a + s < 900 || a < 350)) usleep(200000);
+                }
+                kill(-pid, SIGCONT);
+                if (!mem_gone(a, s)) { char t[16]; snprintf(t, sizeof t, "%.1f", now_s() - now); mem_log(log, std::string("the game goes on after ") + t + " s: " + left()); notice("Memory ran out for a moment: closed " + (who.empty() ? "the build" : who) + ". Save your game soon"); low = 0; continue; }
+            }
+            if (g_mem_pid != pid) continue;
             std::string who = mem_users(6);   // read before the game ends, which is quick: a few hundred small files that are not on the disk
             { std::lock_guard<std::mutex> l(g_mem_mu); g_mem_note = who.empty() ? "?" : who; }
             kill(-pid, SIGKILL); kill(pid, SIGKILL);   // still this game: only play_poll, on another thread, reaps it, after which g_mem_pid is -1
@@ -1029,6 +1092,7 @@ static std::string gpu_memory_status() {
     std::string v = trim(read_file("/sys/module/msm/parameters/enable_eviction")); if (!v.empty()) return v;   // (root's alone on ArmadaOS: the helper reads it)
     v = gpu_memory("status"); return !v.empty() && (v.back() == 'Y' || v.back() == 'N') ? v.substr(v.size() - 1) : "";
 }
+static void gpu_memory_give() { std::thread([] { gpu_memory("free"); }).detach(); }
 static void gpu_memory_hold() { if (C.get("gpu_keep", "1") == "1") gpu_memory("hold"); }
 
 // ---------- play ----------
@@ -1063,7 +1127,7 @@ static void aw_layer_start(pid_t pid, const Game &g) {
         size_t last = (size_t)-1, ran_at = (size_t)-1; long todo_last = -1; bool more = false;
         while (kill(pid, 0) == 0) {
             size_t n = shader_files(root + "/req", ".ctl");
-            if (n && n == last && (n != ran_at || more)) {
+            if (n && n == last && (n != ran_at || more) && !g_mem_tight) {
                 std::string out; auto t0 = std::chrono::steady_clock::now();
                 int rc = run_capture(argv, env, out);
                 long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -1241,7 +1305,7 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     // the in-game menu (ci/aw/pnl_aw_menu.c): its title, its A / B by the layout, its highlight colour, as peanuts-run gets them
     env.push_back("PNL_TITLE=" + g.name); env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
-    env.push_back("PNL_THEME=" + ui_theme());
+    env.push_back("PNL_THEME=" + ui_theme()); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     log_path = P.logs + "/" + g.tid + "-" + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
@@ -1281,7 +1345,7 @@ static void live_shaders_start(pid_t pid, const Game &g, const std::string &dump
             if (DIR *d = opendir(dump.c_str())) { while (dirent *e = readdir(d)) { std::string n = e->d_name;
                 if (n.size() > 5 && n.compare(n.size() - 5, 5, ".code") == 0 && is_file(dump + "/" + n.substr(0, n.size() - 5) + ".ctl")) have.insert(n); } closedir(d); }
             bool fresh = false; for (auto &n : have) if (!done.count(n)) { fresh = true; break; }
-            if (fresh && have.size() == last) {   // new shaders, and none came since the last check: the game is past the place that wanted them
+            if (fresh && have.size() == last && !g_mem_tight) {   // new shaders, and none came since the last check: the game is past the place that wanted them
                 std::string out; auto t0 = std::chrono::steady_clock::now();
                 int rc = run_capture({"nice", "-n", "19", P.python, P.engine + "/pnl_tool.py", "live-shaders", dump, lib, live}, env, out);
                 long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -1488,7 +1552,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     env.push_back("PNL_BOTTOM_VIDEO=" + C.get("bottom_video", "wayland"));   // the bottom screen window: X11 or Wayland (Settings)
     env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
-    env.push_back("PNL_THEME=" + ui_theme());   // the in-game menu's highlight (Settings › Theme)
+    env.push_back("PNL_THEME=" + ui_theme()); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());   // the in-game menu's highlight (Settings › Theme)
     env.push_back("PNL_DISPLAY=" + C.game(g.tid, "display", "0"));
     env.push_back("PNL_WINDOWED=" + C.game(g.tid, "windowed", "0"));
     { std::string l = C.game(g.tid, "language", ""); if (l.empty()) l = system_lang_code();   // Game settings › Game language: the system's by default
