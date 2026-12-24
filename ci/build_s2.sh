@@ -136,6 +136,8 @@ python3 "$HERE/ci/aw/patch_companion.py" "$C"
 python3 "$HERE/ci/aw/patch_menu.py" "$C" "$HERE"
 # The stats page on the bottom screen for games with no companion, as on Peanuts (ci/aw/patch_stats.py: runtime/src/pnl_stats.c and ci/aw/pnl_aw_stats.c in linux/host)
 python3 "$HERE/ci/aw/patch_stats.py" "$C" "$HERE"
+# Star Fox's companion on the bottom screen (ci/aw/pnl_starfox.c)
+python3 "$HERE/ci/aw/patch_starfox.py" "$C" "$HERE"
 # Its shader step's workers as processes (ci/aw/patch_vkbuild.py): its own are sub-interpreters, which cannot start the translator program Linux has, so the step
 # ran on about one core (the launcher sets DMSH_VK_PROC_WORKERS=1). Left out, with a line, when the file is not the one the patch knows
 # A Switch 2 profile without shader tables (ci/s2_cherry.txt) takes the dump's, as Cherry Native's Prepare does (ci/aw/patch_adopt_tables.py)

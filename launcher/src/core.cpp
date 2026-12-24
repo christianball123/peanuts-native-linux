@@ -1164,6 +1164,9 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     { bool on = C.game(g.tid, "bottom_screen", "1") == "1"; std::string why;
       if (on && companion_install(g, &why)) { env.push_back("NX_COMPANION=" + g.build_dir + "/" + g.tid + "-work/peanuts/DualScreen-" + g.tid); env.push_back("NX_COMPANION_PANEL=auto"); 
           if (C.get("bottom_stats", "1") == "1") env.push_back("PNL_BOTTOM_STATS=1"); }   // (the stats page when it does not load)
+      else if (on && own_companion(g.tid)) {   // the port's own page (ci/aw/pnl_starfox.c); the stats page should it not start
+          mkdirs(P.data + "/companion-data"); env.push_back("PNL_COMPANION=starfox"); env.push_back("PNL_STARFOX_SAVE=" + P.data + "/companion-data/starfox.txt"); env.push_back("NX_COMPANION_PANEL=auto");
+          if (C.get("bottom_stats", "1") == "1") env.push_back("PNL_BOTTOM_STATS=1"); }
       else if (on && C.get("bottom_stats", "1") == "1") { env.push_back("PNL_BOTTOM_STATS=1"); env.push_back("NX_COMPANION_PANEL=auto"); }   // no companion: the stats page there, as on Peanuts (ci/aw/pnl_aw_stats.c)
       else { env.push_back("NX_COMPANION_PANEL=0"); if (on) fprintf(stderr, "[launcher] %s: no companion on Asterwake: %s\n", g.tid.c_str(), why.c_str()); } }
     // Shaders while it plays: the run-time layer (aw_layer_start builds what the host asks for), and the shaders it lacked saved for the next build (aw_dump_dir)
@@ -1603,6 +1606,7 @@ std::string companion_label(const Game &g) {
     if (!cs[i].fits) l += " (made for another update of the game)";
     return l;
 }
+bool own_companion(const std::string &tid) { return tid == "0400E88025B1A000"; }   // Star Fox
 bool companion_install(const Game &g, std::string *why) {
     std::string src = companion_source(g);
     if (src.empty()) { if (why) *why = "no companion package for this game"; return false; }

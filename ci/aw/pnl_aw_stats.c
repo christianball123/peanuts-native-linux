@@ -47,6 +47,33 @@ int pn_ft_read(float *out, int n) {   // the newest n frame times (ms), oldest f
 // ---- the page on the leased lower panel (as companion_panel.c puts a companion's page there) ----
 static void on_touch(const struct dsl_touch_point *p, void *data) { (void)data; if (p->down) pnl_stats_touch(); }   // a touch brings a dimmed page back
 
+// ---- Star Fox's own companion (PNL_COMPANION=starfox: ci/aw/pnl_starfox.c), in the stats page's place ----
+int pnl_starfox_init(void);
+int pnl_starfox_frame(uint32_t *px, int w, int h);
+void pnl_starfox_touch(int down, float x, float y);
+static int g_sf_w, g_sf_h, g_sf_rot;
+static void on_sf_touch(const struct dsl_touch_point *p, void *data) {
+    (void)data; float u, v; dsl_touch_to_upright(p, g_sf_rot, &u, &v);
+    pnl_starfox_touch(p->down, u * (float)g_sf_w, v * (float)g_sf_h);
+}
+static void *starfox_thread(void *arg) {
+    (void)arg;
+    pthread_setname_np(pthread_self(), "pnl-starfox");
+    for (int i = 0; i < 600; i++) { pthread_mutex_lock(&g_ft_mu); unsigned n = g_ft_n; pthread_mutex_unlock(&g_ft_mu); if (n >= 2) break; struct timespec s = {0, 100000000}; nanosleep(&s, NULL); }
+    const char *want = getenv("NX_COMPANION_PANEL");
+    if (!drmlease_open(want && *want ? want : "auto", &g_sf_w, &g_sf_h)) { fprintf(stderr, "[companion] Star Fox: no lower panel leased\n"); return NULL; }
+    g_sf_rot = drmlease_rotation();
+    uint32_t *pic = calloc((size_t)g_sf_w * g_sf_h, 4);
+    if (!pic) { drmlease_close(); return NULL; }
+    const char *touch = getenv("NX_COMPANION_TOUCH");
+    struct dsl_touch_thread *touches = dsl_touch_thread_start(touch && *touch ? touch : "bottom_touchscreen", on_sf_touch, NULL);
+    fprintf(stderr, "[companion] Star Fox: its companion is on the leased panel, %dx%d\n", g_sf_w, g_sf_h);
+    while (drmlease_alive()) { drmlease_present(pic, g_sf_w, pnl_starfox_frame(pic, g_sf_w, g_sf_h)); struct timespec s = {0, 16000000}; nanosleep(&s, NULL); }
+    if (touches) dsl_touch_thread_stop(touches);
+    drmlease_close(); free(pic);
+    return NULL;
+}
+
 static void *stats_thread(void *arg) {
     (void)arg;
     pthread_setname_np(pthread_self(), "pnl-stats");
@@ -78,7 +105,8 @@ static void *stats_thread(void *arg) {
 }
 
 void pnl_aw_stats_start(void) {
-    const char *on = getenv("PNL_BOTTOM_STATS"), *want = getenv("NX_COMPANION_PANEL");
+    const char *on = getenv("PNL_BOTTOM_STATS"), *want = getenv("NX_COMPANION_PANEL"), *own = getenv("PNL_COMPANION");
+    if (own && !strcmp(own, "starfox") && !(want && !strcmp(want, "0")) && pnl_starfox_init()) { pthread_t s; if (pthread_create(&s, NULL, starfox_thread, NULL) == 0) pthread_detach(s); return; }
     if (!on || atoi(on) != 1 || (want && !strcmp(want, "0"))) return;
     pthread_t t;
     if (pthread_create(&t, NULL, stats_thread, NULL) == 0) pthread_detach(t);

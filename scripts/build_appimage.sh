@@ -109,6 +109,7 @@ echo "$VER" > "$S/VERSION"
 cp "$INTER/Inter-Regular.ttf" "$INTER/Inter-SemiBold.ttf" "$INTER/InterDisplay-Bold.ttf" "$S/fonts/"
 cp "$INTER/LICENSE.txt" "$S/fonts/Inter-LICENSE.txt"
 cp "$B/fonts/standard.ttf" "$B/fonts/nintendo_ext.ttf" "$S/fonts/"
+mkdir -p "$S/fonts/starfox"; cp "$HERE/assets/starfox-fonts/"* "$S/fonts/starfox/"   # Star Fox's companion page (ci/aw/pnl_starfox.c)
 python3 "$HERE/builder/pnl_tool.py" catalog "$B/pn/peanuts/games.json" "$S/catalog.tsv"
 cp "$HERE/appimage/install-max-clocks.sh" "$S/"
 # the bottom screen's companion packages, one folder per title id

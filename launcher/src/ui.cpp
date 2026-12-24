@@ -610,7 +610,7 @@ static void screen_game() {
     if (g.cat) {
         info_row("Supported", g.supported_versions().empty() ? "base game" : "update " + g.supported_versions());
         info_row("Builds with", version_label(g, g.version) + (g.version_supported ? "" : "  (not a supported update: it may not work)"), g.version_supported ? C_TEXT : C_WARN);
-        { std::string lab = companion_label(g);
+        { std::string lab = companion_label(g); if (lab.empty() && own_companion(g.tid)) lab = "Star Fox companion";
           if (!lab.empty()) info_row("Bottom screen", C.game(g.tid, "bottom_screen", "1") == "1" ? lab : lab + " (off in Game settings)", C.game(g.tid, "bottom_screen", "1") == "1" ? C_OK : C_DIM);
           else if (g.cat->companion) info_row("Bottom screen", "Has an Eden Duo companion that is not bundled yet: import its .dsmod.zip in Game settings", C_DIM); }
         if (g.cat->unlisted) info_row("Profile", "New: Peanuts Native has a setup for this game but has not released it yet. It may not run right.", C_WARN);
@@ -1589,13 +1589,13 @@ static void screen_game_settings() {
     { std::string v = gv("crt", "0");
       if (choice_row("CRT filter", "An old TV's scanlines, a handheld's dots or an LCD's stripes over the picture", {{"0", "Off"}, {"1", "Scanlines"}, {"2", "CRT"}, {"3", "Curved CRT"}, {"4", "Dot matrix"}, {"5", "LCD3x"}}, v, w)) C.set(key("crt"), v); }
     if (toggle_row("Max clocks while playing", nullptr, gv("max_clocks", "1") == "1", w)) C.set(key("max_clocks"), gv("max_clocks", "1") == "1" ? "0" : "1");
-    { std::string lab = companion_label(g);
-      std::string d = lab.empty() ? (C.on("bottom_stats", true) ? "No companion yet (import one below): the bottom screen shows the stats page" : "No companion package for this game yet (import one below)") : lab + ", on the Thor's bottom screen";
+    { std::string lab = companion_label(g); bool own = lab.empty() && own_companion(g.tid);
+      std::string d = own ? "Star Fox companion: mission briefings, the Lylat map, medals, challenges and records, on the Thor's bottom screen" : lab.empty() ? (C.on("bottom_stats", true) ? "No companion yet (import one below): the bottom screen shows the stats page" : "No companion package for this game yet (import one below)") : lab + ", on the Thor's bottom screen";
       if (toggle_row("Bottom screen companion", d.c_str(), gv("bottom_screen", "1") == "1", w)) C.set(key("bottom_screen"), gv("bottom_screen", "1") == "1" ? "0" : "1");
-      if (gv("bottom_screen", "1") == "1" && toggle_row("Fast companion", "Reads the game's memory directly: a smooth bottom screen. Turn off if the game crashes only with it on", gv("companion_fast", "1") == "1", w)) C.set(key("companion_fast"), gv("companion_fast", "1") == "1" ? "0" : "1");
+      if (!own && gv("bottom_screen", "1") == "1" && toggle_row("Fast companion", "Reads the game's memory directly: a smooth bottom screen. Turn off if the game crashes only with it on", gv("companion_fast", "1") == "1", w)) C.set(key("companion_fast"), gv("companion_fast", "1") == "1" ? "0" : "1");
       // a companion made for another update of the game: off unless turned on (core.cpp play_start, PNL_COMPANION_ANY_BUILD)
       const char *wdef = lab.find("(made for another update") != std::string::npos ? "0" : "1";
-      if (gv("bottom_screen", "1") == "1" && toggle_row("Companion can change the game", wdef[0] == '0' ? "This companion was made for another update of the game: what it writes may land in the wrong place. Off unless you turn it on" : "Lets the companion write into the game (some hide the game's HUD). Turn off if a game crashes only with the companion on", gv("companion_writes", wdef) == "1", w)) C.set(key("companion_writes"), gv("companion_writes", wdef) == "1" ? "0" : "1");
+      if (!own && gv("bottom_screen", "1") == "1" && toggle_row("Companion can change the game", wdef[0] == '0' ? "This companion was made for another update of the game: what it writes may land in the wrong place. Off unless you turn it on" : "Lets the companion write into the game (some hide the game's HUD). Turn off if a game crashes only with the companion on", gv("companion_writes", wdef) == "1", w)) C.set(key("companion_writes"), gv("companion_writes", wdef) == "1" ? "0" : "1");
       std::string tid = g.tid;
       link_row("Import a companion package", "An Eden Duo .dsmod.zip (Android-only ones are converted). Tip: a .dsmod.zip put in your games folder imports itself", w, [tid] {
           browse("Choose a .dsmod.zip", home() + "/Downloads", false, {".zip"}, [tid](const std::string &p) {
