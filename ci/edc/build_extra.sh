@@ -1,6 +1,6 @@
 #!/bin/bash
 # Peanuts Native for Linux: the companions' reader modules that native/modules/CMakeLists.txt does not build (each has a script of its own, for Android), for
-# linux-aarch64: FINAL FANTASY I to V, Sea of Stars, Star Ocean The Second Story R (one freestanding source each: no C library) and Belmont's Curse (C++, lz4).
+# linux-aarch64: FINAL FANTASY I to V, Sea of Stars, Star Ocean The Second Story R (one freestanding source each: no C library), Belmont's Curse (C++, lz4) and this port's own for DRAGON BALL XENOVERSE 2.
 # Without them their packages were left out of the AppImage. The flags are those of tools/ffpr/build_all.py, tools/sea-of-stars/package.py, tools/so2r/build_module.sh
 # and native/modules/belmont_build.sh, less -Werror and with Android's
 # -fno-math-errno (sqrtf as an instruction: there is no C library to call). One that does not build is named and the others go on.
@@ -32,3 +32,9 @@ B=0100BA4026E94000; L=$E/.cache/cpm/lz4/v1.10.0/lib
   for f in $S "$E/externals/bc_decoder/bc_decoder.cpp"; do g++ -std=c++20 $F -pthread -I"$E/src" -I"$E/externals/bc_decoder" -I"$L" -c "$f" -o "$T/$(basename "$f" .cpp).b.o" & ps="$ps $!"; done
   for p in $ps; do wait $p; done
   g++ -shared -pthread "$T"/*.b.o "$T/lz4.o" -Wl,--no-undefined -Wl,--version-script="$T/exports" -o "$T/$B.so" ) >"$T/$B.log" 2>&1; done_ $B $?
+# DRAGON BALL XENOVERSE 2: this port's own companion (companions/Xenoverse2)
+XV=$(cd "$(dirname "$0")/../.." && pwd); X2=010078D000F88000
+( set -e; F="-std=c++20 -O2 -DNDEBUG -fPIC -fvisibility=hidden -pthread -ffile-prefix-map=$E=eden-duo -ffile-prefix-map=$XV=."
+  g++ $F -I"$E/src" -I"$E/externals/bc_decoder" -I"$XV/runtime/third_party" -c "$XV/companions/Xenoverse2/module/$X2.cpp" -o "$T/xv2.x.o" & a=$!
+  g++ $F -w -I"$E/externals/bc_decoder" -c "$E/externals/bc_decoder/bc_decoder.cpp" -o "$T/bcn.x.o"; wait $a
+  g++ -shared -pthread "$T"/*.x.o -Wl,--no-undefined -Wl,--version-script="$T/exports" -o "$T/$X2.so" ) >"$T/$X2.log" 2>&1; done_ $X2 $?

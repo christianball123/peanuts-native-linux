@@ -100,6 +100,10 @@ and *Keep for good* holds on to one. Going back to one backs up the save you hav
 
 **Make a kit to share:** on the page of a game built with *Try it anyway*: its settings and shader list as one small file in Downloads, for a friend who has the same game on Peanuts Native for Android (0.2.3 or newer). No part of the game is in it. The Android app asks before it uses a kit that is not signed, and fixes this port makes while a game runs are not part of it.
 
+**DRAGON BALL XENOVERSE 2** has a companion of this port's own (`companions/Xenoverse2`): your fighters with their skill sets, live health, ki and stamina in a
+fight, every Parallel Quest with its opponents, rewards and your rank, the roster, your masters and your items. Names and portraits are read from your own game files and the
+rest from your save, so nothing of the game comes with it and it does not depend on the game's version.
+
 **Companion updates:** Settings → *Companions* shows newer Eden Duo companions for your games and gets them, without a new AppImage. Game settings → *Companion versions* has older ones and what changed.
 
 **Buttons:** Game settings → *Change buttons* gives any button another job, for that game only. *Press by itself* there makes a button turbo (again and again while held) or keeps it pressed until

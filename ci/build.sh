@@ -170,6 +170,10 @@ CC=gcc CXX=g++ cmake -S "$W/edc/native/modules" -B "$W/dsm" -G Ninja -DCMAKE_BUI
 T=$(ninja -C "$W/dsm" -t targets all | grep -o "^dsmod-[a-z0-9-]*:" | sort -u | tr -d ':' | grep -v -- "-tool$\|-lib$" | tr '\n' ' ')
 ninja -C "$W/dsm" -k 0 $T || echo "(some companion modules did not build; their packages are left out)"
 bash "$HERE/ci/edc/build_extra.sh" "$W/edc" "$W/eden" "$W/dsm"   # the companions with build scripts of their own (FINAL FANTASY I to V, Sea of Stars, Star Ocean, Belmont's Curse)
+# this port's own companion for DRAGON BALL XENOVERSE 2 (left alone if the companions repository gets one of its own)
+if ! grep -rlqi '"title_id": *"\(0x\)\?010078D000F88000"' "$W/edc/packages" --include=manifest.json; then
+  mkdir -p "$W/edc/packages/Xenoverse2"; cp -r "$HERE/companions/Xenoverse2/dualscreen" "$W/edc/packages/Xenoverse2/"; mkdir -p "$W/edc/packages/Xenoverse2/dualscreen/fonts"; cp "$HERE"/assets/starfox-fonts/* "$W/edc/packages/Xenoverse2/dualscreen/fonts/"
+fi
 rm -rf "$W/companions"
 USER=x LOGNAME=x STRIP=strip python3 -I "$HERE/scripts/build_companions.py" "$W/edc" "$W/dsm" "$W/companions" | tee "$W/companions.txt"
 
