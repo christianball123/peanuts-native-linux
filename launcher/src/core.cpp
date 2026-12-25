@@ -784,8 +784,9 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
         std::string st = trim(read_file(g.build_dir + "/.pnl-built")), mk = code_mods_key(g.tid); if (size_t k = st.find(" kit:"); k != std::string::npos) st.resize(k);
         if (st == P.engine_version + " " + std::to_string(g.version) + (mk.empty() ? "" : " " + mk)) force = false;
     }
+    const bool drop_old = C.on("drop_old_nups", true);
     return start_job((experimental ? "Trying " : "Building ") + g.name, log, {
-        [g, force, experimental](Job &j) {
+        [g, force, experimental, drop_old](Job &j) {
             if (aw_mode(g)) {   // Asterwake's packer (scripts/pack_android.py, as its Linux linux-pack.sh runs it) from the game's .nup or dump folder
                 bool s2 = g.cat && g.cat->s2;
                 std::string why;
@@ -1074,6 +1075,14 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
             // the title's icon the builder writes beside the .nup
             std::string icon = P.cache + "/icons/" + g.tid + ".png";
             if (!is_file(icon)) { std::string o; run_capture({"sh", "-c", "for f in \"$1\"/*.png; do [ -f \"$f\" ] && cp \"$f\" \"$2\" && break; done", "sh", g.build_dir, icon}, {}, o); }
+            if (drop_old) {   // the game files of older builds (another update's, a cut-off import's), now that this one is whole
+                refresh_build(t); std::vector<std::string> used = {g.base, trim(read_file(g.build_dir + "/asterwake/.aw-src"))}, gone;
+                for (auto &u : g.updates) used.push_back(u.path); for (auto &d : g.dlcs) used.push_back(d);
+                if (uint64_t n = t.nup.empty() ? 0 : storage_drop_old_nups(g.build_dir, g.tid, t.nup, used, gone); !gone.empty()) {
+                    for (auto &f : gone) j.add_line("Deleted the old game file " + f);
+                    j.add_line(human_size(n) + " free again");
+                }
+            }
             j.set_phase("Ready to play"); j.progress = 1.f;
             return 0;
         }});

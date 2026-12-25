@@ -1328,6 +1328,8 @@ static void screen_settings() {
     link_row("Build folder", builds_root(), w, [] { browse("Choose where builds are kept", builds_root(), true, {}, [](const std::string &p) { C.set("builds_dir", p); LIB.rescan(); }); });
     if (toggle_row("Load NSP / XCI directly", "Keep original files and keys in place. Compressed games use a full .nup.", C.on("nsp_direct", false), w))
         C.set("nsp_direct", C.on("nsp_direct", false) ? "0" : "1");
+    if (toggle_row("Delete old game files after a build", "Once a new build is ready, the .nup an older one left goes. Your own dumps and saves stay.", C.on("drop_old_nups", true), w))
+        C.set("drop_old_nups", C.on("drop_old_nups", true) ? "0" : "1");
     link_row("Storage", "How much room each game's build takes, and what can be deleted", w, [] { storage_open(); });
     link_row("Build several games", queue_left() ? std::to_string(queue_left()) + " to go" : "One after another, for example overnight", w, [] { go(Screen::Queue); g_focus_first = true; });
     section("Play defaults");

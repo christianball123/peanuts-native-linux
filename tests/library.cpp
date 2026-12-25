@@ -172,6 +172,15 @@ static void test_shelf(const std::string &base) {   // shelf.cpp: play times, th
     const std::string bd = base + "/b2"; write_file(bd + "/" + a + "/x.bin", std::string(1 << 20, 'x')); write_file(bd + "/" + b + "/y.bin", "y"); write_file(bd + "/notes/keep.txt", "k"); write_file(P.data + "/saves/" + a + "/s", "save"); fs::create_directory_symlink(bd + "/notes", bd + "/" + c);
     StorageInfo si = storage_read(bd); check(si.builds.size() == 2 && si.builds[0].first == a && si.builds[0].second >= (1 << 20) && si.free > 0, "storage read");
     check(!storage_drop_build(bd, "notes", why) && !storage_drop_build(bd, "../b2", why) && !storage_drop_build(bd, c, why) && storage_drop_build(bd, a, why) && !is_dir(bd + "/" + a) && is_file(bd + "/" + b + "/y.bin") && is_file(bd + "/notes/keep.txt") && is_file(P.data + "/saves/" + a + "/s"), "storage delete");
+    {   // the .nup files older builds left
+        std::string d = base + "/oldnup"; mkdirs(d); auto f = [&](const std::string &n) { write_file(d + "/" + n, n); return d + "/" + n; }; std::vector<std::string> gone; const std::string t = "[" + a + "]";
+        std::string keep = f("G " + t + "[v3].nup"), o1 = f("G " + t + "[v2].nup"), o2 = f("G " + t + "[v3].nup.tmp"), aw = f("G " + t + "[v1].nup"), mine = f("G " + t + ".nup"), mine2 = f("My dump.nup"), other = f("X [" + b + "][v1].nup"), odd = f("G " + t + "[v2] copy.nup"), pic = f("G " + t + "[v3].png");
+        f("G " + t + "[v2].png"); f("G " + t + "[v2].nup.dlc.tsv"); std::string note = f("G " + t + "[v3].nup.dlc.tsv");
+        check(storage_drop_old_nups(d, a, d + "/none.nup", {}, gone) == 0 && gone.empty() && is_file(o1), "old nups: nothing without the new one");
+        storage_drop_old_nups(d, a, keep, {aw, ""}, gone);
+        check(gone.size() == 2 && !is_file(o1) && !is_file(o2) && !is_file(d + "/G " + t + "[v2].png") && !is_file(d + "/G " + t + "[v2].nup.dlc.tsv"), "old nups deleted");
+        for (auto &p : {keep, aw, mine, mine2, other, odd, pic, note}) check(is_file(p), "old nups: kept");
+    }
     struct timeval old[2] = {{1000, 0}, {1000, 0}}; utimes((P.logs + "/" + a + "-bottom.log").c_str(), old); check(storage_drop_logs() == 1 && log_newest(a) == P.logs + "/" + a + "-20260101-100000.log", "old logs");
     // the queue: one after another, a failure is skipped, and it ends
     g_queue_on = false; C.set("queue_awake", "0"); { std::lock_guard<std::mutex> l(LIB.mu); LIB.games = {shelf_game(a, "Alpha", &ce, GameState::Ready), shelf_game(b, "beta", &ce, GameState::NeedsBuild)}; }

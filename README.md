@@ -79,6 +79,8 @@ lowest frame rate with a graph, temperature and battery used. Pictures and figur
 **Save timeline:** on the same page. A copy of your save is kept each time the game saves (at most one in three minutes, and one when you quit), with a picture of that moment. The newest 10 stay,
 and *Keep for good* holds on to one. Going back to one backs up the save you have now first. It copies the game's own saves, so you start from that save, not from the exact moment. Off per game there.
 
+**Old game files go by themselves:** once a new build is ready, the .nup files older builds of that game left are deleted (Settings → *Delete old game files after a build* turns it off). Your own dumps and saves are never touched.
+
 **Build kits:** Settings → *Build kits* shows newer setups for your games, and games this version does not have yet, from the [peanuts-kits](https://github.com/davdxpx/peanuts-kits) project's signed list, and gets them without a new AppImage. A kit is used from the game's next build; *Use the built-in one* goes back. Kits that need a newer engine are marked.
 
 **Make a kit to share:** on the page of a game built with *Try it anyway*: its settings and shader list as one small file in Downloads, for a friend who has the same game on Peanuts Native for Android (0.2.3 or newer). No part of the game is in it. The Android app asks before it uses a kit that is not signed, and fixes this port makes while a game runs are not part of it.

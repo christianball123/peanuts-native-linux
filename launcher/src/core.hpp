@@ -386,6 +386,7 @@ struct StorageInfo { uint64_t free = 0, total = 0, logs = 0, captures = 0; int n
 uint64_t disk_use(const std::string &path);
 StorageInfo storage_read(const std::string &builds);
 bool storage_drop_build(const std::string &builds, const std::string &tid, std::string &why);
+uint64_t storage_drop_old_nups(const std::string &dir, const std::string &tid, const std::string &keep, const std::vector<std::string> &used, std::vector<std::string> &gone);
 int storage_drop_logs(); bool storage_drop_captures();
 void keep_awake(bool on);
 // ---------- Best settings per game (best.cpp, launcher/data/best.tsv) ----------

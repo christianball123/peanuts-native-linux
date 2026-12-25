@@ -293,6 +293,23 @@ bool storage_drop_build(const std::string &builds, const std::string &tid, std::
     if (run_capture({"rm", "-rf", "--one-file-system", "--", p}, {}, o) == 0 && !is_dir(p)) return true;
     why = trim(o); return false;
 }
+// The game files older builds of a game left in its build folder ("<name> [<title ID>][v<version>].nup", its icon and DLC note, a cut-off import's .nup.tmp), once a build
+// has made `keep`: deleted, what they took is returned. Only names the builder gives, only in that folder, never `keep`, nor a file in `used` (the player's own, Asterwake's)
+uint64_t storage_drop_old_nups(const std::string &dir, const std::string &tid, const std::string &keep, const std::vector<std::string> &used, std::vector<std::string> &gone) {
+    struct stat ks, st; uint64_t n = 0; if (!title_id(tid) || dirname_of(keep) != dir || lstat(keep.c_str(), &ks) || !S_ISREG(ks.st_mode) || !ks.st_size) return 0;
+    auto same = [&](const std::string &p, const struct stat &a) { struct stat b; return !p.empty() && stat(p.c_str(), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino; };
+    const std::string mark = "[" + tid + "][v";
+    for (auto &f : names_in(dir)) {
+        bool tmp = ends(f, ".nup.tmp"); if (!tmp && !ends(f, ".nup")) continue;
+        std::string stem = f.substr(0, f.size() - (tmp ? 8 : 4)); size_t k = stem.rfind(mark); if (k == std::string::npos) continue;
+        std::string v = stem.substr(k + mark.size()); if (v.size() < 2 || v.back() != ']' || v.find_first_not_of("0123456789") != v.size() - 1) continue;
+        std::string p = dir + "/" + f; if (p == keep || lstat(p.c_str(), &st) || !S_ISREG(st.st_mode) || same(keep, st)) continue;
+        if (std::any_of(used.begin(), used.end(), [&](const std::string &u) { return u == p || same(u, st); })) continue;
+        uint64_t b = (uint64_t)st.st_blocks * 512; if (unlink(p.c_str())) continue;
+        n += b; gone.push_back(f); if (!tmp && dir + "/" + stem + ".nup" != keep) { unlink((dir + "/" + stem + ".png").c_str()); unlink((p + ".dlc.tsv").c_str()); }
+    }
+    return n;
+}
 int storage_drop_logs() { int n = 0; for (auto &p : old_logs()) n += unlink(p.c_str()) == 0; return n; }
 bool storage_drop_captures() { std::string o; bool ok = true; for (auto &n : names_in(P.data + "/captures")) ok = run_capture({"rm", "-rf", "--one-file-system", "--", P.data + "/captures/" + n}, {}, o) == 0 && ok; return ok; }
 
