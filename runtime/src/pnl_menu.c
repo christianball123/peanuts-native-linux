@@ -36,7 +36,17 @@ extern atomic_int pnl_bottom_blank;     // pnl_companion.c: 1 = the bottom scree
 int pnl_companion_active(void);
 #include "pnl_amiibo.h"
 
-enum { IT_RESUME, IT_SHOT, IT_BOTTOM, IT_POWER, IT_CAP, IT_FPS, IT_MODE, IT_LOCAL, IT_CRT, IT_AMIIBO, IT_CHEATS, IT_CAPTURE, IT_QUIT, IT_N };
+enum { IT_RESUME, IT_SHOT, IT_BOTTOM, IT_POWER, IT_CAP, IT_SMOOTH, IT_FPS, IT_MODE, IT_LOCAL, IT_CRT, IT_AMIIBO, IT_CHEATS, IT_CAPTURE, IT_QUIT, IT_N };
+// Smooth motion: frames made between the game's own (ZeroFG; the host's vka_framegen.c), live
+__attribute__((weak)) void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct);
+__attribute__((weak)) void nxhost_framegen_backend_set(const char *name);
+__attribute__((weak)) int nxhost_framegen_status(char *buf, int n);   // 1 making frames, 2 on and waiting, -1 it cannot
+static int g_smooth = -1;   // 0 off, 2..4
+static int smooth_get(void) { if (g_smooth < 0) { const char *e = getenv("DM_LSFG"), *m = getenv("DM_LSFG_MULT"); int k = m ? atoi(m) : 2; g_smooth = e && *e == '1' ? k < 2 ? 2 : k > 4 ? 4 : k : 0; } return g_smooth; }
+static void smooth_step(int dir) {
+    int i = smooth_get() ? smooth_get() - 1 : 0; i = (i + dir + 4) % 4; g_smooth = i ? i + 1 : 0;
+    nxhost_framegen_set(g_smooth > 0, g_smooth ? g_smooth : 2, 0, 0); fprintf(stderr, "[peanuts-run] smooth motion: %d\n", g_smooth);
+}
 // Console mode, live: the host's operation mode (hle_oe.c dm_set_opmode: the game gets its operation mode notification, as when a Switch is docked or taken out)
 __attribute__((weak)) int dm_opmode(void);
 __attribute__((weak)) void dm_set_opmode(int m);
@@ -340,6 +350,7 @@ static int item_shown(int it) {
     if (it == IT_BOTTOM) return pnl_companion_active();
     if (it == IT_AMIIBO) return pnl_amiibo_enabled();
     if (it == IT_CRT) return dm_gfx_ctl_env != NULL;
+    if (it == IT_SMOOTH) return nxhost_framegen_set && nxhost_framegen_backend_set && nxhost_framegen_status;
     if (it == IT_CAPTURE) return pnl_capture_request && getenv("PNL_CAPTURE_MENU") && atoi(getenv("PNL_CAPTURE_MENU")) > 0;
     if (it == IT_MODE) return dm_opmode && dm_set_opmode;
     if (it == IT_LOCAL) return local_on();
@@ -398,12 +409,13 @@ void pnl_menu_redraw(void) {
     for (int r = 0; r < n; r++) {
         int it = items[r]; float ry = y + top + r * row; int on = M.sel == it;
         if (on) menu_sel(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
-        const char *label = it == IT_RESUME ? "Resume" : it == IT_SHOT ? "Take a screenshot" : it == IT_POWER ? "Power" : it == IT_CHEATS ? "Cheats" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
+        const char *label = it == IT_RESUME ? "Resume" : it == IT_SHOT ? "Take a screenshot" : it == IT_POWER ? "Power" : it == IT_CHEATS ? "Cheats" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_SMOOTH ? "Smooth motion" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
         char val[64] = "";
         if (it == IT_AMIIBO) { int sr = 0; char on[160] = ""; pnl_amiibo_status(&sr, on, sizeof on);
             if (*on) snprintf(val, sizeof val, "%.40s", on); else snprintf(val, sizeof val, "%s", sr ? "The game is looking" : "Choose one"); }
         if (it == IT_BOTTOM) snprintf(val, sizeof val, "%s", atomic_load(&pnl_bottom_blank) ? "Hidden" : "Shown");
         if (it == IT_CAP) { if (!M.rates) snprintf(val, sizeof val, "Not for this game"); else if (M.cap) snprintf(val, sizeof val, "%d fps", M.cap); else snprintf(val, sizeof val, "Game's own"); }
+        if (it == IT_SMOOTH) { int k = smooth_get(), st = nxhost_framegen_status(NULL, 0); if (!k) snprintf(val, sizeof val, "Off"); else snprintf(val, sizeof val, "%dx frames%s", k, st == -1 ? ", not possible here" : st == 2 ? ", waiting" : ""); }
         if (it == IT_FPS) snprintf(val, sizeof val, "%s", M.show_fps ? "On" : "Off");
         if (it == IT_CRT) snprintf(val, sizeof val, "%s", CRT_NAMES[crt_get()]);
         if (it == IT_MODE) snprintf(val, sizeof val, "%s", dm_opmode() == 0 ? "Handheld" : "Docked");
@@ -424,7 +436,7 @@ void pnl_menu_redraw(void) {
         float base = ry + row / 2 + 11 * s;
         text(px, W, H, &M.bold, 32 * s, x + 56 * s, base, label, tc);
         if (*val) {
-            int arrows = on && (it == IT_BOTTOM || it == IT_POWER || it == IT_FPS || it == IT_CRT || it == IT_MODE || (it == IT_CAP && M.rates));
+            int arrows = on && (it == IT_SMOOTH || it == IT_BOTTOM || it == IT_POWER || it == IT_FPS || it == IT_CRT || it == IT_MODE || (it == IT_CAP && M.rates));
             char v2[80]; snprintf(v2, sizeof v2, arrows ? "<  %s  >" : "%s", val);
             text(px, W, H, &M.reg, 30 * s, x + pw - 56 * s - text_w(&M.reg, 30 * s, v2), base, v2, vc);
         }
@@ -588,6 +600,7 @@ static int change(int dir) {
     switch (M.sel) {
     case IT_BOTTOM: atomic_store(&pnl_bottom_blank, !atomic_load(&pnl_bottom_blank)); return 1;
     case IT_CAP: cap_step(dir); return 1;
+    case IT_SMOOTH: smooth_step(dir); return 1;
     case IT_CRT: crt_step(dir); return 1;
     case IT_POWER: power_step(dir); return 1;
     case IT_FPS: M.show_fps = !M.show_fps; if (!M.show_fps) { nxhost_overlay_set(1, NULL, 0, 0, 0); M.fps_shown = -1; } return 1;
@@ -737,11 +750,11 @@ void pnl_menu_tick(uint64_t now_ms) {
     }
     if (!M.ok || !M.show_fps || now_ms - M.fps_t < 500) return;
     M.fps_t = now_ms;
-    float v[3] = {0}; nxhost_fps(v, 3); int f = (int)(v[0] + .5f);
-    if (f == M.fps_shown) return;
-    M.fps_shown = f;
+    float v[5] = {0}; nxhost_fps(v, 5); int f = (int)(v[0] + .5f), made = v[3] == 1.f ? (int)(v[1] + .5f) : 0, both = f + made * 1000;   // made: with Smooth motion's frames
+    if (both == M.fps_shown) return;
+    M.fps_shown = both;
     float s = M.h / 1080.f; if (s < .5f) s = .5f;
-    char t[32]; snprintf(t, sizeof t, "%d FPS", f);
+    char t[32]; if (made > f) snprintf(t, sizeof t, "%d > %d FPS", f, made); else snprintf(t, sizeof t, "%d FPS", f);
     int w = (int)(text_w(&M.bold, 30 * s, t) + 40 * s), h = (int)(52 * s);
     uint32_t *px = realloc(M.fpx, (size_t)w * h * 4); if (!px) return; M.fpx = px;
     memset(px, 0, (size_t)w * h * 4);

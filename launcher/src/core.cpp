@@ -1552,6 +1552,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
       env.push_back("DM_VK_NDSR=" + std::to_string(nd)); env.push_back("DM_VK_NDSR_SHARP=" + sh);
       env.push_back(std::string("DM_VK_FSR=") + (nd == 2 ? "1" : "0")); env.push_back("DM_VK_FSR_SHARP=" + sh);
       env.push_back(std::string("DM_VK_PRESENT_NEAREST=") + (nd == 3 ? "1" : "0")); env.push_back(std::string("DM_VK_PRESENT_SGSR=") + (nd == 4 ? "1" : "0")); }
+    // Smooth motion: ZeroFG makes frames between the game's own (off, 2, 3 or 4 times as many; also live in the in-game menu)
+    if (!aw) { std::string sm = C.game(g.tid, "smooth", "off"); bool on = sm == "2" || sm == "3" || sm == "4"; env.push_back("DM_FG_BACKEND=zerofg"); env.push_back(std::string("DM_LSFG=") + (on ? "1" : "0")); env.push_back("DM_LSFG_MULT=" + (on ? sm : std::string("2"))); }
     // the player's Miis (Settings › Miis): the games list them as the console's own
     if (is_file(mii_database_path())) env.push_back("DM_MII_DB=" + mii_database_path());
     // amiibo (the game's settings): Peanuts' stand takes the game's nfc and nfp; the in-game menu places one of the player's own

@@ -85,6 +85,18 @@ endif()
 set_source_files_properties(${HOST}/main.c PROPERTIES COMPILE_DEFINITIONS "main=dm_host_main")   # the program's main is peanuts-run's
 
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c ${GFX}/vk_android/lsfg/*.c)
+# ZeroFG (frame generation), from Peanuts Native 0.2.3's vendored copy (ci/build.sh puts it there), used under Apache-2.0; its shipped shaders
+if(EXISTS "${TP}/zerofg/CMakeLists.txt")
+  set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "" FORCE)
+  set(ZEROFG_VULKAN_HEADERS_DIR ${TP}/vulkan-headers/include CACHE PATH "" FORCE)
+  add_subdirectory(${TP}/zerofg ${CMAKE_CURRENT_BINARY_DIR}/zerofg EXCLUDE_FROM_ALL)
+  target_compile_options(zerofg PRIVATE -O2 -w -fvisibility=hidden -fPIC)
+  add_library(pnl_zerofg_c STATIC ${GFX}/vk_android/zerofg/zerofg_c.cc)
+  target_compile_options(pnl_zerofg_c PRIVATE -O2 -w -fvisibility=hidden -fPIC)
+  target_link_libraries(pnl_zerofg_c PUBLIC zerofg::zerofg)
+  target_include_directories(pnl_zerofg_c PRIVATE ${TP}/vulkan-headers/include)
+  set(PNL_ZEROFG pnl_zerofg_c)
+endif()
 file(GLOB VKA_C ${GFX}/vk_android/*.c)
 set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
 
@@ -121,7 +133,7 @@ add_library(nxhost STATIC ${HOST_C} ${GFX_C} ${ASM_OUT} ${PROFILE_DIR}/profile_r
 target_include_directories(nxhost BEFORE PRIVATE ${SHIM})
 target_include_directories(nxhost PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config
   ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${COOP_DIR} ${PNL_PREFIX}/include)
-target_compile_definitions(nxhost PRIVATE __ANDROID__=1 PEANUTS_LINUX=1 _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} NX_LSFG)
+target_compile_definitions(nxhost PRIVATE __ANDROID__=1 PEANUTS_LINUX=1 _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} NX_LSFG $<$<BOOL:${PNL_ZEROFG}>:NX_ZEROFG>)
 target_compile_options(nxhost PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden -fPIC -fno-strict-aliasing
   -Wno-unused-variable -Wno-unused-but-set-variable -Wno-stringop-truncation -Wno-format-truncation -Wno-misleading-indentation -Wno-maybe-uninitialized
   -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Wno-address-of-packed-member -Wno-array-bounds -Wno-stringop-overflow -Wno-dangling-pointer
@@ -169,7 +181,7 @@ target_include_directories(peanuts-run PRIVATE ${SHIM} ${PNL} ${HOST}/android ${
 target_compile_options(peanuts-run PRIVATE -O2 -g -Wall)
 set_target_properties(peanuts-run PROPERTIES LINKER_LANGUAGE CXX)
 target_link_directories(peanuts-run PRIVATE ${PNL_PREFIX}/lib)
-target_link_libraries(peanuts-run PRIVATE -Wl,--whole-archive nxhost -Wl,--no-whole-archive pn_mbedtls pnl_shim peanuts_rt vpx dav1d zstddec ${PNL_PREFIX}/lib/libavcodec.a ${PNL_PREFIX}/lib/libavutil.a SDL3
+target_link_libraries(peanuts-run PRIVATE -Wl,--whole-archive nxhost -Wl,--no-whole-archive ${PNL_ZEROFG} pn_mbedtls pnl_shim peanuts_rt vpx dav1d zstddec ${PNL_PREFIX}/lib/libavcodec.a ${PNL_PREFIX}/lib/libavutil.a SDL3
   ${PNL_PREFIX}/lib/libz.a m dl pthread)
 # Every exported entry point of the host stays (the generic host's weak symbols and tables are reached by name); the program's own libraries next to it
 target_link_options(peanuts-run PRIVATE -Wl,--no-undefined -Wl,-z,noexecstack -Wl,--build-id -Wl,-rpath,$ORIGIN/../lib -rdynamic)

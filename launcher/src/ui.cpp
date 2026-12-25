@@ -1942,6 +1942,8 @@ static void screen_game_settings() {
       if (choice_row("Upscaler", "How the picture is scaled up to the screen (and what replaces a game's own upscaler)", {{"sgsr", "SGSR 1"}, {"fsr", "FSR 1"}, {"bilinear", "Bilinear"}, {"nearest", "Nearest"}, {"native", "Game's own"}}, v, w)) C.set(key("upscaler"), v); }
     if (gv("upscaler", "sgsr") == "fsr") { std::string v = gv("upscaler_sharp", "0.25");
       if (choice_row("FSR sharpness", nullptr, {{"-1", "Off"}, {"1", "Softer"}, {"0.5", "Soft"}, {"0.25", "Default"}, {"0", "Max"}}, v, w)) C.set(key("upscaler_sharp"), v); }
+    if (!aw_mode(g)) { std::string v = gv("smooth", "off");
+      if (choice_row("Smooth motion", "Makes extra frames between the game's own: a 30 fps game moves like 60. Needs a steady game and some GPU power to spare; fast scenes can show small smears, and buttons answer slightly later. Also in the in-game menu", {{"off", "Off"}, {"2", "2x frames"}, {"3", "3x frames"}, {"4", "4x frames"}}, v, w)) C.set(key("smooth"), v); }
     { std::string v = gv("console_mode", "auto"); if (choice_row("Console mode", "Docked games render at a higher resolution; handheld runs lighter", {{"auto", "Game default"}, {"handheld", "Handheld"}, {"docked", "Docked"}}, v, w)) C.set(key("console_mode"), v); }
     if (aw_mode(g)) if (auto rs = aw_resolutions(g.tid); !rs.empty()) {
         std::vector<std::pair<std::string, std::string>> o = {{"", "Auto"}};

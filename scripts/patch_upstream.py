@@ -1432,6 +1432,11 @@ DIFFS = [   # (diff, the file it changes, a text only the patched file has)
     # S2Arm (github.com/jhaizhou-ops/S2Arm): the shader translator's PRMT, IADD.PO, a branch kept where its target tells the two ways apart, a 2D texture's depth, addresses
     # with a negative offset; and Diablo III's job ring barriers (a worker ran a job of 1024 places ago after about an hour and a half)
     ('s2arm_shader_fixes.diff', 'dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs', 'HasPhiConflict'),
+    # Peanuts Native 0.2.3 (v0.2.3-1, 4d7476d6, MIT), what the diff above did not have yet. Smooth motion: frame generation with a choice of generator, ZeroFG among them (the port
+    # adds its pacing without display timing; ZeroFG itself is put in place by ci/build.sh). A BindProgram record is 16 bytes again (Dragon Quest XI S ran out of command memory),
+    # empty GPU waits no longer drop later events, limits on what a companion package can make the program allocate, a failed load plan is undone, more system calls answered.
+    # Last, as it was made against the tree with every change above in it
+    ('peanuts_023.diff', 'dm/gfx/vk_android/vka_framegen.c', 'vka_fg_backend_switch'),
 ]
 def lz5_worker(root):
     # DRAGON QUEST XI S's paks are LZ5-compressed: upstream decodes them with the game's own code, which the PC builder cannot run, and the open-source worker reads Oodle only

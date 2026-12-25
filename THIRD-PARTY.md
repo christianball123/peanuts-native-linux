@@ -13,6 +13,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | Shader translator fixes and Diablo III's job ring barriers (patches/s2arm_shader_fixes.diff, ci/aw/s2arm_xlate.diff), changed for Peanuts Native and Asterwake, from S2Arm | github.com/jhaizhou-ops/S2Arm | translator parts MIT (Copyright (c) Ryujinx Team and Contributors) with S2Arm's changes, the rest Apache-2.0, Copyright 2026 S2Arm contributors |
 | Eden Duo companion packages and their reader modules (usr/share/peanuts-native/companions) | github.com/igawa6/eden-duo-companions | GPL-3.0 |
 | Online rooms' co-op module (runtime/online: peer connections, encryption, resume), by davdxpx, from the branch online/rooms-client (a230ee1f) | github.com/igawa6/peanuts-native | GPL-3.0-or-later; parts MIT (runtime/online/coop/LICENSE) |
+| ZeroFG 1.3.0 (Smooth motion), unchanged, as Peanuts Native 0.2.3 vendors it (third_party/zerofg) | github.com/ZeroFGLabs/ZeroFG | Apache-2.0 (or GPL-2.0-or-later; used under Apache-2.0) |
 | Mbed TLS (online play: dm/peanuts/third_party/mbedtls) | github.com/Mbed-TLS/mbedtls | Apache-2.0 or GPL-2.0-or-later |
 | SDL 3 | libsdl.org | zlib |
 | Dear ImGui | github.com/ocornut/imgui | MIT |
@@ -26,6 +27,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | SPIRV-Tools | conda-forge spirv-tools | Apache-2.0 |
 | Star Fox's companion page (ci/aw/pnl_starfox.c, pnl_starfox_goals.h, game_area.h): rules, texts, layout and level log from Alpine 2.0.744 | github.com/AlpineBuilds/alpine-releases | MIT, Copyright (c) 2026 seedds, Swap2-Native contributors |
 | The versions of Switch games (versions.json), fetched by the launcher; none of it is part of this repository or the AppImage | github.com/borntohonk/titledb, else github.com/blawar/titledb | see those repositories |
+| Cheats (a game's page), fetched from the collection when the player asks for them; none is part of this repository or the AppImage | github.com/HamletDuFromage/switch-cheats-db, from GBAtemp and NX-60FPS-RES-GFX-Cheats | no license named; their authors' |
 | 60 fps patches (Game settings), fetched from the collection when the player turns one on; none is part of this repository or the AppImage | github.com/masagrator/FPSLocker-Warehouse | no license named; its authors' |
 | Exo 2, Barlow Semi Condensed (Star Fox's companion page: assets/starfox-fonts) | github.com/googlefonts/Exo-2.0, github.com/jpt/barlow | SIL OFL 1.1 (assets/starfox-fonts/OFL.txt) |
 | Inter (launcher font) | rsms.me/inter | SIL OFL 1.1 |

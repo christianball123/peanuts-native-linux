@@ -35,6 +35,10 @@ git clone -q --filter=blob:none https://github.com/igawa6/peanuts-native.git "$W
 ( cd "$W/pn" && git checkout -q "${UPSTREAM_REF:-$(grep -v '^#' "$HERE/ci/upstream.txt" | head -1)}" )
 UP=$(cd "$W/pn" && git rev-parse HEAD); UP_DATE=$(cd "$W/pn" && git log -1 --format=%cs); PNV=$(cat "$W/pn/peanuts/VERSION")
 echo "Peanuts Native $PNV, $UP ($UP_DATE)"
+# The frame generator of Peanuts Native 0.2.3 (ZeroFG 1.3.0, Apache-2.0), at the places of the tree the port is made from (ci/upstream.txt)
+UP23=4d7476d6c11520dec4135185641bf3e88343b894
+( cd "$W/pn" && rm -rf .zfg && mkdir .zfg && git archive "$UP23" third_party/zerofg engine/gfx/vk_android/zerofg | tar x -C .zfg \
+  && rm -rf dm/third_party/zerofg dm/gfx/vk_android/zerofg && mv .zfg/third_party/zerofg dm/third_party/zerofg && mv .zfg/engine/gfx/vk_android/zerofg dm/gfx/vk_android/zerofg && rm -rf .zfg )
 python3 "$HERE/scripts/patch_upstream.py" "$W/pn"
 
 say "the shader translator again, from the port's edits of its source (scripts/patch_upstream.py ryu_fmz)"

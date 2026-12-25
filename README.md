@@ -119,6 +119,9 @@ a game starts, also from Steam (it can be turned off). To tie a Steam shortcut t
 player's saves are moved to `…/profiles/removed`, not deleted. A player's picture can be a photo (JPG, PNG, BMP or GIF),
 one of the Switch's own profile pictures (read from the firmware added in Settings) or their initial; games that show the user's picture are given it.
 
+**Smooth motion:** per game (and live in the in-game menu), ZeroFG makes 1, 2 or 3 frames between the game's own, so a 30 fps game moves like 60. It never goes past the
+screen's refresh rate, needs a steady game and some GPU power to spare, and fast scenes can show small smears. The frame rate counter then shows both numbers.
+
 **Upscaler:** per game, SGSR 1 (the default, as in the Android app), FSR 1 (with its sharpness), bilinear, nearest or the game's own.
 
 **Updates:** when Peanuts Native (igawa6/peanuts-native), the Eden Duo companions or this port change, GitHub Actions builds a new
