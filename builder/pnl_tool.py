@@ -26,6 +26,8 @@
       An IPSwitch text patch (yuzu / Eden: exefs/*.pchtxt) as the IPS32 file Atmosphère and the builder read: <out folder>/<its @nsobid>.ips, from its
       @enabled blocks (offsets plus @flag offset_shift; values as the bytes written, or "text"). Prints "ips=<path> records=<n>".
   pnl_tool.py import-dsmod <file.dsmod.zip> <companions folder>
+  pnl_tool.py companions-list <table to write>
+  pnl_tool.py companion-get <title id> <address> <sha256 or ""> <companions folder>
       An Eden Duo companion package, checked and unpacked into <companions folder>/<title id>/. Prints "title_id=<id>" and "name=<text>".
       A package whose module is built only for Android (android-arm64-v8a) gets a linux-aarch64 copy that runs on libpnl_bionic.so ("converted=...").
   pnl_tool.py new-profile <game .nup> <title id> <profiles folder> [name]
@@ -859,7 +861,62 @@ def convert_android_module(pkg_dir, man, tid):
     return True
 
 
-def import_dsmod(zpath, dest_root):
+COMPANIONS_API = 'https://api.github.com/repos/igawa6/eden-duo-companions/releases'
+COMPANION_RUNTIME = 25   # dm/peanuts/rt/mods/mod_runtime.h DualScreenRuntimeVersion (scripts/build_companions.py has the same)
+
+
+def version_key(v):
+    import re
+    return tuple(int(x) for x in re.findall(r'\d+', v)[:6])
+
+
+def companions_list(out, source=None):
+    """Every companion the Eden Duo companions' releases have, into a table: title ID, package, version, day, bytes, sha256, address, what changed. Prints state=ok or error"""
+    import json, re, subprocess, tempfile
+    base, rows, seen = source or COMPANIONS_API, [], set()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for page in range(1, 21):
+                f = Path(tmp) / 'page'; url = f'{base}/{page}.json' if base.startswith('file:') else f'{base}?per_page=100&page={page}'
+                r = subprocess.run(['curl', '-fsSL', '--proto', '=file' if base.startswith('file:') else '=https', '--connect-timeout', '15', '--max-time', '90', '--max-filesize', '60000000',
+                                    '-H', 'Accept: application/vnd.github+json', '-o', str(f), url], capture_output=True, text=True)
+                if r.returncode: raise OSError(('GitHub answers only so many questions an hour: try again later. ' if ' 403' in r.stderr or ' 429' in r.stderr else '') + r.stderr.strip()[:200])
+                rel = json.loads(f.read_text(encoding='utf-8'))
+                if not isinstance(rel, list): raise ValueError('not a list of releases')
+                for x in rel:
+                    if x.get('draft') or x.get('prerelease'): continue
+                    for a in x.get('assets') or []:
+                        m = re.fullmatch(r'([0-9A-Fa-f]{16})-([A-Za-z0-9]+)-(\d[0-9A-Za-z.\-]{0,31})\.dsmod\.zip', str(a.get('name')))
+                        d = re.fullmatch(r'sha256:([0-9A-Fa-f]{64})', str(a.get('digest'))); url = str(a.get('browser_download_url'))
+                        if not m or not url.startswith(('https://github.com/igawa6/eden-duo-companions/', 'file:' if base.startswith('file:') else 'https://github.com/igawa6/eden-duo-companions/')) or re.search(r'\s', url): continue
+                        k = (m[1].upper(), m[2], m[3])
+                        if k in seen: continue
+                        seen.add(k); note = ' '.join(re.sub(r'[*`#>]|\[([^\]]*)\]\([^)]*\)', lambda q: q[1] or '', str(x.get('body') or '')).split())
+                        rows.append(k + (str(x.get('published_at') or '')[:10], str(int(a.get('size') or 0)), d[1].lower() if d else '', url, note[:400]))
+                if len(rel) < 100: break
+        if not rows: raise ValueError('the list is empty')
+    except (OSError, ValueError, AttributeError) as e: print(f'state=error\nwhy={e}'.replace('\r', ' ')); return
+    rows.sort(key=lambda r: (r[0], r[1], version_key(r[2])), reverse=True)
+    f = Path(out); f.parent.mkdir(parents=True, exist_ok=True); t = f.with_name(f.name + '.new'); t.write_text(''.join('\t'.join(r) + '\n' for r in rows), encoding='utf-8'); os.replace(t, f)
+    print(f'state=ok\ncount={len(rows)}')
+
+
+def companion_get(tid, url, sha, dest_root):
+    """One of those, checked against its published sha256 and put into <dest_root>/<title ID> as an imported one is"""
+    import hashlib, subprocess, tempfile
+    dest_root = Path(dest_root); dest_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(dest_root), prefix='.get-') as tmp:
+        f = Path(tmp) / 'companion.dsmod.zip'
+        r = subprocess.run(['curl', '-fsSL', '--proto', '=file' if url.startswith('file:') else '=https', '--retry', '2', '--connect-timeout', '15', '--max-time', '900', '--max-filesize', '1000000000', '-o', str(f), url], capture_output=True, text=True)
+        if r.returncode or not f.is_file(): fail('it could not be downloaded: ' + r.stderr.strip()[:200])
+        h = hashlib.sha256()
+        with f.open('rb') as z:
+            for b in iter(lambda: z.read(1 << 20), b''): h.update(b)
+        if sha and h.hexdigest() != sha.lower(): fail('the download is damaged (its checksum is not the published one): try again')
+        import_dsmod(f, dest_root, tid)
+
+
+def import_dsmod(zpath, dest_root, want=None):
     import re, shutil, zipfile
     dest_root = Path(dest_root)
     with zipfile.ZipFile(zpath) as z:
@@ -880,6 +937,9 @@ def import_dsmod(zpath, dest_root):
         if not re.fullmatch(r'[0-9A-F]{16}', tid): fail('the package has no valid title ID')
         man = json.loads(z.read('dualscreen/manifest.json').decode('utf-8'))
         if str(man.get('title_id', tid)).upper() != tid: fail('the package and its manifest name different games')
+        if want and tid != want.upper(): fail(f'this companion is for another game ({tid})')
+        need = max(int(x.get('min_runtime') or 0) for x in (pj, man))
+        if need > COMPANION_RUNTIME: fail(f'needs-newer-app: this companion needs a newer Peanuts Native (companion runtime {need}, this one has {COMPANION_RUNTIME})')
         libs = (man.get('module') or {}).get('libraries', {})
         convert = bool(man.get('module')) and 'linux-aarch64' not in libs
         if convert and 'android-arm64-v8a' not in libs:
@@ -956,6 +1016,7 @@ def _unpacked(src, tmp):
     while True:
         kids = [k for k in src.iterdir() if k.name not in ('__MACOSX', '.DS_Store')]
         dirs = [k for k in kids if k.is_dir()]
+        if len(kids) == 1 and dirs and dirs[0].name == 'main': return src   # a backup made here (_layout): its save may be a single folder itself
         if len(kids) == 1 and dirs and not dirs[0].name.endswith('_device'): src = dirs[0]; continue
         return src
 
@@ -1296,6 +1357,8 @@ def main():
     if len(a) == 5 and a[0] == 'aw-profile': return aw_profile(*a[1:])
     if len(a) == 3 and a[0] == 'catalog': return catalog(a[1], a[2])
     if len(a) == 3 and a[0] == 'import-dsmod': return import_dsmod(a[1], a[2])
+    if len(a) in (2, 3) and a[0] == 'companions-list': return companions_list(*a[1:])
+    if len(a) == 5 and a[0] == 'companion-get': return companion_get(*a[1:])
     if len(a) == 4 and a[0] == 'extract': return extract(a[1], a[2], a[3])
     if len(a) == 3 and a[0] == 'pchtxt': return pchtxt(a[1], a[2])
     if len(a) == 2 and a[0] == 'saves-emu': return saves_emu(a[1])

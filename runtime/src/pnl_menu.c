@@ -336,6 +336,7 @@ static void shot_take(void) {
     for (int i = 2; i < 100 && access(M.shot, F_OK) == 0; i++) snprintf(M.shot, sizeof M.shot, "%s/%s-%d.png", d, st, i);
     M.shot_until = mono_ms() + 6000; dm_gfx_shot_at(0, M.shot);
 }
+int pnl_menu_shot_busy(void) { return M.shot[0] != 0; }
 static int png_whole(const char *p) {   // its last chunk is written
     unsigned char b[12]; FILE *f = fopen(p, "rbe"); if (!f) return 0;
     int ok = fseek(f, -12, SEEK_END) == 0 && fread(b, 1, 12, f) == 12 && !memcmp(b + 4, "IEND", 4); fclose(f); return ok;

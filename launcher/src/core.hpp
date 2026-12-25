@@ -200,8 +200,20 @@ void clocks(bool on);
 
 // ---------- The bottom screen (Eden Duo companion packages) ----------
 // The package for a game: one you imported (<data>/companions/<title id>) wins over the one in this AppImage (<share>/companions/<title id>). Empty: none
-struct CompanionChoice { std::string key, dir, name, version; bool converted = false, fits = true; };
-std::vector<CompanionChoice> companion_choices(const Game &g);   // imported, bundled, bundled variants
+struct CompanionChoice { std::string key, dir, name, version, pkg; bool converted = false, fits = true; };
+std::vector<CompanionChoice> companion_choices(const Game &g);   // imported, bundled, bundled variants, downloaded
+int companion_pick(const Game &g, const std::vector<CompanionChoice> &cs);   // the one the next start uses: its place in cs, -1 for none
+int companion_version_cmp(const std::string &a, const std::string &b);       // below 0: a is older
+// Newer companions from the Eden Duo companions' releases (companions.cpp). Each package's versions, newest first
+struct CompanionVersion { std::string tid, pkg, version, date, sha, url, notes; long long size = 0; bool too_new = false; };   // too_new: it was tried, and needs a newer Peanuts Native
+struct CompanionNews { std::vector<CompanionVersion> all; int newest = -1; std::string have; bool update = false; };   // newest: place in all of the package in use (-1: it has none); have: its version now
+CompanionNews companion_news(const Game &g);
+bool companions_check(std::string *why = nullptr);   // reads the list (blocks: a thread's)
+long long companions_checked();                      // when it was last read, 0 never
+void companions_watch();                             // twice a day while the launcher is open and the setting is on
+std::string companion_get(const CompanionVersion &v);   // downloads and puts it in: "" or why not (a thread's)
+void companion_use_got(const Game &g);               // the one just downloaded is used from the next start, also when it is an older one
+void companion_drop_got(const Game &g);              // back to the one that comes with Peanuts Native
 std::vector<std::string> tool_env();   // for pnl_tool.py
 std::string game_main_build(const Game &g);
 std::string companion_source(const Game &g);
@@ -245,6 +257,13 @@ bool picture_read(const std::string &path, Picture &out);
 std::string picture_keep(const Picture &p); void picture_drop(const std::string &name);
 std::string player_image_dir(const Player &p, const char *uid);   // DM_USER_IMAGES
 bool player_remove(const std::string &id, std::string &kept);   // kept: where their saves were put (they are never deleted)
+// "Where you left off" and the save timeline (journal.cpp), for the player of now
+struct SavePoint { std::string name, dir, picture, session; long long time = 0; bool kept = false; };   // session: seconds into the session it was made
+std::vector<SavePoint> timeline_of(const std::string &tid); bool timeline_on(const std::string &tid);
+void timeline_remove(const SavePoint &p); void timeline_keep(const SavePoint &p, bool on); bool timeline_restore(const std::string &tid, const SavePoint &p, std::string &msg);
+struct Session { long long ended = 0, seconds = 0; double avg = 0, low = 0, before = 0; int usual = 0, dips = 0, temp = 0, batt0 = -1, batt1 = -1; bool plugged = false; std::vector<float> line; std::string picture, note; };
+Session session_of(const std::string &tid); void session_note(const std::string &tid, const std::string &note);
+void journal_begin(const Game &g); void journal_tick(); void journal_end(); std::string journal_env();
 std::string player_data();                           // the folder that holds the current player's saves/ and save-backups/
 bool player_ask();                                   // whether to ask "Who's playing?" before a game
 // the game's language (Game settings): a console language code passed as DM_LANG, "" for the system's language
@@ -328,6 +347,7 @@ void shelf_play_begin(const Game &g); void shelf_play_tick(); void shelf_play_en
 struct PadButton { const char *id, *name, *is, *is_labels; };   // is: what it is on the Switch; is_labels: with Button layout on Labels
 const std::vector<PadButton> &pad_buttons();
 const std::vector<std::pair<std::string, std::string>> &pad_targets();
+std::string turbo_of(const std::string &tid, const std::string &button); void turbo_set(const std::string &tid, const std::string &button, const std::string &v);   // "", "5", "8", "12" presses a second or "stay"
 std::map<std::string, std::string> pad_map_of(const std::string &tid);
 void pad_map_set(const std::string &tid, const std::string &from, const std::string &to);
 std::string cheats_folder(const Game &g);        // the cheats of its mods that are on, put together for the engine; "": none

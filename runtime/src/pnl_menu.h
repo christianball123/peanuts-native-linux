@@ -23,4 +23,6 @@ void pnl_menu_quick(int q);
 int pnl_menu_cheats(void);                              // how many rows the cheat list has
 int pnl_menu_cheat(int i, char *name, size_t n, int *on);   // its kind (0 a cheat, 1 always on, 2 cannot run, 3 a heading), -1: none
 void pnl_menu_cheat_flip(int i);
+int pnl_menu_shot_busy(void);   // a screenshot is being written
+void pnl_journal_tick(uint64_t now_ms, int menu_open); void pnl_journal_menu(uint64_t now_ms); void pnl_journal_end(uint64_t now_ms);   // pnl_journal.c
 void pnl_vitals(int *batt, int *charging, float *temp);   // pnl_stats.c: the battery's level (-1: none) and the hottest CPU / GPU zone (0: none)

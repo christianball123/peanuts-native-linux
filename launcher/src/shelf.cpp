@@ -90,22 +90,24 @@ static void play_count(bool last) {   // now and then, so that a frozen handheld
 }
 void shelf_play_begin(const Game &g) {
     g_now_tid = g.tid; g_now_from = steady(); g_now_said = 0; g_now_saved = 0;
-    play_change(g.tid, [](PlayRecord &r) { r.starts++; r.last = (long long)time(nullptr); });
+    play_change(g.tid, [](PlayRecord &r) { r.starts++; r.last = (long long)time(nullptr); }); journal_begin(g);
 }
 void shelf_play_tick() {
     if (g_now_tid.empty() || steady() - g_now_said < 0.4) return; g_now_said = steady();
-    play_count(false);
+    play_count(false); journal_tick();
     if (is_file(power_file())) {   // Power, changed in the in-game menu: the clocks now, and this game's setting
         std::string v = trim(read_file(power_file())); unlink(power_file().c_str());
         if (v == "full" || v == "balanced" || v == "saver") { power_set(g_now_tid + ".", v); clocks(v == "full"); }
     }
 }
-void shelf_play_end() { play_count(true); g_now_tid.clear(); unlink(power_file().c_str()); }
+void shelf_play_end() { play_count(true); journal_end(); g_now_tid.clear(); unlink(power_file().c_str()); }
 void shelf_play_env(const Game &g, std::vector<std::string> &env) {
     unlink(power_file().c_str());
     env.push_back("PNL_POWER=" + power_of(g.tid)); env.push_back("PNL_POWER_FILE=" + power_file()); env.push_back(std::string("PNL_POWER_CLOCKS=") + (clocks_helper_installed() ? "1" : "0"));
     if (std::string d = shots_dir(g.tid, g.name); mkdirs(d)) env.push_back("PNL_SHOTS_DIR=" + d);
     if (std::string m = C.get(g.tid + ".pad_map"); !m.empty()) env.push_back("DM_PAD_MAP=" + m);   // (the engines' own: dm/host/android/input_map.c)
+    if (std::string t = C.get(g.tid + ".turbo"); !t.empty()) env.push_back("PNL_TURBO=" + t);   // (runtime/src/pnl_turbo.c)
+    env.push_back(journal_env());
     if (std::string d = cheats_folder(g); !d.empty()) env.push_back("DM_CHEATS=" + d);
 }
 
@@ -121,6 +123,11 @@ const std::vector<std::pair<std::string, std::string>> &pad_targets() {
     static const std::vector<std::pair<std::string, std::string>> v = {{"A", "A"}, {"B", "B"}, {"X", "X"}, {"Y", "Y"}, {"L", "L"}, {"R", "R"}, {"ZL", "ZL"}, {"ZR", "ZR"}, {"LS", "Left stick press"}, {"RS", "Right stick press"},
         {"PLUS", "+"}, {"MINUS", "-"}, {"UP", "D-pad up"}, {"DOWN", "D-pad down"}, {"LEFT", "D-pad left"}, {"RIGHT", "D-pad right"}, {"NONE", "Nothing"}};
     return v;
+}
+std::string turbo_of(const std::string &tid, const std::string &button) { for (auto &p : split(C.get(tid + ".turbo"), ',')) if (p.rfind(button + "=", 0) == 0) return p.substr(button.size() + 1); return ""; }
+void turbo_set(const std::string &tid, const std::string &button, const std::string &v) {
+    std::string s; for (auto &p : split(C.get(tid + ".turbo"), ',')) if (!p.empty() && p.rfind(button + "=", 0) != 0) s += (s.empty() ? "" : ",") + p;
+    if (!v.empty()) s += (s.empty() ? "" : ",") + button + "=" + v; if (s.empty()) { C.kv.erase(tid + ".turbo"); C.save(); } else C.set(tid + ".turbo", s);
 }
 std::map<std::string, std::string> pad_map_of(const std::string &tid) {
     std::map<std::string, std::string> m; for (auto &p : split(C.get(tid + ".pad_map"), ',')) if (size_t k = p.find('='); k != std::string::npos) m[p.substr(0, k)] = p.substr(k + 1); return m;

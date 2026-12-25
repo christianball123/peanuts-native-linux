@@ -1268,6 +1268,36 @@ EDITS += [
      "            Path(str(tmp)).unlink(missing_ok=True)\n"),
 ]
 
+# A file that does not read as a Switch file though the launcher's scan had read it (Xenoverse 2 with 88 DLC files, one "not an NSP, XCI or NCA"): read again up to four
+# times, past the system's cache and with pauses, and used as soon as it reads. One that never does stops the build, which says what the file starts with
+EDITS += [
+    ('peanuts/scripts/peanuts_build.py',
+     "def probe(importer, keys, files):\n    say(f'probing {len(files)} file(s)')\n",
+     "def probe(importer, keys, files, left=4):\n    say(f'probing {len(files)} file(s)')\n"),
+    ('peanuts/scripts/peanuts_build.py',
+     "    for f in files:\n        if str(f) not in with_titles: die(f'the importer found no title in {f} (its message is above)')\n",
+     "    bad = [f for f in files if str(f) not in with_titles]\n"
+     "    if bad and left:   # PNL: again, from the card itself\n"
+     "        say(f'{len(bad)} file(s) did not read: trying again'); time.sleep(6 - left)\n"
+     "        for f in bad:\n"
+     "            try:\n"
+     "                with open(f, 'rb') as h: os.posix_fadvise(h.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)\n"
+     "            except (OSError, AttributeError): pass\n"
+     "        titles += probe(importer, keys, bad, left - 1)\n"
+     "    elif bad:\n"
+     "        for f in bad:\n"
+     "            try:\n"
+     "                with open(f, 'rb') as h: size, head = os.fstat(h.fileno()).st_size, h.read(16)\n"
+     "                what = f'{size} bytes, it starts with {head.hex(\" \")}' + (': only zeros, so the copy on the card is not complete' if not any(head) else '')\n"
+     "            except OSError as e: what = str(e)\n"
+     "            say(f'[RED] {Path(f).name} does not read as a Switch file ({what})')\n"
+     "        die(f'the importer could not read {len(bad)} of your files, tried five times: copy {\"it\" if len(bad) == 1 else \"them\"} to the card again, then build again (named above)')\n"),
+    # a file that is an HFS0 (a card's secure partition on its own) under an .nsp name, which Eden opens too
+    ('dm/peanuts/import/nx_nca.c',
+     """    if (!memcmp(h, "PFS0", 4)) { c->kind = 0; if (read_fs0(c, 0, 0, NULL)) goto fail; }\n""",
+     """    if (!memcmp(h, "PFS0", 4)) { c->kind = 0; if (read_fs0(c, 0, 0, NULL)) goto fail; }\n    else if (!memcmp(h, "HFS0", 4)) { c->kind = 0; if (read_fs0(c, 0, 1, NULL)) goto fail; }\n"""),
+]
+
 # Try it anyway (the launcher's experimental build of a game Peanuts Native has no profile for): PNL_NEW_PROFILE=<profiles folder>. The profile check lets the
 # game through, and once the .nup is there pnl_tool.py new-profile writes a provisional profile into that folder (DM_GAMES_DIR), which the pack then uses.
 # A profile in DM_GAMES_DIR also counts for the check (a game tried before)
@@ -1383,18 +1413,40 @@ EXTRA_GAMES = {   # title id: (name, [(version, number, display)])
     '0100EBF00E702000': ('STAR OCEAN First Departure R', [('v0', 0, '1.0.0')]),
     '01006A300BA2C000': ('Umineko no Naku Koro ni Saku ~Nekobako to Musou no Koukyoukyoku~', [('v196608', 196608, '3.0')]),
 }
+# Games only the build kits have (github.com/igawa6/peanuts-kits, GPL-3.0: 0.2.3 gets its games from there); ci/build.sh puts those kits in $PNL_KITS
+KIT_GAMES = {
+    '010009E0263CA000': ('Moomin: Midsummer Madness', [('v262144', 262144, '1.0.4')]),
+    '01000B202041A000': ('Dreadout', [('v131072', 131072, '1.0.3')]),
+    '01001B90277BE000': ('Woodo', [('v131072', 131072, '1.1')]),
+    '010030B01DC52000': ('Constance', [('v131072', 131072, '1.1.2.18259')]),
+    '01008D9022462000': ('The Rogue Prince of Persia', [('v262144', 262144, '1.1.0')]),
+}
+# The default-gate epoch upstream's kits give a game its base profile here does not (peanuts-kits: 45 -> 53 fps at the start of Batman: Arkham Asylum)
+KIT_BASELINE = {'0100E870163CA000': 3, '01003F00163CE000': 3}
+def kit_baselines(root):
+    for tid, n in KIT_BASELINE.items():
+        p = root / 'dm/games' / tid / 'game.tsv'; s = p.read_text(encoding='utf-8')
+        if '\nbaseline\t' in s: continue
+        p.write_text(s.rstrip('\n') + f'\n\n# ---- Compatibility ----\n# PNL: as in the game\'s build kit (github.com/igawa6/peanuts-kits)\nbaseline\t{n}\n', encoding='utf-8'); print(f'baseline {n}: {tid}')
+
 def extra_games(root):
-    import json, shutil
+    import json, os, shutil
+    kits = os.environ.get('PNL_KITS')
+    if not kits: print('no PNL_KITS: the games only the build kits have are left out')
     src = Path(__file__).resolve().parent.parent / 'games'
     gj = root / 'peanuts/games.json'
     d = json.loads(gj.read_text(encoding='utf-8'))
     have = {g['title_id'].upper() for g in d.get('games', [])}
-    for tid, (name, builds) in EXTRA_GAMES.items():
+    for tid, (name, builds) in {**EXTRA_GAMES, **(KIT_GAMES if kits else {})}.items():
         dst = root / 'dm/games' / tid
         if dst.exists() or tid in have:
             print(f'extra game {tid}: upstream has it, so its profile is kept')
             continue
-        shutil.copytree(src / tid, dst)
+        if tid in KIT_GAMES:   # a kit: README.md, profile/ and shaders/base/ of one folder here
+            kit = Path(kits) / tid; dst.mkdir()
+            for f in [kit / 'README.md', kit / 'profile/game.tsv', kit / 'profile/smoke.tsv', *sorted((kit / 'shaders/base').glob('*.tsv'))]:
+                if f.is_file(): shutil.copyfile(f, dst / f.name)
+        else: shutil.copytree(src / tid, dst)
         d['games'].append({'title_id': tid, 'name': name, 'profile_name': name,
                            'builds': [{'version': v, 'number': n, 'display': disp} for v, n, disp in builds],
                            'package': builds[-1][0], 'companion': False, 'profile': f'dm/games/{tid}/game.tsv', 'note': f'dm/games/{tid}/README.md'})
@@ -1822,6 +1874,7 @@ def main():
     ffr_patches(root)
     ryu_fmz(root)
     extra_games(root)
+    kit_baselines(root)
     runtime_shaders(root)
     lz5_worker(root)
     apply_diffs(root, DIFFS)

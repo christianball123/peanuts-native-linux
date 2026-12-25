@@ -73,7 +73,16 @@ setting, it is right by itself. Buttons, language, picture style and power are n
 
 **Screenshots:** Start + Select → *Take a screenshot* saves the game's picture to `~/Pictures/Peanuts Native/<game>`; the game's page → *Screenshots* shows them.
 
-**Buttons:** Game settings → *Change buttons* gives any button another job, for that game only.
+**Where you left off:** a game's page → *Where you left off* shows your last picture, a note you write to yourself (it is also on the game's page), and how the last session ran: average and
+lowest frame rate with a graph, temperature and battery used. Pictures and figures come from the Peanuts engine; with Asterwake you still get the note and the save copies.
+
+**Save timeline:** on the same page. A copy of your save is kept each time the game saves (at most one in three minutes, and one when you quit), with a picture of that moment. The newest 10 stay,
+and *Keep for good* holds on to one. Going back to one backs up the save you have now first. It copies the game's own saves, so you start from that save, not from the exact moment. Off per game there.
+
+**Companion updates:** Settings → *Companions* shows newer Eden Duo companions for your games and gets them, without a new AppImage. Game settings → *Companion versions* has older ones and what changed.
+
+**Buttons:** Game settings → *Change buttons* gives any button another job, for that game only. *Press by itself* there makes a button turbo (again and again while held) or keeps it pressed until
+the next press (Peanuts engine).
 
 **Without a companion** the bottom screen shows the stats page, with touch buttons for a screenshot, power, the frame rate cap and cheats.
 

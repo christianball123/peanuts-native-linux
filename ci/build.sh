@@ -39,7 +39,11 @@ echo "Peanuts Native $PNV, $UP ($UP_DATE)"
 UP23=4d7476d6c11520dec4135185641bf3e88343b894
 ( cd "$W/pn" && rm -rf .zfg && mkdir .zfg && git archive "$UP23" third_party/zerofg engine/gfx/vk_android/zerofg | tar x -C .zfg \
   && rm -rf dm/third_party/zerofg dm/gfx/vk_android/zerofg && mv .zfg/third_party/zerofg dm/third_party/zerofg && mv .zfg/engine/gfx/vk_android/zerofg dm/gfx/vk_android/zerofg && rm -rf .zfg )
-python3 "$HERE/scripts/patch_upstream.py" "$W/pn"
+# The games only the build kits have (github.com/igawa6/peanuts-kits, GPL-3.0; KIT_GAMES in scripts/patch_upstream.py): their folders of it, at a fixed commit
+KITS_REF=cd9db3bf8eb098494fcc5cbb4a8a79078fb29c79; rm -rf "$W/kits"
+git clone -q --filter=blob:none --no-checkout https://github.com/igawa6/peanuts-kits.git "$W/kits"
+( cd "$W/kits" && git checkout -q "$KITS_REF" -- $(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import patch_upstream as p; print(*("kits/" + t for t in p.KIT_GAMES))' "$HERE/scripts") )
+PNL_KITS="$W/kits/kits" python3 "$HERE/scripts/patch_upstream.py" "$W/pn"
 
 say "the shader translator again, from the port's edits of its source (scripts/patch_upstream.py ryu_fmz)"
 # The translator's dlls in dm/gfx/tools/dmsh_xlate_bin are built from the vendored Ryujinx source, which the port edits (Maxwell .FMZ): built here with the .NET 10 SDK,

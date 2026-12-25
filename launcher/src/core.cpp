@@ -1111,7 +1111,6 @@ std::string latest_capture(const std::string &tid) {
         struct stat st; std::string f = dir + "/" + n; if (stat(f.c_str(), &st) == 0 && st.st_mtime >= bt) { bt = st.st_mtime; best = f; } } closedir(d); }
     return best;
 }
-static int companion_pick(const Game &g, const std::vector<CompanionChoice> &cs);   // (below)
 // Asterwake's run-time shader layer while the game runs (the Linux side of its Android LayerService): every 3 s the requests in <layer>/req; when there are ones
 // not built and none came in the last check, shader_layer.py builds them (at the lowest priority, two workers) into the layer the host maps once a second. A run
 // builds a batch: it runs again until every request is settled, or a run settles no more than the last. One worker at a time; it ends with the game
@@ -1707,6 +1706,7 @@ std::vector<CompanionChoice> companion_choices(const Game &g) {
         if (!ok(dir)) return;
         CompanionChoice c; c.key = key; c.dir = dir;
         std::string pj = read_file(dir + "/package.json"), man = read_file(dir + "/dualscreen/manifest.json");
+        c.pkg = json_str(pj, "name");
         c.name = json_str(pj, "display_name"); if (c.name.empty()) c.name = json_str(pj, "name"); if (c.name.empty()) c.name = "Companion";
         c.version = json_str(pj, "version");
         c.converted = man.find("\"converted_from\"") != std::string::npos;
@@ -1726,12 +1726,13 @@ std::vector<CompanionChoice> companion_choices(const Game &g) {
         closedir(d); std::sort(names.begin(), names.end());
         for (auto &n : names) add("variant:" + n, bun + ".variants/" + n);
     }
+    add("got", P.data + "/companions-got/" + g.tid);
     return r;
 }
 // The one the next start uses: the player's pick (Game settings › Companion package), else automatic: the imported one when it fits the game's build (an import is the
 // player's choice; issue #4: the bundled Purah Pad edition was used over an imported Tears of the Kingdom companion), unless it is an Android module converted here and a
 // bundled package of the same name, with a real Linux module, fits too; then the bundled one, then a bundled variant that fits; then anything there is
-static int companion_pick(const Game &g, const std::vector<CompanionChoice> &cs) {
+int companion_pick(const Game &g, const std::vector<CompanionChoice> &cs) {
     std::string want = C.game(g.tid, "companion_pick", "");
     for (size_t i = 0; i < cs.size(); i++) if (!want.empty() && cs[i].key == want) return (int)i;
     int imp = -1; for (size_t i = 0; i < cs.size(); i++) if (cs[i].key == "imported") imp = (int)i;
@@ -1739,6 +1740,10 @@ static int companion_pick(const Game &g, const std::vector<CompanionChoice> &cs)
         if (cs[imp].converted) for (size_t i = 0; i < cs.size(); i++) if ((int)i != imp && cs[i].fits && cs[i].name == cs[imp].name) return (int)i;
         return imp;
     }
+    // a downloaded one (companions.cpp) while it is newer than the AppImage's own package of that name
+    int got = -1; for (size_t i = 0; i < cs.size(); i++) if (cs[i].key == "got" && cs[i].fits) got = (int)i;
+    if (got >= 0) { for (auto &c : cs) if (c.key != "got" && c.key != "imported" && c.fits && c.pkg == cs[got].pkg && companion_version_cmp(c.version, cs[got].version) >= 0) { got = -1; break; } }
+    if (got >= 0) return got;
     for (size_t i = 0; i < cs.size(); i++) if (cs[i].key != "imported" && cs[i].fits) return (int)i;
     for (size_t i = 0; i < cs.size(); i++) if (cs[i].key == "bundled") return (int)i;
     return cs.empty() ? -1 : 0;
@@ -1751,7 +1756,7 @@ std::string companion_label(const Game &g) {
     auto cs = companion_choices(g); int i = companion_pick(g, cs);
     if (i < 0) return "";
     std::string l = cs[i].name; if (!cs[i].version.empty()) l += " " + cs[i].version;
-    if (cs[i].key == "imported") l += " (imported)";
+    if (cs[i].key == "imported") l += " (imported)"; if (cs[i].key == "got") l += " (downloaded)";
     if (!cs[i].fits) l += " (made for another update of the game)";
     return l;
 }

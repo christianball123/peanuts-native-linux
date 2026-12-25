@@ -192,6 +192,31 @@ static void test_cheats(const std::string &base) {   // cheats_get (pnl_tool.py)
     mod_enable(tid, "Mine", false); v = cheat_list(g); check(v.size() == 4, "a mod that is off"); v[3].on = false; v[1].on = true; cheat_set(g, v); check(read_file(en) == "Coins\nCoins #2\n", "what belongs to it stays");
     check(mod_remove(tid, CHEATS_MOD) && cheat_list(g).empty(), "cheats removed");
 }
+static void test_journal(const std::string &base) {   // journal.cpp: copies of a save as the game saves, the newest 10 and the kept ones, the last session's figures
+    P.data = base + "/jod"; P.cache = base + "/joc"; P.share = base + "/jos"; C.kv.clear(); mkdirs(P.cache); const std::string tid = "01000000000000D5", sv = P.data + "/saves/" + tid, tl = P.data + "/save-timeline/" + tid; Game g; g.tid = tid;
+    journal_begin(g); check(timeline_of(tid).empty(), "nothing to copy"); mkdirs(sv + "/sub"); write_file(sv + "/sub/a", "one"); journal_end(); auto v = timeline_of(tid); check(v.size() == 1 && read_file(v[0].dir + "/main/sub/a") == "one", "a copy at the end");
+    journal_begin(g); journal_end(); check(timeline_of(tid).size() == 1, "no copy of the same save"); usleep(1100000); write_file(sv + "/sub/a", "two!"); mkdirs(sv + "_device"); write_file(sv + "_device/d", "x"); journal_begin(g); write_file(sv + "/sub/a", "three"); journal_end();
+    v = timeline_of(tid); check(v.size() == 2 && read_file(v[0].dir + "/main/sub/a") == "three" && is_file(v[0].dir + "/device/d"), "newest first, with the device save");
+    for (int i = 10; i < 22; i++) { std::string d = tl + "/202001" + std::to_string(i) + "-120000"; mkdirs(d + "/main"); write_file(d + ".png", "p"); } for (auto &p : timeline_of(tid)) if (p.name == "20200110-120000") timeline_keep(p, true);
+    usleep(1100000); journal_begin(g); write_file(sv + "/sub/a", "four4"); journal_end(); v = timeline_of(tid); check(v.size() == 11 && v.back().kept && v.back().name == "20200110-120000" && !is_file(tl + "/20200111-120000.png"), "the newest 10 and the kept one");
+    timeline_remove(v[0]); check(timeline_of(tid).size() == 10, "removed"); C.set(tid + ".save_timeline", "0"); journal_begin(g); write_file(sv + "/sub/a", "five55"); journal_end(); check(timeline_of(tid).size() == 10, "switched off");
+    mkdirs(P.data + "/journal"); write_file(P.data + "/journal/" + tid + ".tsv", "ended\t100\nplayed\t3700\nbefore\t28.5\nseconds\t3700\navg\t29.8\nlow\t12.0\nusual\t30\ndips\t2\ntemp\t61\nbattery\t80\t43\t0\nline\t30,29,12\n"); session_note(tid, " key in the well ");
+    Session s = session_of(tid); check(s.seconds == 3700 && s.avg > 29.7 && s.before > 28 && s.dips == 2 && s.temp == 61 && s.batt0 == 80 && s.batt1 == 43 && !s.plugged && s.line.size() == 3 && s.note == "key in the well", "the last session"); session_note(tid, ""); check(session_of(tid).note.empty(), "note gone");
+    turbo_set(tid, "BUTTON_A", "8"); turbo_set(tid, "BUTTON_R1", "stay"); check(C.get(tid + ".turbo") == "BUTTON_A=8,BUTTON_R1=stay" && turbo_of(tid, "BUTTON_A") == "8", "turbo"); turbo_set(tid, "BUTTON_A", ""); turbo_set(tid, "BUTTON_R1", ""); check(C.kv.count(tid + ".turbo") == 0, "turbo off");
+}
+static void test_companions(const std::string &base) {   // companions.cpp and the pick between the AppImage's, a downloaded and an imported package
+    P.data = base + "/cod"; P.share = base + "/cos"; P.cache = base + "/coc"; P.version = "1.0"; C.kv.clear(); const std::string tid = "01000000000000D4", U = "https://github.com/x", pk = "/package.json";
+    check(companion_version_cmp("1.10.0", "1.9.0") > 0 && companion_version_cmp("1.0", "1.0.0") == 0 && companion_version_cmp("1.0.1", "1.0.2") < 0, "companion versions");
+    auto put = [&](const std::string &dir, const std::string &v, const char *name = "ADS") { mkdirs(dir + "/dualscreen"); write_file(dir + pk, "{\"name\": \"" + std::string(name) + "\", \"version\": \"" + v + "\"}"); write_file(dir + "/dualscreen/manifest.json", "{\"title_id\": \"" + tid + "\"}"); };
+    mkdirs(P.cache); write_file(P.cache + "/companions.tsv", tid + "\tADS\t1.10.0\t2026-12-01\t5\tab\t" + U + "\tnotes\n" + tid + "\tADS\t1.9.0\t2026-11-01\t5\tab\t" + U + "\t\nbroken\n" + tid + "\tBDS\t3.0.0\t2026-11-01\t5\tab\t" + U + "\t\n");
+    Game g; g.tid = tid; const std::string bun = P.share + "/companions/" + tid, got = P.data + "/companions-got/" + tid, imp = P.data + "/companions/" + tid;
+    auto n = companion_news(g); check(n.all.size() == 3 && n.update && n.newest == 0 && n.have.empty(), "a game without one");
+    put(bun, "1.9.0"); n = companion_news(g); check(n.update && n.all[n.newest].version == "1.10.0" && n.have == "1.9.0", "a newer one");
+    write_file(bun + pk, "{\"name\": \"BDS\", \"version\": \"3.0.0\"}"); check(!companion_news(g).update, "another package of the game is no update"); put(bun, "1.9.0");
+    put(got, "1.10.0"); companion_use_got(g); check(companion_source(g) == got && !companion_news(g).update && C.game(tid, "companion_pick", "").empty(), "the downloaded one");
+    put(bun, "1.10.0"); check(companion_source(g) == bun, "the AppImage caught up"); put(got, "1.2.0"); companion_use_got(g); check(companion_source(g) == got && !companion_news(g).update, "an older one on purpose");
+    companion_drop_got(g); check(companion_source(g) == bun && !is_dir(got) && C.game(tid, "companion_pick", "").empty(), "back"); put(bun, "1.0.0"); put(imp, "1.0.0"); check(companion_source(g) == imp && !companion_news(g).update, "an import stays");
+}
 static void test_best(const std::string &base) {   // best.cpp and sound.cpp
     P.data = base + "/data"; P.share = base + "/share"; mkdirs(P.share); C.kv.clear(); std::string src = std::string(__FILE__); src = src.substr(0, src.rfind("/tests/")); std::string tsv = read_file(src + "/launcher/data/best.tsv");
     write_file(P.share + "/best.tsv", tsv); const std::string rain = "0100149019460000", doom = "0100B1A00D8CE000", xv = "010078D000F88000", none = "0100000000000001"; int rows = 0;
@@ -214,7 +239,7 @@ int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_companions(tmp); test_journal(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

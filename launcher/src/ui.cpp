@@ -285,7 +285,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Journal };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -538,6 +538,8 @@ static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float 
         text_at(dl, F_DISP, sz, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), alpha(C_ACCENT_SOFT, 0.6f), ini.c_str());
     }
 }
+static void companions_open(const std::string &tid);   // (below)
+static bool g_jo_read = true;   // screen_journal reads its files again
 // ---------- updates ----------
 static std::atomic<int> g_upd_state{0};   // 0 not checked, 1 checking, 2 a newer one, 3 up to date, 4 could not check
 static UpdateInfo g_upd; static std::string g_upd_why; static std::mutex g_upd_mu; static bool g_upd_offered = false;
@@ -939,12 +941,13 @@ static void screen_game() {
       online_icon(ImGui::GetWindowDrawList(), ImVec2(p.x + px(270), p.y + px(13)), px(10), os); }
     if (!g.direct_manifest.empty()) info_row("Storage", "Direct · Keep original files and keys in place", C_ACCENT_SOFT);
     { PlayRecord r = play_record(g.tid); if (r.starts || r.seconds) info_row("Played", play_time_text(r.seconds) + (r.last ? " · last played " + play_last_text(r.last) : "")); }
+    { static std::string nt, note; static Uint64 na = 0; if (nt != g.tid || SDL_GetTicks() - na > 2000) { nt = g.tid; na = SDL_GetTicks(); note = session_of(g.tid).note; } if (!note.empty()) info_row("Your note", note, C_ACCENT_SOFT); }
     if (g.cat) {
         info_row("Supported", g.supported_versions().empty() ? "base game" : "update " + g.supported_versions());
         info_row("Builds with", version_label(g, g.version) + (g.version_supported ? "" : "  (not a supported update: it may not work)"), g.version_supported ? C_TEXT : C_WARN);
         { std::string lab = companion_label(g); if (lab.empty() && own_companion(g.tid)) lab = "Star Fox companion";
           if (!lab.empty()) info_row("Bottom screen", C.game(g.tid, "bottom_screen", "1") == "1" ? lab : lab + " (off in Game settings)", C.game(g.tid, "bottom_screen", "1") == "1" ? C_OK : C_DIM);
-          else if (g.cat->companion) info_row("Bottom screen", "Has an Eden Duo companion that is not bundled yet: import its .dsmod.zip in Game settings", C_DIM); }
+          else if (g.cat->companion) info_row("Bottom screen", "Has an Eden Duo companion that can be downloaded: Settings, Companions", C_DIM); }
         if (g.cat->unlisted) info_row("Profile", "New: Peanuts Native has a setup for this game but has not released it yet. It may not run right.", C_WARN);
         if (g.cat->provisional) info_row("Profile", "Experimental: guessed from your game files on this handheld (Try it anyway). It may not start or may not draw right.", C_WARN);
         if (g.cat->provisional) {   // the shaders the game saved in play (pnl_tool.py launch: DM_NVN_SHDUMP) against those the last split read (new-profile's split.stamp)
@@ -1019,6 +1022,7 @@ static void screen_game() {
         ImGui::PopStyleColor(); ImGui::PopFont();
     }
     if (!g.pack_dir.empty()) { static std::string at; static Uint64 when = 0; static int n = 0; if (at != g.tid || SDL_GetTicks() - when > 2000) { at = g.tid; when = SDL_GetTicks(); n = (int)shots_of(g.tid).size(); }
+        if (big_button("Where you left off", bw)) { g_jo_read = true; go(Screen::Journal); g_focus_first = true; }
         if (big_button("Cheats", bw)) { go(Screen::Cheats); g_focus_first = true; }
         if (big_button(n ? ("Screenshots (" + std::to_string(n) + ")###shots").c_str() : "Screenshots###shots", bw)) { go(Screen::Shots); g_focus_first = true; } }
     if (g.cat || !g.pack_dir.empty()) if (big_button(play_record(g.tid).favorite ? "Remove from favorites###fav" : "Add to favorites###fav", bw)) play_favorite(g.tid, !play_record(g.tid).favorite);
@@ -1375,6 +1379,7 @@ static void screen_settings() {
         link_row("Check your games now", chk == 1 ? "Reading the list…" : (chk == 2 ? "The list could not be reached. " : "") + v, w, [] {
             if (chk != 1) { chk = 1; std::thread([] { chk = game_updates_check() ? 0 : 2; }).detach(); } });
     }
+    link_row("Companions", "Newer maps, items and quests for the bottom screen, without waiting for an update of this app", w, [] { companions_open(""); });
     if (big_button("Quit Peanuts Native", px(480))) request_quit();
     // One read-only navigation stop. Let ImGui scroll the whole text into
     // view without making the individual lines look or behave like buttons.
@@ -1969,10 +1974,11 @@ static void screen_game_settings() {
               else { Game gg; C.set(tid + ".companion_pick", "");   // a new import: automatic again, so the import is used when it fits
                      std::string lab = find_game(tid, gg) ? companion_label(gg) : "It";
                      message("Companion imported", lab + " is used on the bottom screen from the next time you play."); } }); });
+      link_row("Companion versions", "Newer ones, and earlier ones if a new one gives trouble", w, [tid] { companions_open(tid); });
       { auto cs = companion_choices(g);
         if (cs.size() > 1) {
             std::vector<std::pair<std::string, std::string>> opts = {{"", "Automatic"}};
-            for (auto &c : cs) opts.push_back({c.key, c.name + (c.key == "imported" ? " (imported)" : "") + (c.fits ? "" : " (other update)")});
+            for (auto &c : cs) opts.push_back({c.key, c.name + (c.key == "imported" ? " (imported)" : c.key == "got" ? " (downloaded " + c.version + ")" : "") + (c.fits ? "" : " (other update)")});
             std::string v = gv("companion_pick", "");
             if (choice_row("Companion package", "This game has more than one. Automatic: your imported one, else the one made for your update", opts, v, w)) C.set(key("companion_pick"), v);
         } } }
@@ -2602,6 +2608,119 @@ static void screen_cheats() {
     ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) back(); hints({{"A", "Select"}, {"B", "Back"}});
 }
 
+// ---------- Companions: newer ones for the bottom screen, all games or one game's versions (companions.cpp) ----------
+struct CompanionRow { Game g; CompanionNews n; std::string label; };
+static std::vector<CompanionRow> g_co; static bool g_co_read = true; static std::string g_co_tid;   // g_co_tid: one game's page, "" for all
+static struct { std::atomic<int> state{0}, at{0}; std::vector<CompanionVersion> todo; std::vector<std::string> why; } g_cog;   // state 1: downloading, 2: done
+static std::atomic<int> g_coc{0}; static std::string g_coc_why;   // the list: 1 reading, 2 read, 3 could not
+static void companions_open(const std::string &tid) { g_co_tid = tid; g_co_read = true; go(Screen::Companions); g_focus_first = true; }
+static void companions_ask() { if (g_coc == 1) return; g_coc = 1; std::thread([] { std::string w; bool ok = companions_check(&w); g_coc_why = w; g_coc = ok ? 2 : 3; }).detach(); }
+static void companions_start(const std::vector<CompanionVersion> &v) {
+    if (g_cog.state || v.empty()) return;
+    g_cog.todo = v; g_cog.why.assign(v.size(), ""); g_cog.at = 0; g_cog.state = 1;
+    std::thread([] { for (size_t i = 0; i < g_cog.todo.size(); i++) { g_cog.at = (int)i; g_cog.why[i] = companion_get(g_cog.todo[i]); } g_cog.state = 2; }).detach();
+}
+static void companions_poll() {
+    if (g_coc == 2) { g_coc = 0; g_co_read = true; g_focus_first |= cur() == Screen::Companions; } if (g_coc == 3 && !g_message_open) { g_coc = 0; message("The list of companions could not be read", g_coc_why); }
+    if (g_cog.state != 2 || g_message_open) return;
+    std::string bad, name; int ok = 0;
+    for (size_t i = 0; i < g_cog.todo.size(); i++) {
+        Game g; if (!find_game(g_cog.todo[i].tid, g)) continue;
+        if (g_cog.why[i].empty()) { companion_use_got(g); ok++; name = g.name; } else bad += (bad.empty() ? "" : "\n") + (g_cog.todo.size() > 1 ? g.name + ": " : "") + g_cog.why[i];
+    }
+    g_cog.state = 0; g_co_read = true; if (cur() == Screen::Companions) g_focus_first = true; if (ok) g_snd = Snd::Done;
+    if (!bad.empty()) message(ok ? "Some companions were not downloaded" : "Not downloaded", bad);
+    else if (cur() != Screen::Companions) message(ok == 1 ? "Companion ready" : "Companions ready", (ok == 1 ? name + "'s companion is" : std::to_string(ok) + " companions are") + " used from the next time you play.");
+}
+static std::string size_mb(long long b) { return b <= 0 ? "" : b < (1 << 20) ? "under 1 MB" : std::to_string((b + (1 << 19)) >> 20) + " MB"; }
+static void screen_companions() {
+    Game one; const bool single = !g_co_tid.empty(); if (single && !find_game(g_co_tid, one)) { back(); return; }
+    topbar(single ? ("Companion · " + one.name).c_str() : "Companions"); float w = page_begin("companions"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    if (g_co_read) { g_co_read = false; g_co.clear();
+        for (auto &g : LIB.snapshot()) if (!single || g.tid == g_co_tid) { CompanionRow r; r.g = g; r.n = companion_news(g); r.label = companion_label(g); if (r.label.empty() && own_companion(g.tid)) r.label = "Star Fox companion"; if (single || !r.label.empty() || !r.n.all.empty()) g_co.push_back(r); }
+        std::stable_sort(g_co.begin(), g_co.end(), [](const CompanionRow &a, const CompanionRow &b) { return a.n.update > b.n.update; }); }
+    const bool busy = g_cog.state != 0; std::vector<CompanionVersion> news; for (auto &r : g_co) if (r.n.update) news.push_back(r.n.all[r.n.newest]);
+    ImDrawList *dl = ImGui::GetWindowDrawList(); const long long at = companions_checked();
+    { long long m = std::max(0LL, ((long long)time(nullptr) - at) / 60); std::string when = !at ? "Not checked yet" : "Checked " + (m < 2 ? std::string("just now") : m < 120 ? std::to_string(m) + " minutes ago" : m < 2880 ? std::to_string(m / 60) + " hours ago" : std::to_string(m / 1440) + " days ago");
+      std::string t = busy ? "Downloading " + (g_cog.todo.size() > 1 ? std::to_string(g_cog.at + 1) + " of " + std::to_string(g_cog.todo.size()) + "…" : std::string("the companion…"))
+                    : single ? (g_co.empty() || g_co[0].label.empty() ? (news.empty() ? "No companion for this game yet" : "There is a companion for this game") : g_co[0].label)
+                    : !at ? "See what is new" : news.empty() ? "Your companions are up to date" : std::to_string(news.size()) + (news.size() == 1 ? " new companion for your games" : " new companions for your games");
+      std::string d = single ? (g_co.empty() || g_co[0].label.empty() ? "" : "In use on the bottom screen. ") + when + ". A version you pick is used from the next time you play, and you can always come back here."
+                             : when + ". Companions are the maps, items and quests on the bottom screen, by the Eden Duo companions project. New ones come out between updates of this app.";
+      ImVec2 p = ImGui::GetCursorScreenPos(); float wrap = w - px(56), h = px(84) + text_size(F_REG, 22, d.c_str(), wrap).y; glass(dl, p, ImVec2(p.x + w, p.y + h), px(24), C_CARD);
+      text_at(dl, F_SEMI, 28, ImVec2(p.x + px(28), p.y + px(20)), !busy && !news.empty() ? C_OK : C_TEXT, t.c_str()); text_at(dl, F_REG, 22, ImVec2(p.x + px(28), p.y + px(62)), C_DIM, d.c_str(), wrap); ImGui::Dummy(ImVec2(w, h)); ImGui::Dummy(ImVec2(0, px(6))); }
+    if (!news.empty()) { if (big_button(busy ? "Downloading…###all" : news.size() == 1 ? "Get it###all" : "Get them all###all", px(400), true, !busy)) companions_start(news); if (!busy) focus_here(); ImGui::SameLine(); }
+    if (big_button(g_coc == 1 ? "Checking…###chk" : "Check now###chk", px(300), false, g_coc != 1)) companions_ask(); if (news.empty() || busy) focus_here();
+    if (single && !g_co.empty()) {
+        const CompanionRow &r = g_co[0]; auto cs = companion_choices(r.g); bool got = false, others = false; std::string gotv; for (auto &c : cs) { if (c.key == "got") { got = true; gotv = c.pkg + " " + c.version; } else others = true; }
+        int pick = companion_pick(r.g, cs); std::string now = pick >= 0 ? cs[pick].pkg + " " + cs[pick].version : "";
+        if (got && !busy) { ImGui::SameLine(); if (big_button(others ? "Use the built-in one" : "Remove it", px(400))) { companion_drop_got(r.g); g_co_read = true; g_focus_first = true; g_snd = Snd::Off; } }
+        if (!r.n.all.empty()) section("Versions"); std::string pkg; bool many = false; for (auto &v : r.n.all) many |= v.pkg != r.n.all[0].pkg;
+        for (auto &v : r.n.all) {
+            const bool cur_v = v.pkg + " " + v.version == now; std::string l = v.version + (many ? "  ·  " + v.pkg : "") + (cur_v ? "  ·  in use" : ""), d = v.date + (v.size ? "  ·  " + size_mb(v.size) : "") + (v.too_new ? "  ·  needs a newer Peanuts Native" : v.notes.empty() ? "" : "  ·  " + v.notes);
+            CompanionVersion vv = v; std::string gn = r.g.name; ImGui::PushID(v.pkg.c_str());
+            link_row(l.c_str(), d, w, [vv, gn, cur_v] { if (cur_v || g_cog.state) return; confirm("Use version " + vv.version + "?", gn + "\n" + vv.date + (vv.size ? ", " + size_mb(vv.size) : "") + (vv.notes.empty() ? "" : "\n\n" + vv.notes), "Download", [vv] { companions_start({vv}); }); }); ImGui::PopID();
+        }
+    } else if (!single) {
+        ImGui::Dummy(ImVec2(0, px(8)));
+        if (toggle_row("Look for new companions", "Reads the public list twice a day and marks what is new here. Which games you have is not sent", C.get("companion_updates", "1") == "1", w)) C.set("companion_updates", C.get("companion_updates", "1") == "1" ? "0" : "1");
+        if (!g_co.empty()) section("Your games");
+        for (auto &r : g_co) { std::string tid = r.g.tid; ImGui::PushID(tid.c_str());
+            link_row(r.g.name.c_str(), r.n.update ? (r.label.empty() ? "New: " : "New version: ") + r.n.all[r.n.newest].version + (r.n.have.empty() ? "" : ", you have " + r.n.have) + (r.n.all[r.n.newest].size ? "  ·  " + size_mb(r.n.all[r.n.newest].size) : "") : r.label, w, [tid] { companions_open(tid); }); ImGui::PopID(); }
+    }
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) { back(); if (single) { g_co_tid.clear(); g_co_read = true; } } hints({{"A", "Select"}, {"B", "Back"}});
+}
+
+// ---------- Where you left off: the player's note, the last session and the saves of before (journal.cpp) ----------
+static void session_graph(ImDrawList *dl, const Session &s, ImVec2 a, ImVec2 b) {   // the frame rate over the session, its lowest of each stretch
+    float top = 30; for (float v : s.line) top = std::max(top, v); top = top <= 32 ? 35 : top <= 63 ? 66 : top * 1.08f; const float l = a.x + px(52), n = (float)std::max<size_t>(s.line.size() - 1, 1); auto y = [&](float v) { return b.y - (b.y - a.y) * std::clamp(v / top, 0.f, 1.f); };
+    for (int g : {30, 60}) if ((float)g < top) { dl->AddLine(ImVec2(l, y((float)g)), ImVec2(b.x, y((float)g)), alpha(C_FAINT, 0.35f), px(1)); text_at(dl, F_REG, 18, ImVec2(a.x, y((float)g) - px(11)), C_FAINT, std::to_string(g).c_str()); }
+    dl->AddLine(ImVec2(l, b.y), ImVec2(b.x, b.y), alpha(C_FAINT, 0.35f), px(1)); if (s.line.size() < 2) return;
+    std::vector<ImVec2> p; for (size_t i = 0; i < s.line.size(); i++) p.push_back(ImVec2(l + (b.x - l) * (float)i / n, y(s.line[i])));
+    const ImDrawListFlags fl = dl->Flags; dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;   // no seams between the stretches
+    for (size_t i = 0; i + 1 < p.size(); i++) { const float x0 = floorf(p[i].x), x1 = floorf(p[i + 1].x); ImVec2 q[4] = {ImVec2(x0, p[i].y), ImVec2(x1, p[i + 1].y), ImVec2(x1, b.y), ImVec2(x0, b.y)}; dl->AddQuadFilled(q[0], q[1], q[2], q[3], alpha(C_ACCENT, 0.16f)); }
+    dl->Flags = fl; dl->AddPolyline(p.data(), (int)p.size(), C_ACCENT_SOFT, 0, px(3));
+}
+static void screen_journal() {
+    Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("Where you left off · " + g.name).c_str()); static Session s; static std::vector<SavePoint> pts; static char note[400]; static std::string at, shown; static bool typing = false;
+    if (g_jo_read || at != g.tid) { at = g.tid; g_jo_read = false; s = session_of(g.tid); pts = timeline_of(g.tid); snprintf(note, sizeof note, "%s", s.note.c_str()); shown.clear(); g_focus_first = true; for (auto &t : g_shot_tex) if (t.second) g_tex_gone.push_back(t.second); g_shot_tex.clear(); }
+    float w = page_begin("journal"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy))); ImDrawList *dl = ImGui::GetWindowDrawList(); bool loaded = false;
+    auto pic = [&](const std::string &p) -> SDL_Texture * { if (p.empty()) return nullptr; auto t = g_shot_tex.find(p); if (t == g_shot_tex.end()) { if (loaded) return nullptr; loaded = true; Picture q; t = g_shot_tex.emplace(p, shot_load(p, 640, q) ? texture_of(q) : nullptr).first; } return t->second; };
+    { ImVec2 p = ImGui::GetCursorScreenPos(); const float h = px(236), iw = (h - px(40)) * 16 / 9; glass(dl, p, ImVec2(p.x + w, p.y + h), px(24), C_CARD); ImVec2 a(p.x + px(20), p.y + px(20)), b(a.x + iw, a.y + h - px(40)); dl->AddRectFilled(a, b, C_BG, px(16));
+      if (SDL_Texture *t = pic(s.picture)) fit_image(dl, t, a, b, px(16)); else draw_cover(dl, g, ImVec2((a.x + b.x) / 2 - (b.y - a.y) / 2, a.y), ImVec2((a.x + b.x) / 2 + (b.y - a.y) / 2, b.y), px(16));
+      const float x = b.x + px(32), tw = p.x + w - px(24) - x; PlayRecord r = play_record(g.tid);
+      text_at(dl, F_SEMI, 30, ImVec2(x, p.y + px(24)), C_TEXT, s.ended ? (play_time_text(s.seconds) + ", " + play_last_text(s.ended)).c_str() : r.last ? ("Last played " + play_last_text(r.last)).c_str() : "Not played yet");
+      std::string d = s.note.empty() ? (s.ended ? "Write yourself a note below: what you were doing, where to go next." : "After you play, this shows your last picture, how long you played and how it ran.") : s.note;
+      text_at(dl, F_REG, 23, ImVec2(x, p.y + px(72)), s.note.empty() ? C_DIM : C_TEXT, d.c_str(), tw); ImGui::Dummy(ImVec2(w, h)); ImGui::Dummy(ImVec2(0, px(6))); }
+    ImGui::PushFont(F_REG, px(25)); ImGui::SetNextItemWidth(w); ImGui::InputTextWithHint("##note", "Your note for next time", note, sizeof note); typing = ImGui::IsItemActive(); if (ImGui::IsItemDeactivatedAfterEdit()) { session_note(g.tid, note); s.note = trim(note); g_snd = Snd::On; } ImGui::PopFont();   // (never focused by itself: that would open the keyboard)
+    if (s.ended && s.avg > 0) {
+        section("Last session"); char a1[64], b1[64]; snprintf(a1, sizeof a1, "%.0f", s.avg); snprintf(b1, sizeof b1, "%.0f", s.low);
+        std::vector<std::pair<std::string, std::string>> k = {{a1, "average fps"}, {b1, "fps at its lowest"}, {std::to_string(s.dips), s.dips == 1 ? "clear dip" : "clear dips"}}; if (s.temp) k.push_back({std::to_string(s.temp) + "\xC2\xB0""C", "hottest"});
+        if (s.batt0 >= 0 && !s.plugged && s.batt0 > s.batt1) k.push_back({std::to_string(s.batt0 - s.batt1) + "%", "battery used"});
+        ImVec2 p = ImGui::GetCursorScreenPos(); const float h = px(300); if (nav_button("session", ImVec2(w, h))) g_snd = Snd::None; focus_here(); glass(dl, p, ImVec2(p.x + w, p.y + h), px(24), C_CARD); if (lit()) dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(C_ACCENT, 0.8f), px(24), 0, px(2));
+        const float cw = (w - px(48)) / (float)k.size(); for (size_t i = 0; i < k.size(); i++) { text_at(dl, F_DISP, 40, ImVec2(p.x + px(28) + cw * (float)i, p.y + px(18)), C_TEXT, k[i].first.c_str()); text_at(dl, F_REG, 20, ImVec2(p.x + px(28) + cw * (float)i, p.y + px(70)), C_DIM, k[i].second.c_str()); }
+        session_graph(dl, s, ImVec2(p.x + px(28), p.y + px(118)), ImVec2(p.x + w - px(28), p.y + h - px(24))); ImGui::Dummy(ImVec2(0, px(2)));
+        if (s.before > 0 && s.avg > 0) { double df = s.avg - s.before; char t[96]; if (df > 1 || df < -1) snprintf(t, sizeof t, "%.0f fps %s than the session before it", df < 0 ? -df : df, df > 0 ? "faster" : "slower"); else snprintf(t, sizeof t, "As fast as the session before it"); ImGui::PushFont(F_REG, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextUnformatted(t); ImGui::PopStyleColor(); ImGui::PopFont(); }
+    }
+    section("Save timeline"); const std::string tid = g.tid;
+    if (toggle_row("Keep a copy when the game saves", "The newest 10, each with a picture where the engine can take one. They start again from that save, not from the exact moment", timeline_on(tid), w)) C.set(tid + ".save_timeline", timeline_on(tid) ? "0" : "1");
+    if (!(s.ended && s.avg > 0)) focus_here();
+    if (pts.empty()) detail_row("No copies yet", "They appear here after the game has saved while you play", w);
+    SavePoint sel; bool any = false;
+    for (auto &q : pts) {
+        ImVec2 p = ImGui::GetCursorScreenPos(); const float h = px(126); ImGui::PushID(q.name.c_str()); bool pressed = nav_button("point", ImVec2(w, h)); if (ImGui::IsItemFocused()) { sel = q; any = true; } const bool on = lit(); const bool vis = ImGui::IsItemVisible(); ImGui::PopID(); row_bg(dl, p, ImVec2(p.x + w, p.y + h), on);
+        ImVec2 a(p.x + px(14), p.y + px(12)), b(a.x + (h - px(24)) * 16 / 9, p.y + h - px(12)); dl->AddRectFilled(a, b, C_BG, px(12)); if (vis) { if (SDL_Texture *t = pic(q.picture)) fit_image(dl, t, a, b, px(12)); else if (q.picture.empty()) text_mid(dl, F_REG, 19, ImVec2((a.x + b.x) / 2, (a.y + b.y) / 2 - px(12)), C_FAINT, "No picture"); }
+        char c[48]; time_t tt = (time_t)q.time; tm lt; localtime_r(&tt, &lt); strftime(c, sizeof c, "%H:%M", &lt); std::string day = play_last_text(q.time), t = day.empty() ? c : day + ", " + c; t[0] = (char)toupper((unsigned char)t[0]);
+        text_at(dl, F_SEMI, 26, ImVec2(b.x + px(26), p.y + px(28)), C_TEXT, t.c_str()); long long in = atoll(q.session.c_str()); text_at(dl, F_REG, 21, ImVec2(b.x + px(26), p.y + px(70)), C_DIM, (std::string(q.kept ? "Kept for good  ·  " : "") + (in < 60 ? "at the start of a session" : play_time_text(in) + " into a session")).c_str());
+        chevron(dl, ImVec2(p.x + w - px(38), p.y + h / 2), px(9), 1, on ? C_TEXT : C_FAINT);
+        if (pressed) { SavePoint c2 = q; confirm("Go back to this save?", t + "\n\nThe game starts from this save the next time you play. The save you have now is backed up first (Game settings, Saves).", "Go back to it", [tid, c2] { std::string m; bool ok = timeline_restore(tid, c2, m); message(ok ? "You are back at that save" : "Not restored", m); g_jo_read = true; }); }
+    }
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild();
+    if (any && !g_message_open && pad_pressed(ImGuiKey_GamepadFaceLeft)) confirm("Delete this copy?", "Your save itself stays as it is.", "Delete", [sel] { timeline_remove(sel); g_jo_read = true; });
+    if (any && !g_message_open && pad_pressed(ImGuiKey_GamepadFaceUp)) { timeline_keep(sel, !sel.kept); for (auto &q : pts) if (q.name == sel.name) q.kept = !sel.kept; g_snd = sel.kept ? Snd::Off : Snd::On; }
+    if (back_pressed() && !typing) { shots_free(true); g_jo_read = true; back(); } if (any) hints({{"A", "Go back to it"}, {"Y", sel.kept ? "Don't keep" : "Keep for good"}, {"X", "Delete"}, {"B", "Back"}}); else hints({{"A", "Select"}, {"B", "Back"}});
+}
+
 // ---------- Change buttons: what each button of the controller is in this game ----------
 static void screen_buttons() {
     Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("Buttons · " + g.name).c_str()); float w = page_begin("buttons"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
@@ -2615,6 +2734,11 @@ static void screen_buttons() {
         std::string v = m.count(b.id) ? m[b.id] : ""; if (v == def) v = "";
         if (choice_row(b.name, v.empty() ? nullptr : ("Usually " + shown(def)).c_str(), o, v, w)) pad_map_set(g.tid, b.id, v);
         if (m.empty()) focus_here();
+    }
+    if (!aw_mode(g)) {
+        section("Press by itself"); ImGui::PushFont(F_REG, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextWrapped("Turbo presses a button again and again while you hold it. Stays pressed keeps it down until you press it again. A game at 30 fps can miss some of the fastest presses."); ImGui::PopStyleColor(); ImGui::PopFont();
+        for (auto &b : pad_buttons()) { if (!strncmp(b.id, "DPAD", 4) || !strcmp(b.id, "BUTTON_START") || !strcmp(b.id, "BUTTON_SELECT")) continue;
+            std::string v = turbo_of(g.tid, b.id); ImGui::PushID(b.id); if (choice_row((std::string(b.name) + "##t").c_str(), nullptr, {{"", "Normal"}, {"5", "Turbo, slow"}, {"8", "Turbo"}, {"12", "Turbo, fast"}, {"stay", "Stays pressed"}}, v, w)) turbo_set(g.tid, b.id, v); ImGui::PopID(); }
     }
     ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) back(); hints({{"A", "Change"}, {"Left/Right", "Change"}, {"B", "Back"}});
 }
@@ -2706,7 +2830,7 @@ int main(int argc, char **argv) {
     else if (!keys_ok() || !is_dir(C.get("games_dir"))) go(Screen::Setup);
     else { go(Screen::Library); LIB.rescan(); }
     if (!g_launch_mode && C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
-    if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); game_updates_watch(); logs_shrink_async(); }
+    if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); game_updates_watch(); companions_watch(); logs_shrink_async(); }
     std::string why; if (!g_launch_mode && !tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
     // ---- screenshot hooks for the build machine's checks: PNL_SHOT=<file.bmp> after PNL_SHOT_FRAMES frames; PNL_DEMO=1 fills the library with sample games ----
     const char *shot = getenv("PNL_SHOT"); int shot_frames = getenv("PNL_SHOT_FRAMES") ? atoi(getenv("PNL_SHOT_FRAMES")) : 30, frame = 0;
@@ -2742,6 +2866,8 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "buttons")) { g_sel_tid = LIB.games[0].tid; go(Screen::Buttons); }
         if (sc && !strcmp(sc, "setup")) { g_stack.clear(); go(Screen::Setup); }
         if (sc && !strcmp(sc, "who")) { g_who_game = LIB.games[0].name; go(Screen::Who); }
+        if (sc && (!strcmp(sc, "companions") || !strcmp(sc, "companion"))) { if (const char *t = getenv("PNL_DEMO_TID")) LIB.games[0].tid = t; companions_open(!strcmp(sc, "companion") ? LIB.games[0].tid : ""); }
+        if (sc && !strcmp(sc, "journal")) { LIB.games[0].pack_dir = "/"; g_sel_tid = LIB.games[0].tid; go(Screen::Journal); }
         if (sc && !strcmp(sc, "players")) go(Screen::Players);
         if (sc && !strcmp(sc, "player")) { auto v = players(); player_open(&v.back(), (int)v.size()); }
         if (sc && !strcmp(sc, "pictures")) { auto v = players(); go(Screen::Players); player_open(&v.back(), (int)v.size()); go(Screen::Pictures); }
@@ -2817,7 +2943,7 @@ int main(int argc, char **argv) {
             restore_id = g_stack.size() < depth ? return_to[cur()] : 0;
             depth = g_stack.size();
         }
-        take_finished_build(); queue_tick(); report_poll(); cheats_poll();
+        take_finished_build(); queue_tick(); report_poll(); cheats_poll(); companions_poll();
         switch (cur()) {
         case Screen::Prepare: screen_prepare(); break;
         case Screen::Setup: screen_setup(); break;
@@ -2844,6 +2970,8 @@ int main(int argc, char **argv) {
         case Screen::Buttons: screen_buttons(); break;
         case Screen::Best: screen_best(); break;
         case Screen::Cheats: screen_cheats(); break;
+        case Screen::Companions: screen_companions(); break;
+        case Screen::Journal: screen_journal(); break;
         }
         // A removed item falls back to the page default on the next frame.
         restore_id = 0;
