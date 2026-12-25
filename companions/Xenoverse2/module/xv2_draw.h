@@ -54,6 +54,24 @@ class Canvas {
             float d = out(float(i) + .5f, float(j) + .5f, x, y, bw, bh, r, lean); dot(i, j, c.rgb, c.a * std::clamp(.5f - d, 0.f, 1.f) * std::clamp(.5f + d + t, 0.f, 1.f));
         }
     }
+    /// A panel with its top left and bottom right corners cut off, a hairline and a bright top edge.
+    void panel(float x, float y, float bw, float bh, float cut, Ink a, Ink b, Ink edge) {
+        for (int j = std::max(0, int(y) - 1); j < std::min(h, int(y + bh) + 2); ++j) for (int i = std::max(0, int(x) - 1); i < std::min(w, int(x + bw) + 2); ++i) {
+            const float X = float(i) + .5f, Y = float(j) + .5f, d = std::max({out(X, Y, x, y, bw, bh, 5, 0), (cut - (X - x) - (Y - y)) * .7071f, (cut - (x + bw - X) - (y + bh - Y)) * .7071f}), c = std::clamp(.5f - d, 0.f, 1.f); if (c <= 0) continue;
+            const float t = (Y - y) / bh; dot(i, j, mix(a.rgb, b.rgb, t), c * (a.a + (b.a - a.a) * t)); dot(i, j, edge.rgb, edge.a * c * std::clamp(d + 2.f, 0.f, 1.f) * (1 - .72f * std::clamp((X - x) / bw * .6f + t * .6f, 0.f, 1.f)));
+        }
+    }
+    /// A Dragon Ball with its stars (1 to 7).
+    void ball(float cx, float cy, float r, int stars, float al = 1) {
+        for (int j = int(cy - r) - 1; j <= int(cy + r) + 1; ++j) for (int i = int(cx - r) - 1; i <= int(cx + r) + 1; ++i) {
+            const float x = (float(i) + .5f - cx) / r, y = (float(j) + .5f - cy) / r, d = std::hypot(x, y), c = std::clamp((1 - d) * r + .5f, 0.f, 1.f); if (c <= 0) continue;
+            const float l = std::clamp(1.05f - std::hypot(x + .28f, y + .34f) * .72f, 0.f, 1.f); u32 k = l > .6f ? mix(0xFF9A1C, 0xFFD968, (l - .6f) / .4f) : mix(0xB23A05, 0xFF9A1C, l / .6f); if (d > .86f) k = mix(k, 0xFFC25A, (d - .86f) * 2.6f); dot(i, j, k, c * al);
+        }
+        static const float at[7][7][2] = {{{0, 0}}, {{-.26f, .12f}, {.26f, -.12f}}, {{0, -.27f}, {-.29f, .2f}, {.29f, .2f}}, {{-.25f, -.25f}, {.25f, -.25f}, {-.25f, .25f}, {.25f, .25f}}, {{0, 0}, {0, -.42f}, {.42f, 0}, {0, .42f}, {-.42f, 0}},
+            {{0, 0}, {0, -.44f}, {.42f, -.12f}, {.27f, .38f}, {-.27f, .38f}, {-.42f, -.12f}}, {{0, 0}, {-.23f, -.4f}, {.23f, -.4f}, {.46f, 0}, {.23f, .4f}, {-.23f, .4f}, {-.46f, 0}}};
+        const int n = std::clamp(stars, 1, 7); for (int k = 0; k < n; ++k) star(cx + at[n - 1][k][0] * r, cy + at[n - 1][k][1] * r, r * (n == 1 ? .34f : n < 5 ? .25f : .2f), {0xC41E0A, al});
+        glow(cx - r * .38f, cy - r * .46f, r * .42f, {0xFFFFFF, .75f * al});
+    }
     void glow(float cx, float cy, float r, Ink c) { for (int j = std::max(0, int(cy - r)); j < std::min(h, int(cy + r) + 1); ++j) for (int i = std::max(0, int(cx - r)); i < std::min(w, int(cx + r) + 1); ++i) { float d = 1 - std::hypot(float(i) - cx, float(j) - cy) / r; if (d > 0) dot(i, j, c.rgb, c.a * d * d); } }
     void star(float cx, float cy, float r, Ink c) {   // five points
         for (int j = int(cy - r) - 1; j <= int(cy + r) + 1; ++j) for (int i = int(cx - r) - 1; i <= int(cx + r) + 1; ++i) { int in = 0; for (int s = 0; s < 9; ++s) { float x = float(i) + float(s % 3) / 3 + .17f - cx, y = float(j) + float(s / 3) / 3 + .17f - cy, a = std::atan2(x, -y), k = 6.2831853f / 5; a = std::fabs(std::remainder(a, k)); float d = std::hypot(x, y), ro = r, ri = r * .45f, ex = ri * std::sin(k / 2), ey = ri * std::cos(k / 2), X = d * std::sin(a), Y = d * std::cos(a); in += (ex - 0) * (Y - ro) - (ey - ro) * (X - 0) < 0; } dot(i, j, c.rgb, c.a * float(in) / 9); }

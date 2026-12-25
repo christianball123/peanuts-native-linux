@@ -181,18 +181,20 @@ struct Msg {
     static u64 count(const Bytes& b) { View v(b); return v.magic("#MSG") ? u64(v.w(8)) + 1 : 0; }
     bool open(const Bytes& b) {
         View v(b); if (!v.magic("#MSG")) return false;
-        bool un = v.h(4) == 0x100, uv = v.h(6) != 0; u32 n = v.w(8), na = v.w(12), la = v.w(20); if (n > 200000 || !v.has(na, u64(n) * 16) || !v.has(la, u64(n) * 8)) return false;
-        auto str = [&](u32 at, bool wide) {
+        // how a letter is stored: 1 byte, 2 (the PC version) or 4 (the Switch version, where a few signs - line feed [ ] % * - still take 2)
+        auto wide = [](u16 f) { int x = f >> 8 ? f >> 8 : f & 255; return x > 2 ? 2 : x; }; const int un = wide(v.h(4)), uv = wide(v.h(6)); u32 n = v.w(8), na = v.w(12), la = v.w(20); if (n > 200000 || !v.has(na, u64(n) * 16) || !v.has(la, u64(n) * 8)) return false;
+        auto str = [&](u32 at, int wide) {
             if (!wide) return v.z(at, 4096);
+            if (wide == 2) { std::string s; for (u64 o = at; v.has(o, 2) && s.size() < 8192;) { u32 c = v.h(o); if (!c) break; o += v.has(o, 4) && !v.h(o + 2) ? 4 : 2; put_utf8(s, c); } return s; }
             std::string s; for (u64 o = at; v.has(o, 2) && s.size() < 8192; o += 2) { u32 c = v.h(o); if (!c) break; if (c >= 0xd800 && c < 0xdc00) { u32 l = v.h(o + 2); if (l >= 0xdc00 && l < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (l - 0xdc00); o += 2; } } put_utf8(s, c); } return s; };
         for (u32 i = 0; i < n; ++i) {
             names.push_back(str(v.w(na + u64(i) * 16), un)); u32 k = v.w(la + u64(i) * 8), at = v.w(la + u64(i) * 8 + 4); std::string t;
             for (u32 j = 0; j < k && j < 16; ++j) { std::string s = str(v.w(at + u64(j) * 16), uv); if (!t.empty()) t += ' '; t += s; }
-            texts.push_back(plain(t)); by.emplace(names.back(), i);
+            texts.push_back(plain(t)); by.emplace(lower(names.back()), i);
         }
         return true;
     }
-    std::string named(const std::string& n) const { auto i = by.find(n); return i == by.end() ? std::string() : texts[i->second]; }
+    std::string named(const std::string& n) const { auto i = by.find(lower(n)); return i == by.end() ? std::string() : texts[i->second]; }
     std::string at(u32 i) const { return i < texts.size() ? texts[i] : std::string(); }
 };
 
@@ -268,7 +270,28 @@ struct Emb {
     }
 };
 void block_bc(int kind, const u8* in, u32 out[16]);   // xv2_draw.h: BC1, 2, 3 and 7 blocks
+/// The Switch's own texture file ("DFvN": a header and blocks, one describing the picture, one with its bytes in the GPU's order).
+inline bool xtx(View v, Image& im) {
+    u64 info = 0, data = 0, size = 0; for (u64 o = v.w(4), k = 0; k < 16 && v.has(o, 0x24) && !std::memcmp(v.p + o, "HBvN", 4); ++k) { u64 len = v.q(o + 8), at = o + v.q(o + 16); u32 t = v.w(o + 24); if (at < o || len > v.n || !v.has(at, len)) return false; if (t == 2 && !info && len >= 0x78) info = at; if (t == 3 && !data) { data = at; size = len; } o = at + len; if (info && data) break; }
+    if (!info || !data) return false;
+    const u32 w = v.w(info + 12), h = v.w(info + 16), f = v.w(info + 28); if (!w || !h || w > 4096 || h > 4096) return false;
+    int kind = 0; if (f == 0x41 || f == 0x42 || f == 0x45 || f == 0x46) kind = 1; else if (f == 0x43 || f == 0x47) kind = 2; else if (f == 0x44 || f == 0x48) kind = 3; else if (f == 0x4d || f == 0x4e) kind = 7; else if (f == 0x25 || f == 0x38) kind = 32; else if (f == 1) kind = 8; else return false;
+    const u32 bs = kind == 1 ? 8 : kind == 32 ? 4 : kind == 8 ? 1 : 16; const bool blocks = kind < 8; const u32 bw = blocks ? (w + 3) / 4 : w, bh = blocks ? (h + 3) / 4 : h, gobs = (bw * bs + 63) / 64;
+    // the height of a block of GOBs: what the file says when the bytes agree, else the usual one for this height
+    auto full = [&](u32 g) { return u64(gobs) * 64 * ((bh + 8 * g - 1) / (8 * g)) * 8 * g; };
+    u32 g = v.w(info + 0x6c) & 7, G = g <= 5 ? 1u << g : 0; if (!G || full(G) > size) { G = 16; while (G > 1 && bh <= 8 * G / 2 + 8 * G / 6) G /= 2; while (G > 1 && full(G) > size) G /= 2; }
+    if (full(G) > size) return false;
+    auto at = [&](u32 x, u32 y) { u64 a = u64(y / (8 * G)) * gobs * G * 512 + u64(x / 64) * G * 512 + u64(y % (8 * G) / 8) * 512; x %= 64; y %= 8; return data + a + (x / 32) * 256 + (y / 2) * 64 + (x % 32 / 16) * 32 + (y % 2) * 16 + x % 16; };
+    im.w = int(w); im.h = int(h); im.px.assign(size_t(w) * h, 0);
+    for (u32 y = 0; y < bh; ++y) for (u32 x = 0; x < bw; ++x) {
+        const u64 a = at(x * bs, y); if (!v.has(a, bs)) return false;
+        if (kind == 32) im.px[size_t(y) * w + x] = v.w(a); else if (kind == 8) im.px[size_t(y) * w + x] = 0xff000000u | u32(v.b(a)) * 0x10101u;
+        else { u32 o[16]; block_bc(kind, v.p + a, o); for (u32 j = 0; j < 16; ++j) { u32 X = x * 4 + j % 4, Y = y * 4 + j / 4; if (X < w && Y < h) im.px[size_t(Y) * w + X] = o[j]; } }
+    }
+    return true;
+}
 inline bool dds(View v, Image& im) {
+    if (v.magic("DFvN")) return xtx(v, im);
     if (!v.magic("DDS ") || v.n < 128) return false;
     int h = int(v.w(12)), w = int(v.w(16)); if (w < 1 || h < 1 || w > 4096 || h > 4096) return false;
     u32 fl = v.w(80), cc = v.w(84), bits = v.w(88); size_t at = 128; int kind = 0;

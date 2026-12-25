@@ -2,7 +2,7 @@
  "format": 1,
  "title_id": "010078D000F88000",
  "name": "DRAGON BALL XENOVERSE 2",
- "version": "1.0.0",
+ "version": "1.1.0",
  "min_runtime": 22,
  "requires_module": true,
  "_about": "Peanuts Native for Linux: names, quests, portraits and texts are read from the player's own game files, fighters from the player's own save. Made by make_manifest.py.",
@@ -161,7 +161,7 @@
       20,
       114,
       590,
-      250
+      252
      ],
      "bg": 0,
      "color": 0,
@@ -543,20 +543,20 @@
      "type": "image",
      "rect": [
       656,
-      586,
+      604,
       538,
       76
      ],
      "src": "module:xv:o/{i}",
      "repeat": 6,
      "repeat_bind": "xv.others",
-     "repeat_dy": 78
+     "repeat_dy": 80
     },
     {
      "type": "bar",
      "rect": [
       668,
-      624,
+      642,
       514,
       22
      ],
@@ -569,7 +569,7 @@
      "frame": 0,
      "repeat": 6,
      "repeat_bind": "xv.others",
-     "repeat_dy": 78
+     "repeat_dy": 80
     },
     {
      "type": "image",
@@ -725,14 +725,14 @@
       28,
       186,
       1184,
-      108
+      114
      ],
      "src_format": "module:xv:q/{i}/%d",
      "bind": "xv.rev",
      "need_bind": "xv.qlist",
      "repeat": 400,
      "repeat_bind": "xv.quests",
-     "repeat_dy": 110,
+     "repeat_dy": 114,
      "scroll": "xv.qs",
      "on_tap": "quest",
      "payload": "{i}"
@@ -862,7 +862,7 @@
       886
      ],
      "count_bind": "xv.quests",
-     "row_h": 110,
+     "row_h": 114,
      "bar": "#FFFF8A1E",
      "bar_track": "#33FFFFFF",
      "bar_w": 6,
@@ -888,19 +888,19 @@
     {
      "type": "image",
      "rect": [
-      40,
-      116,
-      190,
-      214
+      26,
+      112,
+      292,
+      162
      ],
      "src_format": "module:xv:r/{i}/%d",
      "bind": "xv.rev",
      "need_bind": "xv.clist",
      "repeat": 512,
      "repeat_bind": "xv.cast",
-     "repeat_cols": 6,
-     "repeat_dx": 194,
-     "repeat_row_dy": 218,
+     "repeat_cols": 4,
+     "repeat_dx": 296,
+     "repeat_row_dy": 166,
      "scroll": "xv.rs",
      "on_tap": "chara",
      "payload": "{i}"
@@ -1024,19 +1024,19 @@
     {
      "id": "xv.rs",
      "rect": [
-      40,
-      116,
-      1180,
-      956
+      26,
+      112,
+      1200,
+      962
      ],
      "count_bind": "xv.cast",
-     "row_h": 218,
+     "row_h": 166,
      "bar": "#FFFF8A1E",
      "bar_track": "#33FFFFFF",
      "bar_w": 6,
      "show_bind": "xv.clist",
      "reset_bind": "xv.ready",
-     "cols": 6
+     "cols": 4
     }
    ]
   },
@@ -1058,9 +1058,9 @@
      "type": "image",
      "rect": [
       26,
-      116,
+      112,
       292,
-      150
+      162
      ],
      "src_format": "module:xv:m/{i}/%d",
      "bind": "xv.rev",
@@ -1068,7 +1068,7 @@
      "repeat_bind": "xv.masters",
      "repeat_cols": 4,
      "repeat_dx": 296,
-     "repeat_row_dy": 154,
+     "repeat_row_dy": 166,
      "scroll": "xv.ms"
     },
     {
@@ -1164,12 +1164,12 @@
      "id": "xv.ms",
      "rect": [
       26,
-      116,
+      112,
       1200,
-      956
+      962
      ],
      "count_bind": "xv.masters",
-     "row_h": 154,
+     "row_h": 166,
      "bar": "#FFFF8A1E",
      "bar_track": "#33FFFFFF",
      "bar_w": 6,
@@ -1406,13 +1406,13 @@
       28,
       316,
       1184,
-      92
+      96
      ],
      "src_format": "module:xv:b/{i}/%d",
      "bind": "xv.rev",
      "repeat": 1024,
      "repeat_bind": "xv.bag",
-     "repeat_dy": 92,
+     "repeat_dy": 94,
      "scroll": "xv.bs"
     },
     {
@@ -1513,7 +1513,7 @@
       756
      ],
      "count_bind": "xv.bag",
-     "row_h": 92,
+     "row_h": 94,
      "bar": "#FFFF8A1E",
      "bar_track": "#33FFFFFF",
      "bar_w": 6,

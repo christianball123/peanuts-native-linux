@@ -15,25 +15,25 @@ def page(i, *w, scrolls=()):
             *[tap(16 + 200 * k, 0, 200, 92, 'tab.' + t) for k, t in enumerate(TABS) if k != i]], **({'scrolls': list(scrolls)} if scrolls else {})}
 bar = lambda x, y, w, h, bind, src, **k: {'type': 'bar', 'rect': [x, y, w, h], 'bind': bind, 'max': 10000, 'fill_dir': 'right', 'image': 'module:xv:' + src, 'color': 0, 'bg': 0, 'frame': 0, **k}
 scroll = lambda id, rect, n, row, gate, reset, **k: {'id': id, 'rect': rect, 'count_bind': n, 'row_h': row, 'bar': '#FFFF8A1E', 'bar_track': '#33FFFFFF', 'bar_w': 6, 'show_bind': gate, 'reset_bind': reset, **k}
-fighter = page(0, live(0, 100, 1240, 980, 'hero'), tap(20, 114, 590, 250, 'hero', 1, need_bind='xv.many'), *[tap(648 + 69 * i, 128, 68, 66, 'set', i, need_bind='xv.save') for i in range(8)])
+fighter = page(0, live(0, 100, 1240, 980, 'hero'), tap(20, 114, 590, 252, 'hero', 1, need_bind='xv.many'), *[tap(648 + 69 * i, 128, 68, 66, 'set', i, need_bind='xv.save') for i in range(8)])
 battle = page(1, live(0, 100, 1240, 980, 'battle'), bar(212, 246, 976, 60, 'xv.hp', 'bar/0', need_bind='xv.fight'), bar(212, 342, 976, 48, 'xv.ki', 'bar/1', need_bind='xv.fight'), bar(212, 424, 976, 48, 'xv.st', 'bar/2', need_bind='xv.fight'),
               *[{'type': 'image', 'rect': [1136 - 36 * d, 248, 40, 56], 'src_format': 'module:xv:d/%d', 'bind': f'xv.d{d}', 'need_bind': f'xv.s{d}'} for d in range(8)],
-              img(656, 586, 538, 76, 'o/{i}', repeat=6, repeat_bind='xv.others', repeat_dy=78), bar(668, 624, 514, 22, 'xv.o{i}', 'bar/3', repeat=6, repeat_bind='xv.others', repeat_dy=78))
-Q = scroll('xv.qs', [28, 186, 1200, 886], 'xv.quests', 110, 'xv.qlist', 'xv.filter')
-R = scroll('xv.rs', [40, 116, 1180, 956], 'xv.cast', 218, 'xv.clist', 'xv.ready', cols=6)
-M = scroll('xv.ms', [26, 116, 1200, 956], 'xv.masters', 154, 'xv.ready', 'xv.ready', cols=4)
-B = scroll('xv.bs', [28, 316, 1200, 756], 'xv.bag', 92, 'xv.ready', 'xv.bagtab')
+              img(656, 604, 538, 76, 'o/{i}', repeat=6, repeat_bind='xv.others', repeat_dy=80), bar(668, 642, 514, 22, 'xv.o{i}', 'bar/3', repeat=6, repeat_bind='xv.others', repeat_dy=80))
+Q = scroll('xv.qs', [28, 186, 1200, 886], 'xv.quests', 114, 'xv.qlist', 'xv.filter')
+R = scroll('xv.rs', [26, 112, 1200, 962], 'xv.cast', 166, 'xv.clist', 'xv.ready', cols=4)
+M = scroll('xv.ms', [26, 112, 1200, 962], 'xv.masters', 166, 'xv.ready', 'xv.ready', cols=4)
+B = scroll('xv.bs', [28, 316, 1200, 756], 'xv.bag', 94, 'xv.ready', 'xv.bagtab')
 detail = lambda src, gate: [live(0, 100, 1240, 980, src, need_bind=gate), tap(1020, 120, 200, 84, 'back', 0, need_bind=gate)]
 quests = page(2, live(0, 100, 1240, 82, 'qh', need_bind='xv.qlist'), *[tap(28 + 204 * i, 106, 200, 72, 'filter', i, need_bind='xv.qlist') for i in range(3)],
-              live(28, 186, 1184, 108, 'q/{i}', need_bind='xv.qlist', repeat=400, repeat_bind='xv.quests', repeat_dy=110, scroll='xv.qs', on_tap='quest', payload='{i}'), *detail('qc', 'xv.qopen'), scrolls=[Q])
-roster = page(3, live(40, 116, 190, 214, 'r/{i}', need_bind='xv.clist', repeat=512, repeat_bind='xv.cast', repeat_cols=6, repeat_dx=194, repeat_row_dy=218, scroll='xv.rs', on_tap='chara', payload='{i}'), *detail('rc', 'xv.copen'), scrolls=[R])
-masters = page(4, live(26, 116, 292, 150, 'm/{i}', repeat=33, repeat_bind='xv.masters', repeat_cols=4, repeat_dx=296, repeat_row_dy=154, scroll='xv.ms'), scrolls=[M])
+              live(28, 186, 1184, 114, 'q/{i}', need_bind='xv.qlist', repeat=400, repeat_bind='xv.quests', repeat_dy=114, scroll='xv.qs', on_tap='quest', payload='{i}'), *detail('qc', 'xv.qopen'), scrolls=[Q])
+roster = page(3, live(26, 112, 292, 162, 'r/{i}', need_bind='xv.clist', repeat=512, repeat_bind='xv.cast', repeat_cols=4, repeat_dx=296, repeat_row_dy=166, scroll='xv.rs', on_tap='chara', payload='{i}'), *detail('rc', 'xv.copen'), scrolls=[R])
+masters = page(4, live(26, 112, 292, 162, 'm/{i}', repeat=33, repeat_bind='xv.masters', repeat_cols=4, repeat_dx=296, repeat_row_dy=166, scroll='xv.ms'), scrolls=[M])
 items = page(5, live(0, 100, 1240, 212, 'bh', need_bind='xv.ready'), *[tap(30 + 238 * (i % 5), 108 + 66 * (i // 5), 230, 64, 'bag', i, need_bind='xv.ready') for i in range(13)],
-             live(28, 316, 1184, 92, 'b/{i}', repeat=1024, repeat_bind='xv.bag', repeat_dy=92, scroll='xv.bs'), scrolls=[B])
+             live(28, 316, 1184, 96, 'b/{i}', repeat=1024, repeat_bind='xv.bag', repeat_dy=94, scroll='xv.bs'), scrolls=[B])
 pages = [fighter, battle, quests, roster, masters, items]
 for p in pages: p['widgets'] = [w for w in p['widgets'] if w]
 module = lambda a: {'kind': 'module', 'action': a, 'argument': '$payload'}
-man = {'format': 1, 'title_id': '010078D000F88000', 'name': 'DRAGON BALL XENOVERSE 2', 'version': '1.0.0', 'min_runtime': 22, 'requires_module': True,
+man = {'format': 1, 'title_id': '010078D000F88000', 'name': 'DRAGON BALL XENOVERSE 2', 'version': '1.1.0', 'min_runtime': 22, 'requires_module': True,
        '_about': "Peanuts Native for Linux: names, quests, portraits and texts are read from the player's own game files, fighters from the player's own save. Made by make_manifest.py.",
        'module': {'abi': 1, 'build_ids': BUILDS}, 'canvas_w': 1240, 'canvas_h': 1080, 'background': '#FF0A0F22', 'nav': False, 'haptics': {'enabled': True, 'respect_system': True, 'tap': 'click', 'refused': 'off'},
        'derived': [{'name': 'xv.qlist', 'expr': 'xv.ready > 0 && xv.qopen < 1'}, {'name': 'xv.clist', 'expr': 'xv.ready > 0 && xv.copen < 1'}],
