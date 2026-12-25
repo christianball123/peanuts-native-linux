@@ -117,7 +117,11 @@ cp "$B/fonts/standard.ttf" "$B/fonts/nintendo_ext.ttf" "$S/fonts/"
 mkdir -p "$S/fonts/starfox"; cp "$HERE/assets/starfox-fonts/"* "$S/fonts/starfox/"   # Star Fox's companion page (ci/aw/pnl_starfox.c)
 python3 "$HERE/builder/pnl_tool.py" catalog "$B/pn/peanuts/games.json" "$S/catalog.tsv"
 # the kit versions the profiles in here are as new as (ci/build.sh), of the games that have one: a game without is offered its kit
-[ -f "$B/kit-versions.tsv" ] && while IFS=$'\t' read -r i v; do [ ! -f "$E/dm/games/$i/game.tsv" ] || printf '%s\t%s\n' "$i" "$v"; done < "$B/kit-versions.tsv" > "$S/kit-versions.tsv" && echo "build kits: $(wc -l < "$S/kit-versions.tsv") profiles with a kit version"
+if [ -f "$B/kit-versions.tsv" ]; then   # (this script runs under plain sh: no $'\t')
+  while IFS="$(printf '\t')" read -r i v; do [ ! -f "$E/dm/games/$i/game.tsv" ] || printf '%s\t%s\n' "$i" "$v"; done < "$B/kit-versions.tsv" > "$S/kit-versions.tsv"
+  echo "build kits: $(wc -l < "$S/kit-versions.tsv") profiles with a kit version"
+  [ -s "$S/kit-versions.tsv" ] || { echo "no profile got its kit version" >&2; exit 1; }
+fi
 cp "$HERE/appimage/install-max-clocks.sh" "$S/"
 # the bottom screen's companion packages, one folder per title id
 [ -d "$B/companions" ] && cp -a "$B/companions" "$S/companions"
