@@ -4,8 +4,14 @@
 #include "core.hpp"
 #include "sound.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
 namespace pn {
 
 struct Tone { float at, len, f0, f1, gain; };   // when it starts and how long (s), its pitch from and to (Hz)
