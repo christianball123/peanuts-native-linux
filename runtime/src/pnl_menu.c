@@ -1,7 +1,9 @@
 // The in-game menu (Start + Select). peanuts-run draws it into an RGBA picture and hands it to the host's overlay (nxhost_overlay_set slot 0), which the
 // present draws over every game frame. The game keeps running behind it; while the menu is open the controller's buttons go to the menu only.
 //
-//   Resume · Bottom screen Shown/Hidden · Frame rate cap (the game's / 30 / 60 ...) · Frame rate counter On/Off · Console mode Handheld/Docked · Local play (when on in Game settings) · CRT filter · Quit game
+//   Resume · Take a screenshot · Bottom screen Shown/Hidden · Power · Frame rate cap (the game's / 30 / 60 ...) · Frame rate counter On/Off · Console mode Handheld/Docked ·
+//   Local play (when on in Game settings) · CRT filter · Cheats (when the game has a cheat file) · Quit game. At the top right: the time, the battery, the temperature.
+//   The stats page on the bottom screen (pnl_stats.c) has a few of these as touch buttons: pnl_menu_quick
 //
 // Text: Inter (the launcher's font, in the AppImage's share/peanuts-native/fonts) through stb_truetype.
 //
@@ -34,7 +36,7 @@ extern atomic_int pnl_bottom_blank;     // pnl_companion.c: 1 = the bottom scree
 int pnl_companion_active(void);
 #include "pnl_amiibo.h"
 
-enum { IT_RESUME, IT_BOTTOM, IT_CAP, IT_FPS, IT_MODE, IT_LOCAL, IT_CRT, IT_AMIIBO, IT_CAPTURE, IT_QUIT, IT_N };
+enum { IT_RESUME, IT_SHOT, IT_BOTTOM, IT_POWER, IT_CAP, IT_FPS, IT_MODE, IT_LOCAL, IT_CRT, IT_AMIIBO, IT_CHEATS, IT_CAPTURE, IT_QUIT, IT_N };
 // Console mode, live: the host's operation mode (hle_oe.c dm_set_opmode: the game gets its operation mode notification, as when a Switch is docked or taken out)
 __attribute__((weak)) int dm_opmode(void);
 __attribute__((weak)) void dm_set_opmode(int m);
@@ -106,15 +108,43 @@ static void crt_step(int dir) {
     dm_gfx_ctl_env("DM_VK_CRT", v); fprintf(stderr, "[peanuts-run] CRT filter: %s\n", CRT_NAMES[crt_now]);
 }
 
+// A picture of the game (without the menu or the counters): the host writes the next frame it shows to a PNG on a thread of its own (vka_ctl.c)
+__attribute__((weak)) void dm_gfx_shot_at(long k, const char *path);
+// Cheats: the host's own engine for Atmosphère cheat files (hle_cheats.c), with the files of the mods that are on (the launcher's DM_CHEATS). What is switched on here is
+// remembered by it. Kinds: 0 a cheat, 1 always on (a master code), 2 cannot run, 3 a heading
+__attribute__((weak)) int dm_cheats_ncheats(void);
+__attribute__((weak)) int dm_cheats_nothers(void);
+__attribute__((weak)) const char *dm_cheat_name_at(int i);
+__attribute__((weak)) const char *dm_cheat_why_at(int i);
+__attribute__((weak)) int dm_cheat_kind_at(int i);
+__attribute__((weak)) int dm_cheat_on_at(int i);
+__attribute__((weak)) void dm_cheat_toggle(int i);
+static int cheats_n(void) { return dm_cheats_ncheats && dm_cheat_name_at && dm_cheat_kind_at && dm_cheat_on_at && dm_cheat_toggle ? dm_cheats_ncheats() : 0; }
+static int cheats_other(void) { return dm_cheats_nothers ? dm_cheats_nothers() : 0; }   // files for other versions of the game
+static int cheats_on(void) { int k = 0; for (int i = 0, n = cheats_n(); i < n; i++) k += dm_cheat_kind_at(i) == 0 && dm_cheat_on_at(i); return k; }
+// Power: Full power (the launcher's helper holds the clocks at the top), Balanced (the system's own clocks), Battery saver (those, and 30 fps where the game's limiter takes it).
+// The launcher holds the clocks: a change goes to it through PNL_POWER_FILE, and it keeps the choice for this game. PNL_POWER_CLOCKS=0: its helper is not set up, no Full power
+static const char *const POWER_IDS[] = {"full", "balanced", "saver"}, *const POWER_NAMES[] = {"Full power", "Balanced", "Battery saver"};
+static atomic_int g_power = -1;
+static int power_clocks(void) { const char *e = getenv("PNL_POWER_CLOCKS"); return e && !strcmp(e, "1"); }
+static int power_get(void) {
+    int p = atomic_load(&g_power); if (p >= 0) return p;
+    const char *e = getenv("PNL_POWER"); p = 1; for (int i = 0; i < 3; i++) if (e && !strcmp(e, POWER_IDS[i])) p = i;
+    if (p == 0 && !power_clocks()) p = 1;
+    atomic_store(&g_power, p); return p;
+}
+
 static struct {
     int ok, open, sel, w, h, show_fps, cap, rates;
     stbtt_fontinfo bold, reg; unsigned char *bold_data, *reg_data;
     uint32_t *px; char title[128];
     uint64_t fps_t; int fps_shown; uint32_t *fpx; int fw, fh;
-    int mode, asel, atop;   // mode 1: the amiibo list (asel 0: take it off the stand, 1..: the player's own); mode 2: Local play
+    int mode, asel, atop;   // mode 1: the amiibo list (asel 0: take it off the stand, 1..: the player's own); mode 2: Local play; mode 3: Cheats (asel, atop)
     signed char code[12]; int cpos; char lmsg[160];   // mode 2: the room code being entered (each slot an index into RC, -1 blank) and what the last Join said
     int searching; uint64_t toast_until; int toast;
+    char shot[1200]; uint64_t shot_until; int saver, cap_before; uint64_t saver_t, vit_t;   // a screenshot asked for; Battery saver's 30 fps: 1 to be set, 2 set
 } M;
+static atomic_uint g_quick; static atomic_int g_quick_cheat = -1, g_cap_now;   // the bottom screen's touch buttons (another thread): done in pnl_menu_tick
 
 static unsigned char *slurp(const char *path) {
     FILE *f = fopen(path, "rb"); if (!f) return NULL;
@@ -144,7 +174,7 @@ void pnl_menu_init(int w, int h, const char *title) {
         fprintf(stderr, "[peanuts-run] in-game menu: no font in %s: the menu is off\n", dir); return;
     }
     snprintf(M.title, sizeof M.title, "%s", title && *title ? title : "Peanuts Native");
-    M.w = w; M.h = h; M.ok = 1;
+    M.w = w; M.h = h; M.ok = 1; M.saver = getenv("PNL_POWER_FILE") && power_get() == 2;
 }
 void pnl_menu_resize(int w, int h) { if (w > 0 && h > 0) { M.w = w; M.h = h; if (M.open) pnl_menu_redraw(); } }
 int pnl_menu_is_open(void) { return M.open; }
@@ -267,7 +297,44 @@ static void cap_step(int dir) {
     for (int i = 0; i < 6; i++) if (M.rates >> i & 1) ch[n++] = k_rates[i];
     if (n < 2) return;
     int at = 0; for (int i = 0; i < n; i++) if (ch[i] == M.cap) at = i;
-    at = (at + dir + n) % n; M.cap = ch[at]; nxhost_fps_cap_set(M.cap);
+    at = (at + dir + n) % n; M.cap = ch[at]; M.saver = 0; nxhost_fps_cap_set(M.cap);   // (the player's own choice: Battery saver leaves it)
+}
+static void power_step(int dir) {
+    int p = power_get(), was = p; do p = (p + dir + 3) % 3; while (p == 0 && !power_clocks());
+    atomic_store(&g_power, p);
+    if (was == 2 && M.saver == 2) { nxhost_fps_cap_set(M.cap_before); cap_refresh(); }
+    M.saver = p == 2; M.saver_t = 0;
+    const char *f = getenv("PNL_POWER_FILE");
+    if (f && *f) { char t[1100]; snprintf(t, sizeof t, "%s.new", f); FILE *h = fopen(t, "we"); if (h) { fprintf(h, "%s\n", POWER_IDS[p]); if (fclose(h) == 0) rename(t, f); } }
+    fprintf(stderr, "[peanuts-run] power: %s\n", POWER_NAMES[p]);
+}
+static void saver_tick(uint64_t now_ms) {   // the game's frame rate limiter may come up a while after the start: looked for once a second
+    if (M.saver != 1 || now_ms - M.saver_t < 1000) return;
+    M.saver_t = now_ms; cap_refresh();
+    if (!(M.rates >> 2 & 1)) return;
+    M.cap_before = M.cap; M.saver = 2;
+    if (!M.cap || M.cap > 30) { nxhost_fps_cap_set(30); cap_refresh(); if (M.open) pnl_menu_redraw(); }
+}
+static void toast_draw(const char *t);
+static void toast_show(const char *t, int ms) { struct timespec n; clock_gettime(CLOCK_MONOTONIC, &n); M.toast = 3; M.toast_until = (uint64_t)n.tv_sec * 1000 + (uint64_t)n.tv_nsec / 1000000 + (uint64_t)ms; toast_draw(t); }
+static uint64_t mono_ms(void) { struct timespec n; clock_gettime(CLOCK_MONOTONIC, &n); return (uint64_t)n.tv_sec * 1000 + (uint64_t)n.tv_nsec / 1000000; }
+static int shot_can(void) { const char *d = getenv("PNL_SHOTS_DIR"); return dm_gfx_shot_at && d && *d; }
+static void shot_take(void) {
+    if (!shot_can() || M.shot[0]) return;
+    time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); char st[32]; strftime(st, sizeof st, "%Y-%m-%d_%H-%M-%S", &tm);
+    const char *d = getenv("PNL_SHOTS_DIR"); snprintf(M.shot, sizeof M.shot, "%s/%s.png", d, st);
+    for (int i = 2; i < 100 && access(M.shot, F_OK) == 0; i++) snprintf(M.shot, sizeof M.shot, "%s/%s-%d.png", d, st, i);
+    M.shot_until = mono_ms() + 6000; dm_gfx_shot_at(0, M.shot);
+}
+static int png_whole(const char *p) {   // its last chunk is written
+    unsigned char b[12]; FILE *f = fopen(p, "rbe"); if (!f) return 0;
+    int ok = fseek(f, -12, SEEK_END) == 0 && fread(b, 1, 12, f) == 12 && !memcmp(b + 4, "IEND", 4); fclose(f); return ok;
+}
+static void shot_tick(void) {
+    if (!M.shot[0]) return;
+    int ok = png_whole(M.shot); if (!ok && mono_ms() < M.shot_until) return;
+    fprintf(stderr, "[peanuts-run] screenshot %s: %s\n", ok ? "saved" : "not saved", M.shot); M.shot[0] = 0;
+    if (!M.open) toast_show(ok ? "Screenshot saved" : "The screenshot could not be saved", 2500);
 }
 static int item_shown(int it) {
     if (it == IT_BOTTOM) return pnl_companion_active();
@@ -276,11 +343,31 @@ static int item_shown(int it) {
     if (it == IT_CAPTURE) return pnl_capture_request && getenv("PNL_CAPTURE_MENU") && atoi(getenv("PNL_CAPTURE_MENU")) > 0;
     if (it == IT_MODE) return dm_opmode && dm_set_opmode;
     if (it == IT_LOCAL) return local_on();
+    if (it == IT_SHOT) return shot_can();
+    if (it == IT_POWER) return getenv("PNL_POWER_FILE") != NULL;
+    if (it == IT_CHEATS) return cheats_n() > 0 || cheats_other() > 0;
     return 1;
 }
 
 static void redraw_amiibo(uint32_t *px, int W, int H, float s);
 static void redraw_local(uint32_t *px, int W, int H, float s);
+static void redraw_cheats(uint32_t *px, int W, int H, float s);
+static float text_wrap(uint32_t *px, int W, int H, float size, float x, float y, float w, const char *s, col c);
+// The time, the battery and the temperature, at the top right of the menu (pnl_stats.c reads the last two)
+static void vitals_draw(uint32_t *px, int W, int H, float s, float right, float base, col dim) {
+    const float fs = 24 * s; char t[48]; float x = right; int batt = -1, charging = 0; float temp = 0; pnl_vitals(&batt, &charging, &temp);
+    time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); strftime(t, sizeof t, "%H:%M", &tm);
+    x -= text_w(&M.bold, fs, t); text(px, W, H, &M.bold, fs, x, base, t, (col){1, 1, 1, 1});
+    if (batt >= 0) {
+        snprintf(t, sizeof t, "%d%%", batt); x -= 26 * s + text_w(&M.reg, fs, t); text(px, W, H, &M.reg, fs, x, base, t, dim);
+        const col c = charging ? (col){.45f, .90f, .60f, 1} : batt <= 15 ? (col){1, .45f, .40f, 1} : dim; const float bw = 40 * s, bh = 20 * s, by = base - 18 * s, e = 2.5f * s;
+        x -= bw + 14 * s;   // a battery, filled as far as it is charged
+        rrect(px, W, H, x, by, bw, bh, 5 * s, (col){c.r, c.g, c.b, .30f}); rrect(px, W, H, x + bw + 1.5f * s, by + 6 * s, 3.5f * s, bh - 12 * s, 1.5f * s, c);
+        rrect(px, W, H, x + e, by + e, fmaxf((bw - 2 * e) * (batt > 100 ? 100 : batt) / 100.f, 3 * s), bh - 2 * e, 3 * s, c);
+    }
+    if (temp > 0) { snprintf(t, sizeof t, "%.0f\u00b0C", temp); x -= 26 * s + text_w(&M.reg, fs, t);
+        text(px, W, H, &M.reg, fs, x, base, t, temp >= 85 ? (col){1, .45f, .40f, 1} : temp >= 75 ? (col){1, .72f, .35f, 1} : dim); }
+}
 void pnl_menu_redraw(void) {
     if (!M.ok || !M.open) return;
     int W = M.w, H = M.h; size_t need = (size_t)W * H;
@@ -289,14 +376,17 @@ void pnl_menu_redraw(void) {
     float s = H / 1080.f; if (W / 1920.f < s) s = W / 1920.f; if (s < .5f) s = .5f;
     if (M.mode == 1) { redraw_amiibo(px, W, H, s); return; }
     if (M.mode == 2) { redraw_local(px, W, H, s); return; }
+    if (M.mode == 3) { redraw_cheats(px, W, H, s); return; }
     int items[IT_N], n = 0; for (int i = 0; i < IT_N; i++) if (item_shown(i)) items[n++] = i;
-    float row = 76 * s, pw = 820 * s, top = 150 * s, ph = top + n * row + 104 * s;
+    float row = 76 * s, pw = 820 * s, top = 150 * s; { float fit = (H - 24 * s - top - 104 * s) / n; if (row > fit) row = fit; }   // many items: closer together
+    float ph = top + n * row + 104 * s;
     float x = (W - pw) / 2, y = (H - ph) / 2;
     const col panel = {.105f, .114f, .141f, .97f}, line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1};
     col accent, dark; menu_accent(&accent, &dark);
     menu_panel(px, W, H, x, y, pw, ph, s, panel);
     // header
     text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 58 * s, "IN-GAME MENU", dim);
+    vitals_draw(px, W, H, s, x + pw - 44 * s, y + 58 * s, dim);
     char t[128]; snprintf(t, sizeof t, "%s", M.title);
     if (text_w(&M.bold, 40 * s, t) > pw - 88 * s) {   // too long: cut with "..."
         size_t l = strlen(t);
@@ -308,7 +398,7 @@ void pnl_menu_redraw(void) {
     for (int r = 0; r < n; r++) {
         int it = items[r]; float ry = y + top + r * row; int on = M.sel == it;
         if (on) menu_sel(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
-        const char *label = it == IT_RESUME ? "Resume" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
+        const char *label = it == IT_RESUME ? "Resume" : it == IT_SHOT ? "Take a screenshot" : it == IT_POWER ? "Power" : it == IT_CHEATS ? "Cheats" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
         char val[64] = "";
         if (it == IT_AMIIBO) { int sr = 0; char on[160] = ""; pnl_amiibo_status(&sr, on, sizeof on);
             if (*on) snprintf(val, sizeof val, "%.40s", on); else snprintf(val, sizeof val, "%s", sr ? "The game is looking" : "Choose one"); }
@@ -327,12 +417,14 @@ void pnl_menu_redraw(void) {
             else if (*code) snprintf(val, sizeof val, "Your code %s", code);
             else snprintf(val, sizeof val, "Not on Wi-Fi");
         }
+        if (it == IT_POWER) snprintf(val, sizeof val, "%s", POWER_NAMES[power_get()]);
+        if (it == IT_CHEATS) { int k = cheats_on(); if (!cheats_n()) snprintf(val, sizeof val, "For another version"); else if (k) snprintf(val, sizeof val, "%d on", k); else snprintf(val, sizeof val, "All off"); }
         if (it == IT_CAPTURE) snprintf(val, sizeof val, "%s", g_capture_said ? "Asked: see the log" : "The next frame");
         col tc = on ? dark : white, vc = on ? dark : dim;
         float base = ry + row / 2 + 11 * s;
         text(px, W, H, &M.bold, 32 * s, x + 56 * s, base, label, tc);
         if (*val) {
-            int arrows = on && (it == IT_BOTTOM || it == IT_FPS || it == IT_CRT || it == IT_MODE || (it == IT_CAP && M.rates));
+            int arrows = on && (it == IT_BOTTOM || it == IT_POWER || it == IT_FPS || it == IT_CRT || it == IT_MODE || (it == IT_CAP && M.rates));
             char v2[80]; snprintf(v2, sizeof v2, arrows ? "<  %s  >" : "%s", val);
             text(px, W, H, &M.reg, 30 * s, x + pw - 56 * s - text_w(&M.reg, 30 * s, v2), base, v2, vc);
         }
@@ -364,6 +456,43 @@ static void redraw_amiibo(uint32_t *px, int W, int H, float s) {
     }
     if (!n) text(px, W, H, &M.reg, 22 * s, x + 56 * s, y + top + vis * row + 40 * s, "You have no amiibo yet: add them in Peanuts Native's game settings (amiibo).", dim);
     const char *hint = rows > vis ? "A  Place      B  Back      Up / Down  More" : "A  Place      B  Back";
+    text(px, W, H, &M.reg, 22 * s, x + (pw - text_w(&M.reg, 22 * s, hint)) / 2, y + ph - 38 * s, hint, dim);
+    nxhost_overlay_set(0, px, W, H, W * 4);
+}
+
+static void clip_text(stbtt_fontinfo *f, float size, char *t, size_t cap, float w) {   // too long: cut with "..."
+    if (text_w(f, size, t) <= w) return;
+    size_t l = strlen(t); char u[300];
+    while (l > 0) { l--; while (l > 0 && ((unsigned char)t[l] & 0xc0) == 0x80) l--; t[l] = 0; snprintf(u, sizeof u, "%s...", t); if (text_w(f, size, u) <= w) break; }
+    snprintf(t, cap, "%s", u);
+}
+static void redraw_cheats(uint32_t *px, int W, int H, float s) {
+    int n = cheats_n(), vis = n < 9 ? n : 9;
+    if (M.asel >= n) M.asel = n ? n - 1 : 0;
+    if (M.asel < M.atop) M.atop = M.asel; if (M.asel >= M.atop + vis) M.atop = M.asel - vis + 1; if (M.atop < 0) M.atop = 0;
+    float row = 66 * s, pw = 1040 * s, top = 150 * s, ph = top + (n ? vis * row : 90 * s) + 150 * s, x = (W - pw) / 2, y = (H - ph) / 2;
+    const col panel = {.105f, .114f, .141f, .97f}, line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1}, off = {1, 1, 1, .16f};
+    col accent, dark; menu_accent(&accent, &dark);
+    menu_panel(px, W, H, x, y, pw, ph, s, panel);
+    text(px, W, H, &M.reg, 24 * s, x + 44 * s, y + 58 * s, "CHEATS", dim); vitals_draw(px, W, H, s, x + pw - 44 * s, y + 58 * s, dim);
+    char t[300]; int on = cheats_on(); if (!n) snprintf(t, sizeof t, "Not for this version"); else if (on) snprintf(t, sizeof t, "%d of %d on", on, n); else snprintf(t, sizeof t, "All off");
+    text(px, W, H, &M.bold, 36 * s, x + 44 * s, y + 106 * s, t, white);
+    rrect(px, W, H, x + 44 * s, y + top - 12 * s, pw - 88 * s, 2 * s, 0, line);
+    if (!n) text_wrap(px, W, H, 24 * s, x + 44 * s, y + top + 36 * s, pw - 88 * s, "The cheat files of this game's mods are made for another version of it. A cheat works only with the exact version it was written for.", dim);
+    for (int r = 0; r < vis; r++) {
+        int i = M.atop + r, k = dm_cheat_kind_at(i), sel = M.asel == i; float ry = y + top + r * row, mid = ry + row / 2;
+        if (sel) menu_sel(px, W, H, x + 24 * s, ry + 5 * s, pw - 48 * s, row - 10 * s, 14 * s, accent);
+        snprintf(t, sizeof t, "%s", dm_cheat_name_at(i)); clip_text(&M.bold, 28 * s, t, sizeof t, pw - 260 * s);
+        text(px, W, H, &M.bold, (k == 3 ? 24 : 28) * s, x + 56 * s, mid + 10 * s, t, sel ? dark : k == 0 || k == 1 ? white : dim);
+        if (k == 0) {   // a switch
+            int o = dm_cheat_on_at(i); float w = 64 * s, h = 34 * s, sx = x + pw - 56 * s - w, sy = mid - h / 2; const col g = {.30f, .80f, .50f, 1};
+            rrect(px, W, H, sx, sy, w, h, h / 2, o ? g : sel ? (col){dark.r, dark.g, dark.b, .30f} : off); rrect(px, W, H, o ? sx + w - h + 4 * s : sx + 4 * s, sy + 4 * s, h - 8 * s, h - 8 * s, h / 2 - 4 * s, white);
+        } else if (k != 3) { const char *v = k == 1 ? "Always on" : "Can't run"; text(px, W, H, &M.reg, 24 * s, x + pw - 56 * s - text_w(&M.reg, 24 * s, v), mid + 9 * s, v, sel ? dark : dim); }
+    }
+    const char *why = n && dm_cheat_why_at ? dm_cheat_why_at(M.asel) : "";
+    if (why && *why) { snprintf(t, sizeof t, "%s", why); clip_text(&M.reg, 22 * s, t, sizeof t, pw - 88 * s); text(px, W, H, &M.reg, 22 * s, x + 44 * s, y + ph - 88 * s, t, dim); }
+    else if (n > vis) { snprintf(t, sizeof t, "%d / %d", M.asel + 1, n); text(px, W, H, &M.reg, 22 * s, x + (pw - text_w(&M.reg, 22 * s, t)) / 2, y + ph - 88 * s, t, dim); }
+    const char *hint = n ? "A  On / Off      B  Back      Left / Right  Page" : "B  Back";
     text(px, W, H, &M.reg, 22 * s, x + (pw - text_w(&M.reg, 22 * s, hint)) / 2, y + ph - 38 * s, hint, dim);
     nxhost_overlay_set(0, px, W, H, W * 4);
 }
@@ -460,10 +589,15 @@ static int change(int dir) {
     case IT_BOTTOM: atomic_store(&pnl_bottom_blank, !atomic_load(&pnl_bottom_blank)); return 1;
     case IT_CAP: cap_step(dir); return 1;
     case IT_CRT: crt_step(dir); return 1;
+    case IT_POWER: power_step(dir); return 1;
     case IT_FPS: M.show_fps = !M.show_fps; if (!M.show_fps) { nxhost_overlay_set(1, NULL, 0, 0, 0); M.fps_shown = -1; } return 1;
     case IT_MODE: { int m = dm_opmode() == 0 ? 1 : 0; dm_set_opmode(m); fprintf(stderr, "[peanuts-run] console mode: %s\n", m ? "docked" : "handheld"); return 1; }
     default: return 0;
     }
+}
+static void cheat_flip(int i) {
+    if (i < 0 || i >= cheats_n() || dm_cheat_kind_at(i) != 0) return;
+    dm_cheat_toggle(i); fprintf(stderr, "[peanuts-run] cheat \"%s\": %s\n", dm_cheat_name_at(i), dm_cheat_on_at(i) ? "on" : "off");
 }
 int pnl_menu_input(int what) {
     if (!M.open) return PNL_MENU_NONE;
@@ -474,6 +608,20 @@ int pnl_menu_input(int what) {
         case PNL_IN_DOWN: M.asel = (M.asel + 1) % rows; break;
         case PNL_IN_BACK: M.mode = 0; break;
         case PNL_IN_OK: if (M.asel == 0) pnl_amiibo_remove(); else pnl_amiibo_place(M.asel - 1); pnl_menu_close(); return PNL_MENU_NONE;
+        default: return PNL_MENU_NONE;
+        }
+        pnl_menu_redraw();
+        return PNL_MENU_NONE;
+    }
+    if (M.mode == 3) {
+        int n = cheats_n(); if (!n && what != PNL_IN_BACK) return PNL_MENU_NONE;
+        switch (what) {
+        case PNL_IN_UP: M.asel = (M.asel + n - 1) % n; break;
+        case PNL_IN_DOWN: M.asel = (M.asel + 1) % n; break;
+        case PNL_IN_LEFT: M.asel = M.asel > 8 ? M.asel - 8 : 0; break;
+        case PNL_IN_RIGHT: M.asel = M.asel + 8 < n ? M.asel + 8 : n - 1; break;
+        case PNL_IN_BACK: M.mode = 0; break;
+        case PNL_IN_OK: cheat_flip(M.asel); break;
         default: return PNL_MENU_NONE;
         }
         pnl_menu_redraw();
@@ -506,6 +654,8 @@ int pnl_menu_input(int what) {
     case PNL_IN_OK:
         if (M.sel == IT_RESUME) { pnl_menu_close(); return PNL_MENU_NONE; }
         if (M.sel == IT_QUIT) { pnl_menu_close(); return PNL_MENU_QUIT; }
+        if (M.sel == IT_SHOT) { pnl_menu_close(); shot_take(); return PNL_MENU_NONE; }
+        if (M.sel == IT_CHEATS) { M.mode = 3; M.asel = 0; M.atop = 0; while (M.asel < cheats_n() - 1 && dm_cheat_kind_at(M.asel) == 3) M.asel++; break; }
         if (M.sel == IT_AMIIBO) { M.mode = 1; M.asel = 1; M.atop = 0; break; }
         if (M.sel == IT_LOCAL) {   // the room code page: only a node that hosts or looks (auto) takes another room; the launcher's Join already names one
             if (!local_auto()) { pnl_menu_redraw(); return PNL_MENU_NONE; }
@@ -557,8 +707,34 @@ static void amiibo_toast(uint64_t now_ms) {
     M.searching = sr;
     if (M.toast == 1 && !M.open && (now_ms > M.toast_until || !sr)) { M.toast = 0; nxhost_overlay_set(0, NULL, 0, 0, 0); }
 }
+// ---- the touch buttons of the bottom screen's stats page (pnl_stats.c, another thread): what a button says, and a press, done at the next tick ----
+int pnl_menu_quick_label(int q, char *out, size_t n) {   // 0: not for this game
+    if (!M.ok) return 0;
+    if (q == PNL_QUICK_SHOT && shot_can()) { snprintf(out, n, "Screenshot"); return 1; }
+    if (q == PNL_QUICK_POWER && item_shown(IT_POWER)) { snprintf(out, n, "%s", POWER_NAMES[power_get()]); return 1; }
+    if (q == PNL_QUICK_CAP) { int c = atomic_load(&g_cap_now); if (c < 0) return 0; if (c) snprintf(out, n, "Cap %d fps", c); else snprintf(out, n, "No fps cap"); return 1; }
+    if (q == PNL_QUICK_CHEATS && cheats_n() > 0) { int k = cheats_on(); if (k) snprintf(out, n, "Cheats: %d on", k); else snprintf(out, n, "Cheats"); return 1; }
+    return 0;
+}
+void pnl_menu_quick(int q) { atomic_fetch_or(&g_quick, 1u << q); }
+int pnl_menu_cheats(void) { return M.ok ? cheats_n() : 0; }
+int pnl_menu_cheat(int i, char *name, size_t n, int *on) { if (i < 0 || i >= cheats_n()) return -1; snprintf(name, n, "%s", dm_cheat_name_at(i)); *on = dm_cheat_on_at(i); return dm_cheat_kind_at(i); }
+void pnl_menu_cheat_flip(int i) { atomic_store(&g_quick_cheat, i); }
+static void quick_tick(uint64_t now_ms) {
+    static uint64_t last; unsigned q = atomic_exchange(&g_quick, 0); int c = atomic_exchange(&g_quick_cheat, -1);
+    if (q & 1u << PNL_QUICK_SHOT) shot_take();
+    if (q & 1u << PNL_QUICK_POWER) power_step(1);
+    if (q & 1u << PNL_QUICK_CAP) { cap_refresh(); cap_step(1); }
+    if (c >= 0) cheat_flip(c);
+    if (q || now_ms - last > 1000) { last = now_ms; char b[128] = ""; int cap = 0, rates = 0; nxhost_fps_cap_status(b, sizeof b); atomic_store(&g_cap_now, sscanf(b, "%d %d", &cap, &rates) >= 2 && rates ? cap : -1); }
+    if ((q || c >= 0) && M.open) pnl_menu_redraw();
+}
 void pnl_menu_tick(uint64_t now_ms) {
-    if (M.ok) { amiibo_toast(now_ms); notice_toast(now_ms); }
+    if (M.ok) {
+        amiibo_toast(now_ms); notice_toast(now_ms); saver_tick(now_ms); quick_tick(now_ms); shot_tick();
+        if (M.toast == 3 && mono_ms() > M.toast_until) { M.toast = 0; if (!M.open) nxhost_overlay_set(0, NULL, 0, 0, 0); }
+        if (M.open && M.mode != 2 && now_ms - M.vit_t > 10000) { if (M.vit_t) pnl_menu_redraw(); M.vit_t = now_ms; }   // the clock and the battery stay right in an open menu
+    }
     if (!M.ok || !M.show_fps || now_ms - M.fps_t < 500) return;
     M.fps_t = now_ms;
     float v[3] = {0}; nxhost_fps(v, 3); int f = (int)(v[0] + .5f);

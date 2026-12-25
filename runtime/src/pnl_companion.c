@@ -43,7 +43,8 @@ void pnl_pad_pulse(float amplitude, int ms);   /* pnl_run.c */
 int pnl_stats_init(void);                      /* pnl_stats.c */
 int pn_ft_read(float *out_ms, int n);          /* dm/peanuts/peanuts_frametime.c: the game's newest frame times */
 void pnl_stats_draw(uint32_t *px, int w, int h);
-void pnl_stats_touch(void);
+void pnl_stats_touch(int down, float x, float y);
+int pnl_stats_due(void);
 
 #define NOTE(...) do { fprintf(stderr, "[peanuts-run] companion: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
@@ -225,7 +226,7 @@ static void *companion_thread(void *arg) {
         if (!blank && blank_sent) { blank_sent = 0; if (!stats) nxhost_peanuts_frame_again(); else next_stats = 0; }
 
         /* The stats page: drawn here 2 times a second, at the panel's size */
-        if (stats && presented && !blank && panel_w && panel_h && now >= next_stats) {
+        if (stats && presented && !blank && panel_w && panel_h && (now >= next_stats || pnl_stats_due())) {
             next_stats = now + 500;
             uint32_t sw = panel_w < PNB_MAX_W ? panel_w : PNB_MAX_W, sh = panel_h < PNB_MAX_H ? panel_h : PNB_MAX_H;
             pnl_stats_draw((uint32_t *)pnb_pixels(g_map, seq + 1), (int)sw, (int)sh);
@@ -258,7 +259,7 @@ static void *companion_thread(void *arg) {
             pnb_touch t = h->touch[touch_tail % PNB_TOUCH_RING];
             touch_tail++;
             static unsigned nf, nd;   // for the log: touches handed to the page, and dropped (window not shown yet, or the page hidden from the menu)
-            if (stats) { if (t.down) pnl_stats_touch(); }
+            if (stats) { if (presented && !blank) pnl_stats_touch(t.down != 0, t.x, t.y); }
             else if (presented && !blank) { nxhost_peanuts_touch(t.id, t.x, t.y, t.down); if (nf < 3 || nf % 200 == 0) NOTE("touch %u to the page: %s at %.0f,%.0f (panel %ux%u)", nf, t.down ? "down" : "up", t.x, t.y, panel_w, panel_h); nf++; }
             else { if (nd < 3) NOTE("touch dropped: %s", presented ? "the bottom screen is hidden from the in-game menu" : "the page is not shown yet"); nd++; }
         }

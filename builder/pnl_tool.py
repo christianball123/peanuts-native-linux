@@ -577,6 +577,16 @@ def run_port(recipe, root, dst, game_dir):
     return name
 
 
+def unzip_checked(src, tmp):
+    import zipfile
+    with zipfile.ZipFile(src) as z:
+        for i in z.infolist():
+            n = i.filename
+            if n.startswith('/') or '\\' in n or any(part == '..' for part in n.split('/')): fail(f'unsafe path in the zip: {n}')
+            if (i.external_attr >> 16) & 0o170000 == 0o120000: fail(f'the zip holds a link: {n}')
+        z.extractall(tmp)
+
+
 def import_mod(tid, src, dest_root, name=None, game_nup=None):
     import re, shutil, tempfile, zipfile
     tid, src, dest_root = tid.upper(), Path(src), Path(dest_root)
@@ -584,13 +594,11 @@ def import_mod(tid, src, dest_root, name=None, game_nup=None):
     with tempfile.TemporaryDirectory(dir=str(dest_root.parent) if dest_root.parent.is_dir() else None) as tmp:
         root = src
         if src.is_file():
-            if not zipfile.is_zipfile(src): fail('this file is not a .zip; unpack the mod and pick its folder instead (.7z and .rar are not read)')
-            with zipfile.ZipFile(src) as z:
-                for i in z.infolist():
-                    n = i.filename
-                    if n.startswith('/') or '\\' in n or any(part == '..' for part in n.split('/')): fail(f'unsafe path in the zip: {n}')
-                    if (i.external_attr >> 16) & 0o170000 == 0o120000: fail(f'the zip holds a link: {n}')
-                z.extractall(tmp)
+            if re.fullmatch(r'[0-9A-Fa-f]{16,64}\.txt', src.name):   # a cheat file on its own: <build ID>.txt
+                (Path(tmp) / 'cheats').mkdir(); shutil.copyfile(src, Path(tmp) / 'cheats' / src.name)
+            elif src.suffix.lower() == '.txt': fail("a cheat file's name is the game version's build ID, 16 letters and digits, for example 1A2B3C4D5E6F7788.txt")
+            elif not zipfile.is_zipfile(src): fail('this file is not a .zip; unpack the mod and pick its folder instead (.7z and .rar are not read)')
+            else: unzip_checked(src, tmp)
             root = Path(tmp)
         elif not src.is_dir(): fail(f'{src} is not there')
         found = {}
@@ -606,6 +614,13 @@ def import_mod(tid, src, dest_root, name=None, game_nup=None):
                     if other: fail(f'this mod is for another game ({other[0]}), not {tid}')
                     found[k] = p
             dirnames[:] = [d for d in dirnames if d.lower() not in kinds_wanted]
+        loose = [] if found else sorted(p for p in root.rglob('*.txt') if re.fullmatch(r'[0-9A-Fa-f]{16,64}\.txt', p.name) and p.is_file())[:64]
+        if loose:   # cheat files without a cheats folder
+            other = {x.upper() for p in loose for x in p.relative_to(root).parts if re.fullmatch(r'0100[0-9A-Fa-f]{12}', x) and x.upper() != tid}
+            if other: fail(f'these cheats are for another game ({sorted(other)[0]}), not {tid}')
+            bag = Path(tmp) / '.loose' / 'cheats'; bag.mkdir(parents=True)
+            for p in loose: shutil.copyfile(p, bag / p.name)
+            found['cheats'] = bag
         if not found:
             fail('no romfs, exefs or cheats folder in it. A mod has one of these, for example MyMod/romfs/... or atmosphere/contents/' + tid + '/romfs/...')
         # a mod the game's profile has a port for (CTGP Deluxe for Mario Kart 8 Deluxe): installed as the port lays it out, without its code
@@ -631,6 +646,7 @@ def import_mod(tid, src, dest_root, name=None, game_nup=None):
             return
         if not name:
             name = src.stem if src.is_file() else src.name
+            if re.fullmatch(r'[0-9A-Fa-f]{16,64}', name): name = 'Cheats'
             if name.lower() in ('romfs', 'exefs', 'contents', 'atmosphere', tid.lower()): name = 'Mod'
         name = re.sub(r'[^A-Za-z0-9 ._()+-]', '_', name).strip(' .') or 'Mod'
         dest_root.mkdir(parents=True, exist_ok=True)

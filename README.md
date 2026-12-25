@@ -15,7 +15,7 @@ Bring your own `prod.keys`, firmware (optional) and game dumps. Nothing from Nin
 3. Setup: pick your `prod.keys` (keys from Eden, Ryujinx, yuzu and EmuDeck folders are found automatically), optionally your firmware
    (folder or `.zip`, for the console's fonts and Miis), and the folder with your `.nsp` / `.xci` / `.nsz` / `.xcz` / `.nup` files.
 4. Pick a game → **Build** (5–40 minutes on the Thor) → **Play**.
-5. In a game: press **Select + Start** together for the in-game menu (Resume, Bottom screen shown / hidden, Frame rate cap, Frame rate counter, Quit game; D-pad or left stick to move, A to choose, B to close; F1 on a keyboard). The game keeps running behind it and gets no button presses while it is open.
+5. In a game: press **Select + Start** together for the in-game menu (Resume, Take a screenshot, Power, Cheats, Bottom screen shown / hidden, Frame rate cap, Frame rate counter, Quit game, with the time, battery and temperature at the top; D-pad or left stick to move, A to choose, B to close; F1 on a keyboard). The game keeps running behind it and gets no button presses while it is open.
 6. Hold **Select + Start** for 1.5 seconds to quit (Settings → *Quit a game* can make it L + R + Select + Start or L3 + R3; Shift+Esc on a keyboard). F11 toggles full screen.
 
 **Direct loading** is optional. In Settings → Your files, enable **Load NSP / XCI directly** before building.
@@ -25,7 +25,8 @@ affects future builds. Rebuilding does not delete old `.nup` files. Mods that im
 
 **Max clocks:** Settings → *Set up max clocks* installs a tiny root helper once (`/etc/peanuts-native/pn-clocks` and a sudoers rule
 for your user only), so every game runs with the CPU on the performance governor at its top frequency and the GPU at its top frequency,
-and both go back to normal when the game ends. On by default; per game in Game settings. If no password prompt appears (Game Mode has none),
+and both go back to normal when the game ends. Settings → *Power* (and per game in Game settings, or in the in-game menu) chooses it: *Full power* is this, *Balanced* leaves the clocks to the
+system, *Battery saver* does that and holds 30 fps in games whose frame rate can be capped. If no password prompt appears (Game Mode has none),
 run `sudo sh ~/.local/share/peanuts-native/install-max-clocks.sh` once in Konsole in Desktop Mode.
 
 **Bottom screen (Eden Duo companions):** games with an Eden Duo companion show it on the Thor's bottom screen, with touch, while the game
@@ -50,7 +51,24 @@ Peanuts Native offers to close it for you. The games are under Library → Non-S
 **Mods:** Game settings → *Mods* → *Add a mod* takes a mod folder or `.zip` in the usual Atmosphère / Eden layout (`romfs`, `exefs`,
 `exefs_patches`, also inside `atmosphere/contents/<title ID>/`). Game-file mods (`romfs`) are layered over the game at every start, first one
 wins, each with its own on/off switch. Code mods (`exefs` `.ips` or `.pchtxt` patches, replaced modules, `exefs_patches`) are applied when the game is built,
-so adding, removing or switching one asks for a build. Cheats inside a mod are kept but not used yet.
+so adding, removing or switching one asks for a build.
+
+**Cheats:** *Add a mod or cheats* also takes Atmosphère cheat files: a mod's `cheats` folder, a `.zip` of them, or one `<build ID>.txt`. They are off until you
+switch them on while playing (Start + Select → *Cheats*, or the bottom screen), and stay as you left them. A cheat file only works with the game version it was made for;
+Game settings says when it is for another. Cheats are not used in a game while *Play online* is on.
+
+**Games list:** L1 / R1 change the order (A to Z, recently played, most played, ready first), Select marks a favorite, which stays at the front. Time played is counted per game.
+*Build several games* builds the ones you pick one after another and keeps the handheld awake meanwhile. *Storage* shows what each build takes and deletes
+builds, old logs and debug captures; saves, settings, mods, screenshots and your own game files are never touched.
+
+**Screenshots:** Start + Select → *Take a screenshot* saves the game's picture to `~/Pictures/Peanuts Native/<game>`; the game's page → *Screenshots* shows them.
+
+**Buttons:** Game settings → *Change buttons* gives any button another job, for that game only.
+
+**Without a companion** the bottom screen shows the stats page, with touch buttons for a screenshot, power, the frame rate cap and cheats.
+
+**Report a problem** on a game's page packs its newest game, bottom screen and build logs and its settings into one small `.zip` in Downloads, with account names, online codes and
+sign-ins taken out. Nothing is sent anywhere by itself.
 
 **Newer game updates:** the games list marks each Switch 1 game that has a newer update than yours, and the game's page says which one and whether Peanuts
 Native supports it. The versions are titledb's public list, read whole twice a day (Settings → *Updates*); your games are not sent anywhere.

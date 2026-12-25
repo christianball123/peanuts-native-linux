@@ -19,6 +19,7 @@ def sub(s, old, new, what):
 if not os.path.isfile(os.path.join(shim, 'pnl_stb_truetype.h')): sys.exit('patch_stats: run ci/aw/patch_menu.py first (linux/shim/pnl_stb_truetype.h)')
 m = rd(os.path.join(R, 'runtime/src/pnl_stats.c'))
 m = sub(m, '#include "../third_party/stb_truetype.h"', '#include "pnl_stb_truetype.h"', 'pnl_stats.c stb')
+if '#include "pnl_menu.h"' not in m or not os.path.isfile(os.path.join(shim, 'pnl_menu.h')): sys.exit('patch_stats: pnl_menu.h is not in linux/shim')
 # the hosts are in usr/lib/cherry, the fonts in usr/share/peanuts-native/fonts
 m = sub(m, '"%s/../share/peanuts-native/fonts"', '"%s/../../share/peanuts-native/fonts"', 'pnl_stats.c fonts')
 wr(os.path.join(shim, 'pnl_stats.c'), m)

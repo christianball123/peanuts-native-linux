@@ -236,6 +236,7 @@ static void mem_log(const std::string &path, const std::string &line) {
 bool mem_gone(long avail, long swap) { return avail < 250 && avail + swap < 350; }
 // Whether the system may move the GPU's own memory out to swap (the msm driver's enable_eviction): Asterwake's notes suspect it of pictures that come back broken once memory is short
 static std::string gpu_memory_status();   // (below)
+static std::string log_env_line(const std::string &e);
 static std::string gpu_swap() { std::string v = gpu_memory_status(); return v.empty() ? "" : "; the GPU's memory can go to swap: " + v; }
 std::string notice_path() { return P.cache + "/game-notice"; }   // PNL_NOTICE: a line written here shows over the game (runtime/src/pnl_menu.c)
 static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8) + gpu_swap(); }
@@ -1306,20 +1307,22 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     env.push_back("PNL_TITLE=" + g.name); env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
     env.push_back("PNL_THEME=" + ui_theme()); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());
+    shelf_play_env(g, env);   // power, screenshots, the button map, cheats
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     log_path = P.logs + "/" + g.tid + "-" + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
     if (fd < 0) { error = "Cannot write the log " + log_path; return -1; }
     std::string head = "Peanuts Native " + P.version + " (Switch 2: Asterwake " + trim(read_file(P.cherry_src + "/CHERRY_COMMIT")).substr(0, 12) + ") — " + g.name + " [" + g.tid + "] " + version_display(g.version) + "\n";
-    for (auto &e : env) head += "  " + e + "\n";
+    for (auto &e : env) head += "  " + log_env_line(e) + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
-    gpu_memory_hold(); if (C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
+    gpu_memory_hold(); if (power_of(g.tid) == "full") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({"sh", "-c", "cd \"$1\" && exec \"$2\" \"$1\"", "sh", g.pack_dir, host}, e2, fd, true);
     close(fd);
     if (pid < 0) { error = "The Switch 2 engine did not start."; clocks(false); gpu_memory("free"); return -1; }
     mem_guard(pid, log_path);
+    shelf_play_begin(g);
     aw_layer_start(pid, g);
     return pid;
 }
@@ -1602,6 +1605,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         if (!have_dump) { mkdirs(live_dump_dir(g)); env.push_back("DM_NVN_SHDUMP=" + live_dump_dir(g)); }
         mkdirs(live_lib_dir(g.tid)); env.push_back("PNL_LIVE_SHLIB_DIR=" + live_lib_dir(g.tid));
     }
+    if (replay.empty()) shelf_play_env(g, env);   // power, screenshots, the button map, cheats
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     if (!replay.empty()) env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)
     log_path = P.logs + "/" + g.tid + (replay.empty() ? "-" : "-replay-") + now_stamp() + ".log";
@@ -1612,21 +1616,23 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (!online_off.empty()) head += "[RED] Rustendo: this game plays offline this time. " + online_off + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
     if (replay.empty()) gpu_memory_hold();
-    if (replay.empty() && C.game(g.tid, "max_clocks", "1") == "1") clocks(true);
+    if (replay.empty() && power_of(g.tid) == "full") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({P.bin + "/peanuts-run", g.pack_dir}, e2, fd, true);
     close(fd);
     if (pid < 0) { error = "The game player did not start."; clocks(false); gpu_memory("free"); online_host_end(); rustendo_play_end(); return -1; }
     mem_guard(pid, log_path);
+    if (replay.empty()) shelf_play_begin(g);
     if (live_sh) { std::string dump = live_dump_dir(g); for (auto &e : env) if (e.rfind("DM_NVN_SHDUMP=", 0) == 0) dump = e.substr(14); live_shaders_start(pid, g, dump); }
     return pid;
 }
 bool play_poll(pid_t pid, int &rc) {
     int st = 0; pid_t r = waitpid(pid, &st, WNOHANG);
-    if (r == 0) { rustendo_play_tick(); return false; }
+    if (r == 0) { rustendo_play_tick(); shelf_play_tick(); return false; }
     rc = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     g_mem_pid = -1;
+    shelf_play_end();
     clocks(false); gpu_memory("free");
     online_host_end();   // the router's port, when this game was an online host
     rustendo_play_end();

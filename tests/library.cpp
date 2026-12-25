@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
+#include <sys/time.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -133,11 +134,55 @@ static void test_game_updates(const std::string &base) {   // gameupd.cpp: what 
     g.updates.clear(); C.kv["game_updates"] = "0"; check(!game_update(g).any, "turned off"); C.kv.erase("game_updates"); check(game_update(g).any, "turned on again");
 }
 
+static Game shelf_game(const std::string &tid, const char *name, const CatalogEntry *cat, GameState st) { Game g; g.tid = tid; g.name = name; g.cat = cat; g.state = st; return g; }
+static void test_shelf(const std::string &base) {   // shelf.cpp: play times, the order, power, buttons, cheats, screenshots, reports, storage
+    P.data = base + "/data"; P.cache = base + "/cache"; P.logs = P.data + "/logs"; P.config = base + "/config"; mkdirs(P.logs); C.kv.clear(); CatalogEntry ce;
+    const std::string a = "01000000000000A1", b = "01000000000000B2", c = "01000000000000C3";
+    // play times and favorites
+    check(play_record(a).starts == 0 && play_time_text(0) == "Not played yet" && play_time_text(12000) == "3 h 20 min" && play_time_text(3600) == "1 h" && play_last_text(time(nullptr)) == "today" && play_last_text(time(nullptr) - 86400) == "yesterday", "play texts");
+    write_file(P.data + "/play.tsv", b + "\t7200\t1000\t4\t0\nbroken line\n"); shelf_play_begin(shelf_game(a, "Alpha", &ce, GameState::Ready)); shelf_play_end();
+    check(play_record(a).starts == 1 && play_record(a).last > 1000 && play_record(b).seconds == 7200 && play_record(b).starts == 4, "play record");
+    std::vector<Game> v = {shelf_game(c, "Unknown", nullptr, GameState::Unsupported), shelf_game(b, "beta", &ce, GameState::NeedsBuild), shelf_game(a, "Alpha", &ce, GameState::Ready)};
+    auto order = [&](const char *how) { library_order(v, how); return v[0].tid.substr(14) + v[1].tid.substr(14) + v[2].tid.substr(14); };
+    check(order("name") == "A1B2C3" && order("played") == "B2A1C3" && order("recent") == "A1B2C3" && order("ready") == "A1B2C3", "order");
+    play_favorite(b, true); check(order("name") == "B2A1C3" && play_record(b).seconds == 7200, "favorite first"); play_favorite(b, false);
+    // power: older settings mean what they meant, and a change made in the game is kept for that game alone
+    check(power_of(a) == "full", "power default"); C.kv["max_clocks"] = "0"; check(power_of(a) == "balanced", "power from max clocks"); power_set(a + ".", "saver"); check(power_of(a) == "saver" && power_of(b) == "balanced", "power per game");
+    std::vector<std::string> env; Game g = shelf_game(a, "Al/pha: Two", &ce, GameState::Ready); g.pack_dir = base + "/pack"; write_file(g.pack_dir + "/pack.tsv", "build\tmain=aabbccddeeff0011223344\n");
+    shelf_play_begin(g); usleep(500000); write_file(P.cache + "/power-request", "balanced\n"); shelf_play_tick(); check(power_of(a) == "balanced" && !is_file(P.cache + "/power-request"), "power from the game"); shelf_play_end();
+    // buttons
+    pad_map_set(a, "BUTTON_A", "ZL"); pad_map_set(a, "BUTTON_L2", "B"); check(C.get(a + ".pad_map") == "BUTTON_A=ZL,BUTTON_L2=B", "button map"); pad_map_set(a, "BUTTON_L2", "");
+    // cheats of the mods that are on, one file per build
+    const std::string mods = P.data + "/mods/" + a; write_file(mods + "/One/cheats/AABBCCDDEEFF0011.txt", "[Coins]\n"); write_file(mods + "/Two/cheats/aabbccddeeff0011.txt", "[Lives]\n"); write_file(mods + "/Three/cheats/0000000000000001.txt", "[Other]\n"); write_file(mods + "/Three/cheats/readme.txt", "x");
+    std::string dir = cheats_folder(g), t = read_file(dir + "/AABBCCDDEEFF0011.txt"); check(t.find("[Coins]") != std::string::npos && t.find("[Lives]") != std::string::npos && is_file(dir + "/0000000000000001.txt") && !is_file(dir + "/readme.txt"), "cheats together");
+    for (auto &m : mods_of(a)) check((cheats_text(g, m).find("your version") != std::string::npos) == (m.name != "Three"), "cheats fit"); write_file(dir + "/AABBCCDDEEFF0011.enabled", "Coins"); mod_enable(a, "Three", false); mod_enable(a, "One", false);
+    cheats_folder(g); check(!is_file(dir + "/0000000000000001.txt") && is_file(dir + "/AABBCCDDEEFF0011.enabled") && read_file(dir + "/AABBCCDDEEFF0011.txt").find("[Coins]") == std::string::npos, "cheats of mods that are off");
+    shelf_play_env(g, env); std::string all; for (auto &e : env) all += e + "\n"; check(all.find("DM_CHEATS=" + dir) != std::string::npos && all.find("DM_PAD_MAP=BUTTON_A=ZL\n") != std::string::npos && all.find("PNL_POWER=balanced\n") != std::string::npos, "start lines");
+    // screenshots: one folder per game, whatever the game is called later
+    std::string sd = shots_dir(a, "Al/pha: Two"); check(sd == home() + "/Pictures/Peanuts Native/Al pha  Two [" + a + "]" && shots_dir(a, "Other") == sd, "screenshot folder");
+    std::vector<uint8_t> px(1920 * 1080 * 3, 90); stbi_write_png((sd + "/2026-01-01_10-00-00.png").c_str(), 1920, 1080, 3, px.data(), 1920 * 3); Picture pic; check(shots_of(a).size() == 1 && shot_load(shots_of(a)[0], 640, pic) && pic.w == 640 && pic.h == 360 && pic.rgba[0] == 90, "screenshot read");
+    // the report: nothing private, the end of a long log kept
+    std::string sc = report_scrub("x PN_NEXTENDO_TOKEN=abc def\nDM_SAVE=/home/anna/x\nhi annaplays\n", "/home/anna", "annaplays"); check(sc == "x PN_NEXTENDO_TOKEN=(hidden)\nDM_SAVE=~/x\nhi (player)\n", "scrub");
+    std::string why; P.python = "/usr/bin/python3"; check(report_make(b, "Beta", "", "", why).empty() && !why.empty(), "no logs, no report");
+    std::string big = "START " + home() + "\n"; for (int i = 0; i < 700000; i++) big += "line line\n"; big += "THE END\n"; write_file(P.logs + "/" + a + "-20260101-100000.log", big); write_file(P.logs + "/" + a + "-bottom.log", "bottom"); write_file(P.logs + "/build-" + a + "-20260101-090000.log", "built");
+    std::string zip = report_make(a, "Al/pha: Two", report_settings(a), "", why), out; check(is_file(zip) && fs::file_size(zip) < 400000, "report made");
+    run_capture({"/usr/bin/python3", "-I", "-c", "import zipfile,sys\nz=zipfile.ZipFile(sys.argv[1]);print(sorted(z.namelist()));g=z.read('game.log').decode();print(g[:8],g[-8:],len(g)<7000000,'left out' in g);print(z.read('about.txt').decode())", zip}, {}, out);
+    check(out.find("['about.txt', 'bottom-screen.log', 'build.log', 'game.log']") != std::string::npos && out.find("START ~") != std::string::npos && out.find("THE END") != std::string::npos && out.find("True True") != std::string::npos && out.find("pad_map=BUTTON_A=ZL") != std::string::npos && out.find(home()) == std::string::npos, out.c_str());
+    // storage: a build goes, everything beside it stays; nothing that is not a build's folder can be named
+    const std::string bd = base + "/b2"; write_file(bd + "/" + a + "/x.bin", std::string(1 << 20, 'x')); write_file(bd + "/" + b + "/y.bin", "y"); write_file(bd + "/notes/keep.txt", "k"); write_file(P.data + "/saves/" + a + "/s", "save"); fs::create_directory_symlink(bd + "/notes", bd + "/" + c);
+    StorageInfo si = storage_read(bd); check(si.builds.size() == 2 && si.builds[0].first == a && si.builds[0].second >= (1 << 20) && si.free > 0, "storage read");
+    check(!storage_drop_build(bd, "notes", why) && !storage_drop_build(bd, "../b2", why) && !storage_drop_build(bd, c, why) && storage_drop_build(bd, a, why) && !is_dir(bd + "/" + a) && is_file(bd + "/" + b + "/y.bin") && is_file(bd + "/notes/keep.txt") && is_file(P.data + "/saves/" + a + "/s"), "storage delete");
+    struct timeval old[2] = {{1000, 0}, {1000, 0}}; utimes((P.logs + "/" + a + "-bottom.log").c_str(), old); check(storage_drop_logs() == 1 && log_newest(a) == P.logs + "/" + a + "-20260101-100000.log", "old logs");
+    // the queue: one after another, a failure is skipped, and it ends
+    g_queue_on = false; C.set("queue_awake", "0"); { std::lock_guard<std::mutex> l(LIB.mu); LIB.games = {shelf_game(a, "Alpha", &ce, GameState::Ready), shelf_game(b, "beta", &ce, GameState::NeedsBuild)}; }
+    queue_start(LIB.snapshot()); g_job.reset(); g_message_open = false; queue_tick(); check(!g_queue_on && g_message_open && g_message.find("Ready to play:\nAlpha") != std::string::npos && g_message.find("Not built:\nbeta") != std::string::npos, "queue end"); g_message_open = false;
+    queue_start(LIB.snapshot()); g_queue[0].st = 1; g_job = g_queue_job = std::make_shared<Job>(); g_job->running = true; queue_tick(); check(g_queue_on && g_queue[0].st == 1 && queue_left() == 2, "queue waits"); g_job->running = false; g_job->rc = 1; g_job->done = true; queue_tick(); check(!g_queue_on && g_message.find("Not built:\nAlpha\nbeta") != std::string::npos, "queue failure"); g_message_open = false; g_job.reset();
+}
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

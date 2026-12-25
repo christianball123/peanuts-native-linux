@@ -313,4 +313,35 @@ OnlineRoom online_host_begin(const std::string &secret, const std::string &manua
 void online_host_end();
 bool online_join_parse(const std::string &input, std::string &host, int &port, std::string &secret);   // a code from an online room
 
+// ---------- What is kept about the games beside their builds (shelf.cpp) ----------
+struct PlayRecord { long long seconds = 0, last = 0; int starts = 0; bool favorite = false; };
+PlayRecord play_record(const std::string &tid);
+void play_favorite(const std::string &tid, bool on);
+std::string play_time_text(long long seconds);   // "3 h 20 min"
+std::string play_last_text(long long when);      // "yesterday"
+void library_order(std::vector<Game> &v, const std::string &how);   // name, recent, played or ready; favorites first
+std::string power_of(const std::string &tid);    // full, balanced or saver
+void power_set(const std::string &prefix, const std::string &v);   // prefix: "<title ID>." or "" for every game
+void shelf_play_env(const Game &g, std::vector<std::string> &env);
+void shelf_play_begin(const Game &g); void shelf_play_tick(); void shelf_play_end();
+struct PadButton { const char *id, *name, *is, *is_labels; };   // is: what it is on the Switch; is_labels: with Button layout on Labels
+const std::vector<PadButton> &pad_buttons();
+const std::vector<std::pair<std::string, std::string>> &pad_targets();
+std::map<std::string, std::string> pad_map_of(const std::string &tid);
+void pad_map_set(const std::string &tid, const std::string &from, const std::string &to);
+std::string cheats_folder(const Game &g);        // the cheats of its mods that are on, put together for the engine; "": none
+std::string cheats_text(const Game &g, const ModInfo &m);
+std::string shots_dir(const std::string &tid, const std::string &name);
+std::vector<std::string> shots_of(const std::string &tid);
+bool shot_load(const std::string &path, int most, Picture &out);
+std::string log_newest(const std::string &tid);
+std::string report_scrub(std::string s, const std::string &home_dir, const std::string &player);
+std::string report_settings(const std::string &tid);
+std::string report_make(const std::string &tid, const std::string &name, const std::string &settings, const std::string &player, std::string &why);
+struct StorageInfo { uint64_t free = 0, total = 0, logs = 0, captures = 0; int nlogs = 0, ncaptures = 0; std::vector<std::pair<std::string, uint64_t>> builds; };
+uint64_t disk_use(const std::string &path);
+StorageInfo storage_read(const std::string &builds);
+bool storage_drop_build(const std::string &builds, const std::string &tid, std::string &why);
+int storage_drop_logs(); bool storage_drop_captures();
+void keep_awake(bool on);
 }  // namespace pn

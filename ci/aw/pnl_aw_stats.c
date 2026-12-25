@@ -21,7 +21,8 @@
 
 int pnl_stats_init(void);                      // pnl_stats.c
 void pnl_stats_draw(uint32_t *px, int w, int h);
-void pnl_stats_touch(void);
+void pnl_stats_touch(int down, float x, float y);
+int pnl_stats_due(void);
 
 // ---- the frame times (pnl_stats.c reads them with pn_ft_read, as from Peanuts' dm/peanuts/peanuts_frametime.c) ----
 enum { FT_N = 512 };
@@ -48,7 +49,10 @@ int pn_ft_read(float *out, int n) {   // the newest n frame times (ms), oldest f
 }
 
 // ---- the page on the leased lower panel (as companion_panel.c puts a companion's page there) ----
-static void on_touch(const struct dsl_touch_point *p, void *data) { (void)data; if (p->down) pnl_stats_touch(); }   // a touch brings a dimmed page back
+static int g_st_w, g_st_h, g_st_rot;
+static void on_touch(const struct dsl_touch_point *p, void *data) {   // its buttons, and a touch brings a dimmed page back
+    (void)data; float u, v; dsl_touch_to_upright(p, g_st_rot, &u, &v); pnl_stats_touch(p->down, u * (float)g_st_w, v * (float)g_st_h);
+}
 
 // ---- Star Fox's own companion (PNL_COMPANION=starfox: ci/aw/pnl_starfox.c), in the stats page's place ----
 int pnl_starfox_init(void);
@@ -87,6 +91,7 @@ static void *stats_thread(void *arg) {
     const char *want = getenv("NX_COMPANION_PANEL");
     int w = 0, h = 0;
     if (!drmlease_open(want && *want ? want : "auto", &w, &h)) { fprintf(stderr, "[companion] stats page: no lower panel leased\n"); return NULL; }
+    g_st_w = w; g_st_h = h; g_st_rot = drmlease_rotation();
     uint32_t *page = calloc((size_t)w * h, 4), *pic = calloc((size_t)w * h, 4);
     if (!page || !pic) { drmlease_close(); free(page); free(pic); return NULL; }
     const char *touch = getenv("NX_COMPANION_TOUCH");
@@ -95,7 +100,7 @@ static void *stats_thread(void *arg) {
     uint64_t next = 0;
     while (drmlease_alive()) {
         uint64_t t = now_ns(); int changed = 0;
-        if (t >= next) {   // 2 times a second, as peanuts-run draws it
+        if (t >= next || pnl_stats_due()) {   // 2 times a second, as peanuts-run draws it, and at a touch
             pnl_stats_draw(page, w, h);
             for (size_t i = 0, n = (size_t)w * h; i < n; i++) { uint32_t v = page[i]; pic[i] = (v & 0xff) << 16 | (v & 0xff00) | (v >> 16 & 0xff); }   // R, G, B bytes -> XRGB8888
             changed = 1; next = t + 500000000ull;

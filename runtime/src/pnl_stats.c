@@ -15,6 +15,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +29,7 @@
 
 int pn_ft_read(float *out_ms, int n);                       // dm/peanuts/peanuts_frametime.c: the newest frame times, oldest first
 int nxhost_fps_cap_status(char *buf, int n) __attribute__((weak));
+#include "pnl_menu.h"   // the page's touch buttons do what the in-game menu does (pnl_menu_quick)
 
 static struct {
     int ok; stbtt_fontinfo bold, reg; unsigned char *bold_data, *reg_data;
@@ -39,7 +41,10 @@ static struct {
     double gpu_t_prev; float gpu_load, gpu_mhz; int gpu_seen;
     float cpu_ghz, cpu_cap_ghz, temp_c, temp_peak, watts, rss_mb, sys_used_mb, sys_total_mb; int batt, charging, have_power;
     char title[128], driver[48], mode[16];
+    // touch: the buttons as last drawn, what is held, the cheats page and how far it is scrolled
+    struct { float x, y, w, h; int what; } hit[40]; int nhit, held, moved, page; float s, tx, ty, ly, scroll, scroll_max; double again; int dirty, asleep;
 } S;
+enum { HIT_CHEATS = 100, HIT_BACK, HIT_CHEAT0 = 200 };   // (below 100: PNL_QUICK_*)
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
@@ -99,7 +104,31 @@ int pnl_stats_init(void) {
     return 1;
 }
 
-void pnl_stats_touch(void) { S.last_touch = now_s(); }
+static int hit_at(float x, float y) { for (int i = 0; i < S.nhit; i++) if (x >= S.hit[i].x && x < S.hit[i].x + S.hit[i].w && y >= S.hit[i].y && y < S.hit[i].y + S.hit[i].h) return S.hit[i].what; return -1; }
+static void hit_add(float x, float y, float w, float h, int what) { if (S.nhit < 40) { S.hit[S.nhit].x = x; S.hit[S.nhit].y = y; S.hit[S.nhit].w = w; S.hit[S.nhit].h = h; S.hit[S.nhit++].what = what; } }
+// A finger on the page (its pixels). A tap that starts and ends on a button presses it, a drag scrolls the cheats; the first touch on a dimmed page only wakes it
+void pnl_stats_touch(int down, float x, float y) {
+    double t = now_s();
+    if (down && !S.held) { S.asleep = t - S.last_touch > 600; S.held = 1; S.moved = 0; S.tx = x; S.ty = S.ly = y; S.dirty = 1; }
+    else if (down) {
+        if (fabsf(x - S.tx) + fabsf(y - S.ty) > 24 * S.s) S.moved = 1;
+        if (S.moved && S.page && !S.asleep) { float v = S.scroll - (y - S.ly); S.scroll = v < 0 ? 0 : v > S.scroll_max ? S.scroll_max : v; S.dirty = 1; }
+        S.ly = y;
+    } else if (S.held) {
+        S.held = 0; int w = S.moved || S.asleep ? -1 : hit_at(S.tx, S.ty);
+        if (w >= HIT_CHEAT0) pnl_menu_cheat_flip(w - HIT_CHEAT0);
+        else if (w == HIT_BACK) S.page = 0;
+        else if (w == HIT_CHEATS) { S.page = 1; S.scroll = 0; }
+        else if (w >= 0) pnl_menu_quick(w);
+        S.dirty = 1; if (w >= 0) S.again = t + 0.15;   // drawn again once the game's side has done it
+    }
+    S.last_touch = t;
+}
+int pnl_stats_due(void) {   // the page wants to be drawn now, ahead of its half second
+    if (S.dirty) { S.dirty = 0; return 1; }
+    if (S.again > 0 && now_s() >= S.again) { S.again = 0; return 1; }
+    return 0;
+}
 
 // ---- sampling ----
 static void sample_frames(double t) {
@@ -200,6 +229,10 @@ static void sample_devices(void) {
     if (f) { while (fgets(line, sizeof line, f)) { if (!strncmp(line, "MemTotal:", 9)) tot = strtod(line + 9, NULL); else if (!strncmp(line, "MemAvailable:", 13)) avail = strtod(line + 13, NULL); } fclose(f); }
     S.sys_total_mb = (float)(tot / 1024); S.sys_used_mb = (float)((tot - avail) / 1024);
 }
+
+static pthread_mutex_t g_dev = PTHREAD_MUTEX_INITIALIZER; static double g_dev_t;
+static void devices(double t) { pthread_mutex_lock(&g_dev); if (g_dev_t <= 0 || t - g_dev_t >= 0.9) { sample_devices(); g_dev_t = t; } pthread_mutex_unlock(&g_dev); }
+void pnl_vitals(int *batt, int *charging, float *temp) { devices(now_s()); *batt = S.have_power ? S.batt : -1; *charging = S.charging; *temp = S.temp_c; }   // the in-game menu's corner
 
 // ---- drawing (RGBA, opaque) ----
 typedef struct { float r, g, b, a; } col;
@@ -307,10 +340,43 @@ static int target_fps(void) {
     return v > 0 ? v : 0;
 }
 
+static void fit_text(stbtt_fontinfo *f, float size, char *t, float w) {   // too long: cut with "..."
+    if (text_w(f, size, t) <= w) return;
+    size_t l = strlen(t); char u[200];
+    while (l > 0) { l--; while (l > 0 && ((unsigned char)t[l] & 0xc0) == 0x80) l--; t[l] = 0; snprintf(u, sizeof u, "%.180s...", t); if (text_w(f, size, u) <= w) break; }
+    strcpy(t, u);
+}
+static void button(uint32_t *px, int W, int H, float s, float x, float y, float w, float h, const char *label, int what) {
+    int lit = S.held && !S.moved && !S.asleep && S.tx >= x && S.tx < x + w && S.ty >= y && S.ty < y + h;
+    rrect(px, W, H, x, y, w, h, 20 * s, lit ? BLUE : CARD); if (!lit) rrect(px, W, H, x + 24 * s, y + h - 5 * s, w - 48 * s, 3 * s, 1.5f * s, BLUE);
+    char t[200]; snprintf(t, sizeof t, "%s", label); float fs = 26 * s; fit_text(&S.bold, fs, t, w - 24 * s);
+    text(px, W, H, &S.bold, fs, x + (w - text_w(&S.bold, fs, t)) / 2, y + h / 2 + fs * .34f, t, TXT); hit_add(x, y, w, h, what);
+}
+static void draw_cheats(uint32_t *px, int W, int H, float s, float x, float y, float cw) {   // the cheats page: a switch each
+    const int n = pnl_menu_cheats(); const float hh = 100 * s, row = 96 * s, gap = 12 * s, top = y + hh + 18 * s, room = H - top - 28 * s;
+    S.scroll_max = fmaxf(n * (row + gap) - gap - room, 0); if (S.scroll > S.scroll_max) S.scroll = S.scroll_max;
+    for (int i = 0; i < n; i++) {
+        float ry = top + i * (row + gap) - S.scroll; if (ry + row < top || ry > H) continue;
+        char nm[200]; int on = 0, k = pnl_menu_cheat(i, nm, sizeof nm, &on); if (k < 0) continue;
+        if (k != 3) rrect(px, W, H, x, ry, cw, row, 20 * s, CARD);
+        const float fs = (k == 3 ? 24 : 30) * s; fit_text(&S.bold, fs, nm, cw - (k == 3 ? 48 : 220) * s); text(px, W, H, &S.bold, fs, x + 24 * s, ry + row / 2 + fs * .34f, nm, k == 0 || k == 1 ? TXT : DIM);
+        if (k == 0) {
+            const float w = 92 * s, h = 48 * s, sx = x + cw - 24 * s - w, sy = ry + (row - h) / 2;
+            rrect(px, W, H, sx, sy, w, h, h / 2, on ? GREEN : LINE); rrect(px, W, H, on ? sx + w - h + 5 * s : sx + 5 * s, sy + 5 * s, h - 10 * s, h - 10 * s, h / 2 - 5 * s, TXT);
+            float y0 = fmaxf(ry, top); if (ry + row - y0 > 24 * s) hit_add(x, y0, cw, ry + row - y0, HIT_CHEAT0 + i);
+        } else if (k != 3) { const char *v = k == 1 ? "Always on" : "Can't run"; text(px, W, H, &S.reg, 24 * s, x + cw - 24 * s - text_w(&S.reg, 24 * s, v), ry + row / 2 + 8 * s, v, DIM); }
+    }
+    for (int j = 0; j < (int)top && j < H; j++) for (int i = 0; i < W; i++) px[(size_t)j * W + i] = 0xff000000u;   // over rows scrolled up
+    rrect(px, W, H, x, y, cw, hh, 24 * s, CARD); text(px, W, H, &S.bold, 38 * s, x + 24 * s, y + hh / 2 + 13 * s, "Cheats", TXT);
+    float bw = 190 * s; rrect(px, W, H, x + cw - bw - 14 * s, y + 14 * s, bw, hh - 28 * s, 18 * s, LINE);
+    text(px, W, H, &S.bold, 28 * s, x + cw - 14 * s - bw / 2 - text_w(&S.bold, 28 * s, "Back") / 2, y + hh / 2 + 10 * s, "Back", TXT); hit_add(x + cw - bw - 14 * s, y, bw + 14 * s, hh, HIT_BACK);
+    if (S.scroll_max > 0) { float bh = fmaxf(room * room / (room + S.scroll_max), 40 * s); rrect(px, W, H, x + cw + 8 * s, top + (room - bh) * S.scroll / S.scroll_max, 6 * s, bh, 3 * s, DIM); }
+}
+
 void pnl_stats_draw(uint32_t *px, int W, int H) {
     double t = now_s(); theme();
     sample_frames(t);
-    if (t - S.last_dev >= 1.0) { sample_gpu(t); sample_devices(); S.last_dev = t; }
+    if (t - S.last_dev >= 1.0) { sample_gpu(t); devices(t); S.last_dev = t; }
     for (size_t i = 0, n = (size_t)W * H; i < n; i++) px[i] = 0xff000000u;
     (void)BG;
     // burn-in guard: a circle of 8 px, a step every 30 s
@@ -318,6 +384,14 @@ void pnl_stats_draw(uint32_t *px, int W, int H) {
     float s = fminf(W, H) / 1080.f, ox = 4 * s * cosf(step * 0.785398f), oy = 4 * s * sinf(step * 0.785398f);
     float m = 28 * s, x = m + ox, y = m + oy, cw = W - 2 * m;
     char b1[64], b2[64];
+    S.nhit = 0; S.s = s;
+    if (S.page && pnl_menu_cheats() > 0) { draw_cheats(px, W, H, s, x, y, cw); goto dim; }
+    S.page = 0;
+    // the touch buttons, along the bottom
+    float foot = H - m * .5f;
+    { char lb[PNL_QUICK_N][64]; int q[PNL_QUICK_N], nq = 0; for (int i = 0; i < PNL_QUICK_N; i++) if (pnl_menu_quick_label(i, lb[nq], sizeof lb[0])) q[nq++] = i;
+      if (nq) { float g = 18 * s, bw = (cw - g * (nq - 1)) / nq, bh = 84 * s, by = H - m - bh + oy; foot = by - g;
+          for (int i = 0; i < nq; i++) button(px, W, H, s, x + i * (bw + g), by, bw, bh, lb[i], q[i] == PNL_QUICK_CHEATS ? HIT_CHEATS : q[i]); } }
 
     // header
     float hh = 128 * s;
@@ -373,7 +447,7 @@ void pnl_stats_draw(uint32_t *px, int W, int H) {
     float gap = 18 * s, tw = (cw - gap * (cols - 1)) / cols, th = 170 * s;
     int ti = 0;
 #define TILE(lbl, val, sub, met, mc) do { float tx = x + (ti % cols) * (tw + gap), ty = y + (ti / cols) * (th + gap); \
-        if (ty + th <= H - m * .5f) tile(px, W, H, s, tx, ty, tw, th, lbl, val, sub, met, mc); ti++; } while (0)
+        if (ty + th <= foot + 2 * s) tile(px, W, H, s, tx, ty, tw, th, lbl, val, sub, met, mc); ti++; } while (0)
     { char v[48], sb[64];
       snprintf(v, sizeof v, "%.0f%%", S.gpu_load);
       if (S.gpu_mhz > 0) snprintf(sb, sizeof sb, "%.0f MHz", S.gpu_mhz); else sb[0] = 0;
@@ -391,7 +465,8 @@ void pnl_stats_draw(uint32_t *px, int W, int H) {
       TILE("PLAYING", v, "", -1, BLUE); }
 #undef TILE
 
+dim:
     // dims after 10 minutes without a touch
-    if (t - S.last_touch > 600) for (size_t i = 0, n = (size_t)W * H; i < n; i++) { uint32_t v = px[i];
+    if (now_s() - S.last_touch > 600) for (size_t i = 0, n = (size_t)W * H; i < n; i++) { uint32_t v = px[i];
         px[i] = 0xff000000u | ((v & 0xff) * 3 / 10) | (((v >> 8 & 0xff) * 3 / 10) << 8) | (((v >> 16 & 0xff) * 3 / 10) << 16); }
 }
