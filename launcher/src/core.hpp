@@ -202,6 +202,7 @@ void clocks(bool on);
 // The package for a game: one you imported (<data>/companions/<title id>) wins over the one in this AppImage (<share>/companions/<title id>). Empty: none
 struct CompanionChoice { std::string key, dir, name, version; bool converted = false, fits = true; };
 std::vector<CompanionChoice> companion_choices(const Game &g);   // imported, bundled, bundled variants
+std::vector<std::string> tool_env();   // for pnl_tool.py
 std::string game_main_build(const Game &g);
 std::string companion_source(const Game &g);
 std::string companion_label(const Game &g);   // "Persona 5 Royal companion 1.2.0 (imported)" and so on
@@ -331,6 +332,13 @@ std::map<std::string, std::string> pad_map_of(const std::string &tid);
 void pad_map_set(const std::string &tid, const std::string &from, const std::string &to);
 std::string cheats_folder(const Game &g);        // the cheats of its mods that are on, put together for the engine; "": none
 std::string cheats_text(const Game &g, const ModInfo &m);
+struct Cheat { std::string name, key; int kind = 0; bool on = false; };   // kind 0: a cheat, 1: always on (a master code), 3: a heading
+std::vector<Cheat> cheat_list(const Game &g);    // those for the player's version, of every mod that is on
+void cheat_set(const Game &g, const std::vector<Cheat> &all);   // which are on, as the engine keeps it
+bool cheats_barred(const Game &g);               // not used while Play online is on
+struct CheatsGot { std::string state, why; int count = 0, builds = 0; std::vector<uint32_t> others; };   // state: ok, none or error
+CheatsGot cheats_get(const Game &g);             // from the public collection, for this version of the game (a thread's: it may take a while)
+extern const char *CHEATS_MOD;                   // the mod they are kept as
 std::string shots_dir(const std::string &tid, const std::string &name);
 std::vector<std::string> shots_of(const std::string &tid);
 bool shot_load(const std::string &path, int most, Picture &out);

@@ -178,6 +178,20 @@ static void test_shelf(const std::string &base) {   // shelf.cpp: play times, th
     queue_start(LIB.snapshot()); g_job.reset(); g_message_open = false; queue_tick(); check(!g_queue_on && g_message_open && g_message.find("Ready to play:\nAlpha") != std::string::npos && g_message.find("Not built:\nbeta") != std::string::npos, "queue end"); g_message_open = false;
     queue_start(LIB.snapshot()); g_queue[0].st = 1; g_job = g_queue_job = std::make_shared<Job>(); g_job->running = true; queue_tick(); check(g_queue_on && g_queue[0].st == 1 && queue_left() == 2, "queue waits"); g_job->running = false; g_job->rc = 1; g_job->done = true; queue_tick(); check(!g_queue_on && g_message.find("Not built:\nAlpha\nbeta") != std::string::npos, "queue failure"); g_message_open = false; g_job.reset();
 }
+static void test_cheats(const std::string &base) {   // cheats_get (pnl_tool.py) from a collection on disk, cheat_list and cheat_set
+    P.data = base + "/cd"; P.python = "/usr/bin/python3"; C.kv.clear(); std::string src = std::string(__FILE__); src = src.substr(0, src.rfind("/tests/")); const std::string tid = "01000000000000A1", db = base + "/db";
+    write_file(db + "/cheats/" + tid + ".json", R"({"AABBCCDDEEFF0011":{"[Section]":"[Section]\n","[Coins]":"[Coins]\n04000000 00000001 00000002\nnot code; rm -rf\n","{Master}":"{Master}\n580F0000 0203AA80\n","[Lives]":"[Lives]\n04000000 1 2\n04000000 00000003\n"},"1111111111111111":{"[Old]":"[Old]\n04000000 00000001 00000002\n"},"2222222222222222":{"[Empty]":"[Empty]\n"},"attribution":{"a.txt":"thanks"}})");
+    write_file(db + "/versions/" + tid + ".json", R"({"0":"1111111111111111","65536":"2222222222222222","131072":"AABBCCDDEEFF0011","latest":131072,"title":"T"})");
+    auto get = [&](const std::string &t, const std::string &b) { std::string o; run_capture({"/usr/bin/python3", src + "/builder/pnl_tool.py", "cheats-get", t, b, P.data + "/mods", "file://" + db}, {}, o); return o; };
+    std::string o = get(tid, "AABBCCDDEEFF00112233"); check(o.find("state=ok\ncount=3") != std::string::npos, o.c_str()); o = get(tid, "9999999999999999"); check(o.find("state=none\nbuilds=2\nothers=0,131072") != std::string::npos, o.c_str());
+    o = get("01000000000000B2", "9999999999999999"); check(o.find("state=none\nbuilds=0\nothers=\n") != std::string::npos, o.c_str()); write_file(db + "/cheats/01000000000000C3.json", "<html>"); check(get("01000000000000C3", "9999999999999999").find("state=error") != std::string::npos, "broken answer"); check(get("../../../etc", "9999999999999999").find("state=error") != std::string::npos, "bad title");
+    std::string t = read_file(P.data + "/mods/" + tid + "/Downloaded cheats/cheats/AABBCCDDEEFF0011.txt"); check(t == "[Section]\n\n[Coins]\n04000000 00000001 00000002\n\n{Master}\n580F0000 0203AA80\n\n[Lives]\n04000000 00000003\n", t.c_str());
+    write_file(P.data + "/mods/" + tid + "/Mine/cheats/aabbccddeeff0011.txt", "[Coins]\r\n04000000 00000009 00000002\r\n"); Game g; g.tid = tid; g.pack_dir = base + "/cpack"; write_file(g.pack_dir + "/pack.tsv", "build\tmain=aabbccddeeff00112233\n");
+    auto v = cheat_list(g); check(v.size() == 5 && v[0].kind == 3 && v[1].key == "Coins" && v[2].kind == 1 && v[3].name == "Lives" && v[4].key == "Coins #2" && !v[1].on, "cheat list");
+    const std::string en = P.data + "/cheats/" + tid + "/AABBCCDDEEFF0011.enabled"; v[4].on = v[3].on = true; cheat_set(g, v); check(read_file(en) == "Lives\nCoins #2\n", "cheats kept as the engine keeps them"); v = cheat_list(g); check(v[4].on && v[3].on && !v[1].on, "cheats read again");
+    mod_enable(tid, "Mine", false); v = cheat_list(g); check(v.size() == 4, "a mod that is off"); v[3].on = false; v[1].on = true; cheat_set(g, v); check(read_file(en) == "Coins\nCoins #2\n", "what belongs to it stays");
+    check(mod_remove(tid, CHEATS_MOD) && cheat_list(g).empty(), "cheats removed");
+}
 static void test_best(const std::string &base) {   // best.cpp and sound.cpp
     P.data = base + "/data"; P.share = base + "/share"; mkdirs(P.share); C.kv.clear(); std::string src = std::string(__FILE__); src = src.substr(0, src.rfind("/tests/")); std::string tsv = read_file(src + "/launcher/data/best.tsv");
     write_file(P.share + "/best.tsv", tsv); const std::string rain = "0100149019460000", doom = "0100B1A00D8CE000", xv = "010078D000F88000", none = "0100000000000001"; int rows = 0;
@@ -200,7 +214,7 @@ int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

@@ -398,7 +398,7 @@ std::string Game::supported_versions() const {
 }
 
 // ---------- tools ----------
-static std::vector<std::string> tool_env() {
+std::vector<std::string> tool_env() {
     std::string path = P.bin + ":" + P.dotnet + ":" + (getenv("PATH") ? getenv("PATH") : "/usr/bin:/bin");
     return {"PATH=" + path, "NX_IMPORTER=" + P.bin + "/nximport_cli", "NX_KEYS=" + C.get("keys"), "DOTNET_ROOT=" + P.dotnet,
             "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1", "DOTNET_gcServer=0",

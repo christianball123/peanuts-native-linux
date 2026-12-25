@@ -53,7 +53,9 @@ Peanuts Native offers to close it for you. The games are under Library → Non-S
 wins, each with its own on/off switch. Code mods (`exefs` `.ips` or `.pchtxt` patches, replaced modules, `exefs_patches`) are applied when the game is built,
 so adding, removing or switching one asks for a build.
 
-**Cheats:** *Add a mod or cheats* also takes Atmosphère cheat files: a mod's `cheats` folder, a `.zip` of them, or one `<build ID>.txt`. They are off until you
+**Cheats:** a game's page → *Cheats* → *Get cheats* downloads those made for your exact version of the game from
+[switch-cheats-db](https://github.com/HamletDuFromage/switch-cheats-db) (mirrored from GBAtemp and NX-60FPS-RES-GFX-Cheats; all credit to the authors) and lists them with a switch each.
+When there are none for your version, it says which versions have some. *Add a mod or cheats* also takes Atmosphère cheat files: a mod's `cheats` folder, a `.zip` of them, or one `<build ID>.txt`. They are off until you
 switch them on while playing (Start + Select → *Cheats*, or the bottom screen), and stay as you left them. A cheat file only works with the game version it was made for;
 Game settings says when it is for another. Cheats are not used in a game while *Play online* is on.
 

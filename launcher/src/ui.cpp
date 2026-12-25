@@ -285,7 +285,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -1019,6 +1019,7 @@ static void screen_game() {
         ImGui::PopStyleColor(); ImGui::PopFont();
     }
     if (!g.pack_dir.empty()) { static std::string at; static Uint64 when = 0; static int n = 0; if (at != g.tid || SDL_GetTicks() - when > 2000) { at = g.tid; when = SDL_GetTicks(); n = (int)shots_of(g.tid).size(); }
+        if (big_button("Cheats", bw)) { go(Screen::Cheats); g_focus_first = true; }
         if (big_button(n ? ("Screenshots (" + std::to_string(n) + ")###shots").c_str() : "Screenshots###shots", bw)) { go(Screen::Shots); g_focus_first = true; } }
     if (g.cat || !g.pack_dir.empty()) if (big_button(play_record(g.tid).favorite ? "Remove from favorites###fav" : "Add to favorites###fav", bw)) play_favorite(g.tid, !play_record(g.tid).favorite);
     if (big_button(g_rep_state == 1 ? "Packing the report…###report" : "Report a problem###report", bw, false, g_rep_state == 0)) report_start(g.tid, g.name);
@@ -2096,6 +2097,9 @@ static void screen_game_settings() {
           if (choice_row("Update to build with", d.c_str(), opts, cur, w)) { C.set(key("version_pick"), cur); LIB.rescan(); }
       } }
     // mods: romfs (files) at every start, code (exefs) at the next build
+    { section("Cheats"); int n = 0, on = 0; static std::string at; static Uint64 when = 0; static std::vector<Cheat> cs; if (at != g.tid || SDL_GetTicks() - when > 1500) { at = g.tid; when = SDL_GetTicks(); cs = cheat_list(g); }
+      for (auto &c : cs) if (c.kind == 0) { n++; on += c.on; }
+      link_row("Cheats", cheats_barred(g) ? "Not used while Play online is on" : n ? std::to_string(n) + " for your version, " + (on ? std::to_string(on) + " on" : std::string("all off")) : "Get them from the internet, for your exact version of the game", w, [] { go(Screen::Cheats); g_focus_first = true; }); }
     { section("Mods");
       std::string tid = g.tid;
       for (auto &m : mods_of(g.tid)) {
@@ -2558,6 +2562,44 @@ static void screen_best() {
     if (back_pressed()) back(); hints({{"A", "Select"}, {"B", "Back"}});
 }
 
+// ---------- Cheats: got from the public collection, and switched on or off before playing ----------
+static struct { std::atomic<int> state{0}; Game g; CheatsGot got; } g_chg; static std::string g_ch_tid; static std::vector<Cheat> g_ch; static bool g_ch_read = true;   // state 1: asking, 2: answered
+static void cheats_start(const Game &g) { if (g_chg.state) return; g_chg.g = g; g_chg.state = 1; std::thread([] { g_chg.got = cheats_get(g_chg.g); g_chg.state = 2; }).detach(); }
+static void cheats_poll() {
+    if (g_chg.state != 2 || g_message_open) return; const CheatsGot r = g_chg.got; const Game g = g_chg.g; g_chg.state = 0; g_ch_read = true;
+    if (r.state == "ok") { mod_enable(g.tid, CHEATS_MOD, true); g_snd = Snd::Done; if (cur() != Screen::Cheats) message("Cheats added", g.name + " has " + std::to_string(r.count) + (r.count == 1 ? " cheat" : " cheats") + " now. They are all off until you switch one on."); else { g_ch_tid.clear(); g_focus_first = true; } }
+    else if (r.state == "none") {
+        std::string v; int k = 0; for (auto i = r.others.rbegin(); i != r.others.rend() && k < 8; ++i, ++k) v += "\n" + version_label(g, *i); if (r.others.size() > 8) v += "\nand " + std::to_string(r.others.size() - 8) + " older";
+        message(r.builds ? "No cheats for your version yet" : "No cheats for this game yet", r.builds ? "You have " + version_label(g, g.version) + ". The collection has cheats for " + (v.empty() ? std::to_string(r.builds) + " other version" + (r.builds == 1 ? "" : "s") + " of this game" : "these versions:\n" + v) + "\n\nA cheat only works with the exact version it was made for. The collection grows, so try again later."
+                                                                                               : "The collection has none for " + g.name + ". It grows, so try again later.");
+    } else message("The cheats could not be downloaded", r.why);
+}
+static void screen_cheats() {
+    Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("Cheats · " + g.name).c_str()); float w = page_begin("cheats"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    if (g_ch_read || g_ch_tid != g.tid || (g_focus_first && !restore_id)) { g_ch_tid = g.tid; g_ch = cheat_list(g); g_ch_read = false; }
+    const bool busy = g_chg.state != 0, built = game_main_build(g).size() >= 16; bool have = false; for (auto &m : mods_of(g.tid)) have |= m.name == CHEATS_MOD; int n = 0, on = 0; for (auto &c : g_ch) if (c.kind == 0) { n++; on += c.on; }
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    { std::string t = cheats_barred(g) ? "Cheats are off while Play online is on" : n ? (on ? std::to_string(on) + " of " + std::to_string(n) + " on" : std::to_string(n) + (n == 1 ? " cheat for your version" : " cheats for your version")) : !built ? "Build the game first" : "No cheats yet",
+                  d = cheats_barred(g) ? "Online, everyone plays by the same rules. Turn off Play online for this game to use them." : !built ? "Cheats are made for one exact version of a game, so it has to be built before they can be found." :
+                      std::string("They come from switch-cheats-db on GitHub, made by many authors. Switch them on here or while you play (Start + Select, Cheats). A cheat can upset a game or its save, so export your save first if it matters to you.");
+      ImVec2 p = ImGui::GetCursorScreenPos(); float wrap = w - px(56), h = px(84) + text_size(F_REG, 22, d.c_str(), wrap).y; glass(dl, p, ImVec2(p.x + w, p.y + h), px(24), C_CARD);
+      text_at(dl, F_SEMI, 28, ImVec2(p.x + px(28), p.y + px(20)), on && !cheats_barred(g) ? C_OK : C_TEXT, t.c_str()); text_at(dl, F_REG, 22, ImVec2(p.x + px(28), p.y + px(62)), C_DIM, d.c_str(), wrap); ImGui::Dummy(ImVec2(w, h)); ImGui::Dummy(ImVec2(0, px(6))); }
+    if (big_button(busy ? "Looking…###get" : have ? "Look for newer ones###get" : "Get cheats###get", px(400), !n, built && !busy)) cheats_start(g); if (built && !busy) focus_here();
+    if (on) { ImGui::SameLine(); if (big_button("All off", px(240))) { for (auto &c : g_ch) c.on = false; cheat_set(g, g_ch); g_snd = Snd::Off; g_focus_first = true; } }
+    if (have && !busy) { ImGui::SameLine(); std::string tid = g.tid; if (big_button("Remove them", px(300))) confirm("Remove the downloaded cheats?", "Your save and your own cheat files stay. You can download them again any time.", "Remove", [tid] { mod_remove(tid, CHEATS_MOD); g_ch_read = true; g_focus_first = true; }); }
+    if (!built) if (big_button("Back", px(240))) back();
+    if (!built) focus_here();
+    if (!g_ch.empty()) section("For your version");
+    for (size_t i = 0; i < g_ch.size(); i++) {
+        Cheat &c = g_ch[i]; ImGui::PushID((int)i);
+        if (c.kind == 3) { ImGui::PushFont(F_SEMI, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_ACCENT_SOFT)); ImGui::TextWrapped("%s", c.name.c_str()); ImGui::PopStyleColor(); ImGui::PopFont(); }
+        else if (c.kind == 1) detail_row(c.name.c_str(), "Always on: other cheats need it", w);
+        else if (toggle_row(c.name.c_str(), nullptr, c.on, w)) { c.on = !c.on; cheat_set(g, g_ch); }
+        ImGui::PopID();
+    }
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) back(); hints({{"A", "Select"}, {"B", "Back"}});
+}
+
 // ---------- Change buttons: what each button of the controller is in this game ----------
 static void screen_buttons() {
     Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("Buttons · " + g.name).c_str()); float w = page_begin("buttons"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
@@ -2694,6 +2736,7 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "shot")) { g_sel_tid = LIB.games[0].tid; g_shots = shots_of(g_sel_tid); go(Screen::Shot); }
         if (sc && !strcmp(sc, "covers")) { C.kv["library_view"] = "covers"; g_cov_tid = LIB.games[std::min<size_t>(3, LIB.games.size() - 1)].tid; }
         if (sc && !strncmp(sc, "best", 4)) { Game &q = LIB.games[0]; q.tid = !strcmp(sc, "best") ? "0100B1A00D8CE000" : "0100149019460000"; if (!strcmp(sc, "best")) C.kv[q.tid + ".safe_gfx"] = "1"; g_sel_tid = q.tid; go(Screen::Best); }
+        if (sc && !strcmp(sc, "cheats")) { if (const char *pk = getenv("PNL_DEMO_PACK")) LIB.games[0].pack_dir = pk; g_sel_tid = LIB.games[0].tid; go(Screen::Cheats); }
         if (sc && !strcmp(sc, "buttons")) { g_sel_tid = LIB.games[0].tid; go(Screen::Buttons); }
         if (sc && !strcmp(sc, "setup")) { g_stack.clear(); go(Screen::Setup); }
         if (sc && !strcmp(sc, "who")) { g_who_game = LIB.games[0].name; go(Screen::Who); }
@@ -2772,7 +2815,7 @@ int main(int argc, char **argv) {
             restore_id = g_stack.size() < depth ? return_to[cur()] : 0;
             depth = g_stack.size();
         }
-        take_finished_build(); queue_tick(); report_poll();
+        take_finished_build(); queue_tick(); report_poll(); cheats_poll();
         switch (cur()) {
         case Screen::Prepare: screen_prepare(); break;
         case Screen::Setup: screen_setup(); break;
@@ -2798,6 +2841,7 @@ int main(int argc, char **argv) {
         case Screen::Shot: screen_shot(); break;
         case Screen::Buttons: screen_buttons(); break;
         case Screen::Best: screen_best(); break;
+        case Screen::Cheats: screen_cheats(); break;
         }
         // A removed item falls back to the page default on the next frame.
         restore_id = 0;

@@ -577,6 +577,56 @@ def run_port(recipe, root, dst, game_dir):
     return name
 
 
+CHEATS_DB = 'https://raw.githubusercontent.com/HamletDuFromage/switch-cheats-db/master'   # its cheats: the authors', from GBAtemp and NX-60FPS-RES-GFX-Cheats
+CHEATS_NAME = 'Downloaded cheats'
+
+
+def cheats_text(cheats):
+    """One build's cheats of the collection as an Atmosphere cheat file: the headers and the code words, nothing else that a file may hold; and how many have code"""
+    import re
+    out, n = [], 0
+    for key, body in cheats.items():
+        m = re.match(r'\s*([\[{])([^\r\n]*)', key)
+        if not m or not isinstance(body, str): continue
+        end = ']' if m[1] == '[' else '}'
+        name = ''.join(c for c in m[2].split(end)[0] if c.isprintable()).strip()
+        code = [' '.join(l.split()) for l in body.replace(key, '', 1).splitlines() if re.fullmatch(r'\s*[0-9A-Fa-f]{8}(\s+[0-9A-Fa-f]{8})*\s*', l)]
+        if not name: continue
+        out.append(m[1] + name + end + '\n' + ''.join(c + '\n' for c in code)); n += bool(code)
+    return '\n'.join(out), n
+
+
+def cheats_get(tid, build, mods, source=None):
+    """The cheats for one version of a game from the public collection, kept as a mod of their own. Prints state=ok, none (others=<versions that have some>) or error"""
+    import json, re, subprocess, tempfile
+    tid, build, source = tid.upper(), build[:16].upper(), source or CHEATS_DB
+    if not re.fullmatch(r'[0-9A-F]{16}', tid) or not re.fullmatch(r'[0-9A-F]{16}', build): print('state=error\nwhy=this build of the game does not say its version: build it again'); return
+    def get(kind, tmp):   # None: not there
+        f = Path(tmp) / kind
+        r = subprocess.run(['curl', '-sSL', '--proto', '=https,file' if source.startswith('file:') else '=https', '--max-time', '40', '--max-filesize', '30000000', '-o', str(f), '-w', '%{http_code}', f'{source}/{kind}/{tid}.json'], capture_output=True, text=True)
+        if r.stdout.strip() == '404' or r.returncode == 37: return None
+        if r.returncode or r.stdout.strip() not in ('200', '000') or not f.is_file(): raise OSError((r.stderr.strip() or f'answer {r.stdout.strip()}')[:200])
+        d = json.loads(f.read_text(encoding='utf-8-sig', errors='replace'))
+        if not isinstance(d, dict): raise ValueError('not a list of cheats')
+        return d
+    with tempfile.TemporaryDirectory() as tmp:
+        try: db = get('cheats', tmp)
+        except (OSError, ValueError) as e: print(f'state=error\nwhy=the collection of cheats could not be read: {e}'.replace('\r', ' ')); return
+        by = {k.upper(): v for k, v in (db or {}).items() if re.fullmatch(r'[0-9A-Fa-f]{16}', k) and isinstance(v, dict)}
+        text, n = cheats_text(by.get(build, {}))
+        if n:
+            root = Path(mods) / tid / CHEATS_NAME; (root / 'cheats').mkdir(parents=True, exist_ok=True)
+            f = root / 'cheats' / f'{build}.txt'; f.with_suffix('.part').write_text(text, encoding='utf-8'); os.replace(f.with_suffix('.part'), f)
+            who = db.get('attribution'); who = '\n\n'.join(f'{k}\n{v}' for k, v in who.items()) if isinstance(who, dict) else ''
+            (root / 'credits.txt').write_text(f'From {CHEATS_DB.replace("raw.githubusercontent.com", "github.com").replace("/master", "")}\n\n{who}\n', encoding='utf-8')
+            print(f'state=ok\ncount={n}'); return
+        have = {b for b, c in by.items() if cheats_text(c)[1]}; vs = []
+        if have:
+            try: vs = sorted({int(k) for k, v in (get('versions', tmp) or {}).items() if k.isdigit() and isinstance(v, str) and v.upper() in have})
+            except (OSError, ValueError): pass
+        print(f'state=none\nbuilds={len(have)}\nothers=' + ','.join(map(str, vs)))
+
+
 def unzip_checked(src, tmp):
     import zipfile
     with zipfile.ZipFile(src) as z:
@@ -1237,6 +1287,7 @@ def main():
     a = sys.argv[1:]
     if len(a) == 4 and a[0] == 'launch': return launch(a[1], a[2], a[3])
     if len(a) == 4 and a[0] == 'fps-patch': return fps_patch(a[1], a[2], a[3])
+    if len(a) in (4, 5) and a[0] == 'cheats-get': return cheats_get(*a[1:])
     if len(a) == 4 and a[0] == 'live-shaders': return live_shaders(a[1], a[2], a[3])
     if len(a) == 2 and a[0] == 'probe-nup': return probe_nup(a[1])
     if len(a) == 2 and a[0] == 'probe-dump': return probe_dump(a[1])

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core.hpp"
 #include <algorithm>
+#include <set>
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
@@ -135,7 +136,7 @@ static std::string cheat_build(const std::string &file) {   // <build ID>.txt, i
     if (!ends(lower(file), ".txt")) return ""; std::string b = file.substr(0, file.size() - 4); if (b.size() < 16 || b.find_first_not_of("0123456789ABCDEFabcdef") != std::string::npos) return "";
     b = b.substr(0, 16); for (auto &c : b) c = (char)toupper((unsigned char)c); return b;
 }
-static bool cheats_barred(const Game &g) { return rustendo_state(g) == RustendoState::On; }   // online, everyone plays by the same rules
+bool cheats_barred(const Game &g) { return rustendo_state(g) == RustendoState::On; }   // online, everyone plays by the same rules
 std::string cheats_folder(const Game &g) {
     std::string dir = P.data + "/cheats/" + g.tid; std::map<std::string, std::string> all;
     if (!cheats_barred(g)) for (auto &m : mods_of(g.tid)) if (m.enabled && m.cheats) for (auto &n : names_in(m.dir + "/cheats")) if (std::string b = cheat_build(n); !b.empty()) all[b] += read_file(m.dir + "/cheats/" + n, 8 << 20) + "\n\n";
@@ -151,6 +152,39 @@ std::string cheats_text(const Game &g, const ModInfo &m) {   // one line on a mo
     if (!n) return "cheats (no cheat file with a build ID as its name)";
     if (cheats_barred(g)) return "cheats: not used while Play online is on";
     return mine.empty() ? "cheats: switch them on while playing (Start + Select)" : fits ? "cheats for your version: switch them on while playing (Start + Select, Cheats)" : "cheats, but for another version of the game: they won't work with yours";
+}
+
+const char *CHEATS_MOD = "Downloaded cheats";
+static std::string cheats_enabled(const Game &g) { return P.data + "/cheats/" + g.tid + "/" + game_main_build(g).substr(0, 16) + ".enabled"; }
+std::vector<Cheat> cheat_list(const Game &g) {   // read as the engine reads them (hle_cheats.c parse_file, cheat_key), so that what is on here is on there
+    std::vector<Cheat> v; std::string mine = game_main_build(g).substr(0, 16), dir = mine.size() == 16 ? cheats_folder(g) : ""; if (dir.empty()) return v;
+    std::map<std::string, int> seen; bool code = true;
+    for (auto &raw : split(read_file(dir + "/" + mine + ".txt", 4 << 20), '\n')) {
+        std::string l = trim(raw); if (l.empty()) continue; char end = l[0] == '[' ? ']' : l[0] == '{' ? '}' : 0;
+        if (!end) { if (!v.empty() && l.size() >= 8 && l.find_first_not_of("0123456789abcdefABCDEF \t") == std::string::npos) code = true; if (code && !v.empty() && v.back().kind == 3) v.back().kind = v.back().key[0] == '{' ? 1 : 0; continue; }
+        size_t q = l.find(end, 1); if (q == std::string::npos || q < 2 || v.size() >= 256) { code = false; continue; }
+        std::string n = l.substr(1, q - 1); if (n.size() > 127) { size_t k = 127; while (k > 0 && ((unsigned char)n[k] & 0xC0) == 0x80) k--; n.resize(k); }
+        Cheat c; c.name = n; c.kind = 3; c.key = end == '}' ? "{" : "["; v.push_back(c); code = false;
+        if (std::string r = trim(l.substr(q + 1)); r.size() >= 8 && r.find_first_not_of("0123456789abcdefABCDEF \t") == std::string::npos) v.back().kind = end == '}' ? 1 : 0;
+    }
+    std::vector<std::string> on = split(read_file(cheats_enabled(g)), '\n'); for (auto &s : on) while (!s.empty() && s.back() == '\r') s.pop_back();
+    for (auto &c : v) { int k = seen[c.name]++; c.key = k ? c.name + " #" + std::to_string(k + 1) : c.name; c.on = c.kind == 0 && std::find(on.begin(), on.end(), c.key) != on.end(); }
+    return v;
+}
+void cheat_set(const Game &g, const std::vector<Cheat> &all) {   // (what belongs to cheats of mods that are off just now stays in the file)
+    std::string f = cheats_enabled(g), s; std::set<std::string> known; for (auto &c : all) { known.insert(c.key); if (c.kind == 0 && c.on) s += c.key + "\n"; }
+    for (auto &l : split(read_file(f), '\n')) if (!l.empty() && !known.count(l)) s += l + "\n";
+    write_file(f, s);
+}
+CheatsGot cheats_get(const Game &g) {
+    CheatsGot r; std::string b = game_main_build(g), out; if (b.size() < 16) { r.state = "error"; r.why = "Build the game first: cheats are made for one exact version of it."; return r; }
+    run_capture({P.python, P.engine + "/pnl_tool.py", "cheats-get", g.tid, b, P.data + "/mods"}, tool_env(), out);
+    for (auto &l : split(out, '\n')) {
+        if (l.rfind("state=", 0) == 0) r.state = trim(l.substr(6)); if (l.rfind("why=", 0) == 0) r.why = trim(l.substr(4)); if (l.rfind("count=", 0) == 0) r.count = atoi(l.c_str() + 6); if (l.rfind("builds=", 0) == 0) r.builds = atoi(l.c_str() + 7);
+        if (l.rfind("others=", 0) == 0) for (auto &x : split(l.substr(7), ',')) if (!trim(x).empty()) r.others.push_back((uint32_t)strtoul(x.c_str(), nullptr, 10));
+    }
+    if (r.state != "ok" && r.state != "none" && r.state != "error") { r.state = "error"; r.why = trim(out).substr(0, 300); }
+    return r;
 }
 
 // ---------- screenshots: ~/Pictures/Peanuts Native/<name> [<title ID>] ----------
