@@ -51,6 +51,7 @@ int nxhost_input_device_player(int device);
 typedef int (*nxhost_text_input_fn)(void *ctx, const char *title, const char *sub, const char *guide, const char *initial, int max_chars, int min_chars, char *out, int out_cap);
 void nxhost_text_input_callback(nxhost_text_input_fn fn, void *ctx);
 int64_t nxhost_prewarm_progress(void);
+void pnl_splash_start(SDL_Window *win);
 void pn_host_battery_set(int percent, int charging);
 void nxhost_audio_route_changed(void);
 
@@ -450,6 +451,7 @@ int main(int argc, char **argv) {
     ANativeWindow *nw = pnl_window_wrap(win);
     int pw = 0, ph = 0; SDL_GetWindowSizeInPixels(win, &pw, &ph);
     note("window %dx%d on display %d (%s)", pw, ph, di, SDL_GetCurrentVideoDriver());
+    pnl_splash_start(win);   // the launch screen, until the game draws (pnl_splash.c)
     pnl_menu_init(pw, ph, wt);
     g_menu_confirm = g_labelled ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
     g_menu_back = g_labelled ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;

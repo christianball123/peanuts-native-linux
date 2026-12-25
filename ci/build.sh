@@ -47,6 +47,10 @@ git clone -q --filter=blob:none --no-checkout https://github.com/igawa6/peanuts-
 ( cd "$W/kits" && git checkout -q "$KITS_REF" -- 'kits/*/kit.toml' && python3 -c '
 import glob, tomllib
 for f in sorted(glob.glob("kits/*/kit.toml")): k = tomllib.load(open(f, "rb")); print(k["title_id"].upper(), k["version"], sep="\t")' > "$W/kit-versions.tsv" ); echo "build kits: $(wc -l < "$W/kit-versions.tsv") versions known"
+# what every DLC is called (the launcher's DLC pages): titledb's US list, or the other copy of it
+for w in blawar borntohonk; do
+  curl -sSfL --retry 4 --retry-all-errors --max-time 600 -o "$W/titles.json" "https://raw.githubusercontent.com/$w/titledb/master/US.en.json" && python3 "$HERE/scripts/dlc_names.py" "$W/titles.json" "$W/dlc-names.tsv" && break
+done; rm -f "$W/titles.json"; [ -s "$W/dlc-names.tsv" ] || { echo "no DLC names"; exit 1; }
 PNL_KITS="$W/kits/kits" python3 "$HERE/scripts/patch_upstream.py" "$W/pn"
 
 say "the shader translator again, from the port's edits of its source (scripts/patch_upstream.py ryu_fmz)"

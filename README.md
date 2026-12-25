@@ -79,6 +79,16 @@ lowest frame rate with a graph, temperature and battery used. Pictures and figur
 **Save timeline:** on the same page. A copy of your save is kept each time the game saves (at most one in three minutes, and one when you quit), with a picture of that moment. The newest 10 stay,
 and *Keep for good* holds on to one. Going back to one backs up the save you have now first. It copies the game's own saves, so you start from that save, not from the exact moment. Off per game there.
 
+**Finding and sorting your games:** *Find* over the list searches by name with a keyboard made for the controller. *Show* picks what the list holds: ready to play, not built yet, favorites, a newer update out, new DLC, or one of your own shelves ("Playing now", "Finished", or any name you give). A game's page has *Shelves*, which also hides a game from the list.
+
+**DLC:** a game's page lists every DLC by its name and says whether it is in your build, not built yet, or damaged. When you add DLC to a game that is built already, its card says so ("3 new DLC, build again"). The names come from titledb's list, inside the AppImage.
+
+**Before a build** a page shows the room it needs and what is free, looks over your files for cut-off or missing ones, and lists the DLC that goes in. You can start the build without waiting for it.
+
+**Moving a build:** *Storage*, or *Move or delete the build* on a game's page, moves it between the handheld and an SD card. The copy is read back and compared before the old one is deleted; saves, settings and mods are not touched.
+
+**Looks:** the sky takes on the colors of the game you are on, a launch screen with the game's cover stands in for the black screen while a game starts, and on ArmadaOS the bottom screen shows the game you are looking at with its time played, last picture and your note. Each has its switch in Settings → Look.
+
 **Old game files go by themselves:** once a new build is ready, the .nup files older builds of that game left are deleted (Settings → *Delete old game files after a build* turns it off). Your own dumps and saves are never touched.
 
 **Build kits:** Settings → *Build kits* shows newer setups for your games, and games this version does not have yet, from the [peanuts-kits](https://github.com/davdxpx/peanuts-kits) project's signed list, and gets them without a new AppImage. A kit is used from the game's next build; *Use the built-in one* goes back. Kits that need a newer engine are marked.

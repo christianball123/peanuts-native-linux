@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -129,6 +130,9 @@ struct Game {
     bool in_games_dir = false;       // the scan found one of its files in the games folder (not only in the updates folder)
     std::vector<GameFile> updates;   // newest first
     std::vector<std::string> dlcs;
+    std::vector<GameFile> dlc_files; // the same files with their title IDs and versions
+    std::vector<std::string> broken; // files named after this game that could not be read
+    int new_dlc = 0;                 // DLC of the player's that the build does not have yet (dlc_count)
     uint32_t version = 0;            // the version a build uses: the newest update the catalog supports, else the newest
     bool version_supported = false;
     const CatalogEntry *cat = nullptr;
@@ -152,6 +156,24 @@ struct Library {
 };
 extern Library LIB;
 std::string builds_root();
+// ---------- game files, places of builds, shelves (gamefiles.cpp) ----------
+enum class DlcState { In, NotBuilt, Newer, Damaged, Unreadable, OnlyBuild };
+struct DlcItem { std::string title, name, path; uint64_t size = 0; uint32_t version = 0; DlcState state = DlcState::NotBuilt; };
+bool nup_addons(const std::string &path, std::set<std::string> &out);
+void dlc_count(Game &g); std::vector<DlcItem> dlc_items(const Game &g);
+std::string dlc_name(const std::string &title, const std::string &path, const std::string &game);
+std::string title_in_name(const std::string &path); std::string app_of_title(const std::string &title);
+enum class FileCheck { Good, Doubt, Bad };
+FileCheck file_check(const std::string &path, std::string &why);
+struct BuildCheck { std::mutex mu; std::atomic<bool> stop{false}; bool ready = false, again = false; int done = 0, total = 0; uint64_t need = 0, free = 0; struct Bad { std::string path, name, why; bool sure; }; std::vector<Bad> bad; };   // again: the game's files are in place already
+void build_check(const Game &g, BuildCheck &c);
+struct BuildPlace { std::string name, path; uint64_t free = 0, total = 0; };
+std::string build_root_of(const std::string &tid); std::vector<std::string> build_roots(); std::vector<BuildPlace> build_places(); void build_places_reload();
+std::shared_ptr<Job> build_move(const Game &g, const std::string &root);
+struct Shelf { std::string name; std::set<std::string> games; };
+const std::vector<Shelf> &shelves(); void shelves_reload(); void shelf_put(const std::string &name, const std::string &tid, bool on); bool shelf_add(std::string name); void shelf_remove(const std::string &name);
+bool game_hidden(const std::string &tid); void game_hide(const std::string &tid, bool on);
+bool library_shows(const Game &g, const std::string &what, const std::string &find);
 void refresh_build(Game &g);
 bool pso_async_on(const std::string &tid);   // Background shader builds for this game: its own setting, else off for Mario Golf: Super Rush, else the global one
 struct AwRes { std::string size; unsigned w; int scale; bool handheld; };

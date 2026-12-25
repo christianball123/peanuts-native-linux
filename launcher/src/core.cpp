@@ -580,7 +580,7 @@ static std::map<std::string, std::vector<ProbeLine>> load_probe_cache() {
 static std::string cache_key(const std::string &p) { struct stat st; if (stat(p.c_str(), &st)) return p; return p + "|" + std::to_string(st.st_size) + "|" + std::to_string(st.st_mtime); }
 
 void refresh_build(Game &g) {
-    g.build_dir = builds_root() + "/" + g.tid;
+    g.build_dir = build_root_of(g.tid) + "/" + g.tid; g.new_dlc = 0;
     g.pack_dir.clear(); g.nup.clear(); g.direct_manifest.clear(); g.built_version.clear();
     std::string pack = g.build_dir + "/" + g.tid + "-work/android-pack";
     std::string tsv = read_file(pack + "/pack.tsv");
@@ -621,6 +621,7 @@ void refresh_build(Game &g) {
         g.built_version.clear(); for (auto &l : split(read_file(pack + "/pack.tsv"), '\n')) { auto c = split(l, '\t'); if (c.size() >= 2 && c[0] == "version") g.built_version = c[1]; }
         g.state = g.pack_dir.empty() ? GameState::NeedsBuild : stamp == aw_stamp(g) ? GameState::Ready : GameState::NeedsRebuild;
     }
+    dlc_count(g);
     std::string icon = P.cache + "/icons/" + g.tid + ".png";
     g.icon_path = is_file(icon) ? icon : "";
 }
@@ -639,6 +640,8 @@ void Library::rescan() {
             std::set<std::string> have; for (auto &f : files) have.insert(f.first);
             for (auto &f : more) if (!have.count(f.first)) { files.push_back(f); extra.insert(f.first); }
         }
+        for (auto &r : build_roots()) if (r != builds_root())   // the builds moved to a place inside the games folder are not game files
+            files.erase(std::remove_if(files.begin(), files.end(), [&](auto &f) { return f.first.rfind(r + "/0", 0) == 0 && f.first.size() > r.size() + 17 && f.first[r.size() + 17] == '/'; }), files.end());
         std::sort(files.begin(), files.end());
         scan_total = (int)files.size(); scan_done = 0;
         auto cache = load_probe_cache(); std::map<std::string, std::vector<ProbeLine>> found;
@@ -686,14 +689,15 @@ void Library::rescan() {
             if (!extra.count(f.first)) g.in_games_dir = true;
             if (pl.kind == "base") { g.base = f.first; if (!pl.name.empty()) g.name = pl.name; }
             else if (pl.kind == "update") { GameFile u; u.path = f.first; u.version = pl.version; u.kind = "update"; u.size = f.second; g.updates.push_back(u); if (g.name.empty() && !pl.name.empty()) g.name = pl.name; }
-            else if (pl.kind == "dlc") g.dlcs.push_back(f.first);
+            else if (pl.kind == "dlc") { if (std::find(g.dlcs.begin(), g.dlcs.end(), f.first) == g.dlcs.end()) g.dlcs.push_back(f.first); GameFile d; d.path = f.first; d.title = pl.title; for (auto &c : d.title) c = (char)toupper((unsigned char)c); d.version = pl.version; d.kind = "dlc"; d.size = f.second; g.dlc_files.push_back(d); }
             else if (pl.kind == "nup") { if (g.base.empty() || !g.is_nup) { g.base = f.first; g.is_nup = true; g.version = pl.version; } if (g.name.empty()) g.name = pl.name; }
             else if (pl.kind == "dump") { g.base = f.first.substr(0, f.first.size() - 1); g.is_nup = true; g.is_dump = true; g.version = pl.version; if (g.name.empty()) g.name = pl.name; }
         }
+        // files that could not be read, beside the game their names say they belong to
+        for (auto &f : files) if (found[f.first].empty()) { auto it = by.find(app_of_title(title_in_name(f.first))); if (it != by.end()) it->second.broken.push_back(f.first); }
         // Installed packages survive removal of the original dump. Only read the
         // package named by a completed build, never loose files in a work tree.
-        const std::string root = builds_root();
-        if (DIR *d = opendir(root.c_str())) {
+        for (const std::string &root : build_roots()) if (DIR *d = opendir(root.c_str())) {
             while (auto *entry = readdir(d)) {
                 std::string id = entry->d_name;
                 if (id.size() != 16 || id.find_first_not_of("0123456789ABCDEF") != std::string::npos) continue;
