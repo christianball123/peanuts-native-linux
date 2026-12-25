@@ -303,7 +303,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place, Mods, ModPage, ModFind };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -558,6 +558,7 @@ static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float 
 }
 static void companions_open(const std::string &tid);   // (below)
 static void kits_open(const std::string &tid);
+static void mods_open(const Game &g);
 static std::atomic<int> g_kshare{0}; static std::string g_kshare_out, g_kshare_why; static int g_kshare_n = 0;   // 1: making it, 2: done
 static void kit_share_start(const Game &g) { if (g_kshare) return; g_kshare = 1; std::thread([g] { g_kshare_why.clear(); g_kshare_out = kit_share(g, g_kshare_why, g_kshare_n); g_kshare = 2; }).detach(); }
 static bool g_jo_read = true;   // screen_journal reads its files again
@@ -1078,6 +1079,7 @@ static void screen_game() {
     if (!g.pack_dir.empty()) { static std::string at; static Uint64 when = 0; static int n = 0; if (at != g.tid || SDL_GetTicks() - when > 2000) { at = g.tid; when = SDL_GetTicks(); n = (int)shots_of(g.tid).size(); }
         if (big_button("Where you left off", bw)) { g_jo_read = true; go(Screen::Journal); g_focus_first = true; }
         if (big_button("Cheats", bw)) { go(Screen::Cheats); g_focus_first = true; }
+        if (!aw_mode(g) && !(g.cat && g.cat->s2) && big_button("Get mods", bw)) mods_open(g);
         if (big_button(n ? ("Screenshots (" + std::to_string(n) + ")###shots").c_str() : "Screenshots###shots", bw)) { go(Screen::Shots); g_focus_first = true; } }
     if (!g.dlc_files.empty() || !g.broken.empty()) { const int nd = (int)g.dlcs.size() + (int)g.broken.size(); if (big_button(("DLC (" + std::to_string(nd) + ")###dlc").c_str(), bw)) { go(Screen::Dlc); g_focus_first = true; } }
     if (big_button("Shelves", bw)) { go(Screen::GameShelves); g_focus_first = true; }
@@ -2189,8 +2191,9 @@ static void screen_game_settings() {
                   mod_remove(tid, nm); LIB.refresh_builds(); }); });
       }
       std::string gnup = !g.nup.empty() ? g.nup : g.is_nup ? g.base : std::string();
-      link_row("Add a mod or cheats", "A mod folder or .zip (romfs / exefs / cheats / atmosphere/contents/" + g.tid + "/...), or a cheat file (.txt). CTGP Deluxe: add the download as it is", w, [tid, gnup] {
-          browse("Choose a mod folder, .zip or cheat .txt", home() + "/Downloads", false, {".zip", ".txt", "/"}, [tid, gnup](const std::string &p) {
+      if (!aw_mode(g) && !(g.cat && g.cat->s2)) link_row("Get mods", "Look through the mods other players made, and install one from here", w, [g] { mods_open(g); });
+      link_row("Add a mod or cheats", "A mod folder, .zip, .7z or .rar (romfs / exefs / cheats / atmosphere/contents/" + g.tid + "/...), or a cheat file (.txt). CTGP Deluxe: add the download as it is", w, [tid, gnup] {
+          browse("Choose a mod folder, .zip, .7z, .rar or cheat .txt", home() + "/Downloads", false, {".zip", ".7z", ".rar", ".txt", "/"}, [tid, gnup](const std::string &p) {
               std::string why, note; std::string got = mod_import(tid, p, why, gnup, &note);
               if (got.empty()) message("Not added", why);
               else { bool code = false, only = false; for (auto &m : mods_of(tid)) if (m.name == got) { code = m.code; only = m.cheats && !m.code && !m.romfs; }
@@ -2895,6 +2898,7 @@ static void fonts_load() {
     if (!F_REG) F_REG = io.Fonts->AddFontDefault(); if (!F_SEMI) F_SEMI = F_REG; if (!F_DISP) F_DISP = F_SEMI;
 }
 #include "ui_more.inc"
+#include "ui_mods.inc"
 
 // ---------- --launch <title id>: straight into a built game, no launcher window (what Steam shortcuts run) ----------
 static volatile pid_t g_direct_pid = -1;
@@ -3009,7 +3013,7 @@ int main(int argc, char **argv) {
             if (!strcmp(sc, "queuerun")) { g_queue_on = true; int st = 3; for (int k : {0, 1, 2, 3, 4}) g_queue.push_back({LIB.games[k].tid, LIB.games[k].name, "", st == 3 ? (st = 2, 3) : k == 1 ? 2 : k == 2 ? 1 : 0});
                 g_queue_job = g_job = std::make_shared<Job>(); g_job->title = "Building"; g_job->running = true; g_job_tid = LIB.games[2].tid; g_job->progress = 0.62f; g_job->set_phase("Translating shaders (the longest step)"); } }
         if (sc && !strncmp(sc, "x-", 2)) { Game &q = LIB.games[0]; g_sel_tid = q.tid; std::string b = q.tid.substr(0, 12); for (int k = 1; k < 9; k++) { GameFile f; char t[20]; snprintf(t, sizeof t, "%016llX", strtoull(q.tid.c_str(), nullptr, 16) + 0x1000 + k); f.title = t; f.path = std::string("/games/x [") + t + "].nsp"; f.version = 0; f.size = 104857600ull * k; q.dlc_files.push_back(f); q.dlcs.push_back(f.path); } q.broken.push_back("/games/Broken pack [" + q.tid.substr(0, 12) + "].nsp"); q.new_dlc = 3; q.pack_dir = "/"; q.build_dir = "/tmp/x/" + q.tid;
-            if (!strcmp(sc, "x-dlc")) go(Screen::Dlc); if (!strcmp(sc, "x-check")) check_open(q, false); if (!strcmp(sc, "x-place")) place_open(q.tid); if (!strcmp(sc, "x-find")) { find_open(); g_find = "a"; } if (!strcmp(sc, "x-show")) go(Screen::Show); if (!strcmp(sc, "x-gshelves")) go(Screen::GameShelves); if (!strcmp(sc, "x-name")) { shelf_new_open(""); g_shelf_new = "rainy days"; } if (!strcmp(sc, "x-game")) go(Screen::Game); if (!strcmp(sc, "x-play")) { if (const char *t = getenv("PNL_DEMO_TID")) { q.tid = t; q.cat = CAT.find(t); if (q.cat) q.name = q.cat->name; refresh_build(q); g_sel_tid = t; } go(Screen::Game); start_play_go(q); } if (!strcmp(sc, "x-launch")) { g_lp_game = q; g_lp_n = -1000; } }
+            if (!strcmp(sc, "x-dlc")) go(Screen::Dlc); if (!strncmp(sc, "x-mod", 5)) { if (const char *n = getenv("PNL_DEMO_NAME")) q.name = n; if (const char *t = getenv("PNL_DEMO_TID")) g_sel_tid = q.tid = t; mods_open(q); if (const char *i = getenv("PNL_DEMO_MOD")) mods_go(i); if (!strcmp(sc, "x-modfind")) { mods_word_open(false); g_md.typed = "linkle"; } } if (!strcmp(sc, "x-check")) check_open(q, false); if (!strcmp(sc, "x-place")) place_open(q.tid); if (!strcmp(sc, "x-find")) { find_open(); g_find = "a"; } if (!strcmp(sc, "x-show")) go(Screen::Show); if (!strcmp(sc, "x-gshelves")) go(Screen::GameShelves); if (!strcmp(sc, "x-name")) { shelf_new_open(""); g_shelf_new = "rainy days"; } if (!strcmp(sc, "x-game")) go(Screen::Game); if (!strcmp(sc, "x-play")) { if (const char *t = getenv("PNL_DEMO_TID")) { q.tid = t; q.cat = CAT.find(t); if (q.cat) q.name = q.cat->name; refresh_build(q); g_sel_tid = t; } go(Screen::Game); start_play_go(q); } if (!strcmp(sc, "x-launch")) { g_lp_game = q; g_lp_n = -1000; } }
         if (sc && !strcmp(sc, "storage")) go(Screen::Storage);
         if (sc && !strcmp(sc, "shots")) { g_sel_tid = LIB.games[0].tid; go(Screen::Shots); }
         if (sc && !strcmp(sc, "shot")) { g_sel_tid = LIB.games[0].tid; g_shots = shots_of(g_sel_tid); go(Screen::Shot); }
@@ -3098,7 +3102,7 @@ int main(int argc, char **argv) {
             restore_id = g_stack.size() < depth ? return_to[cur()] : 0;
             depth = g_stack.size();
         }
-        take_finished_build(); queue_tick(); report_poll(); cheats_poll(); companions_poll(); kits_poll();
+        take_finished_build(); queue_tick(); report_poll(); cheats_poll(); companions_poll(); kits_poll(); mods_poll();
         switch (cur()) {
         case Screen::Prepare: screen_prepare(); break;
         case Screen::Setup: screen_setup(); break;
@@ -3133,6 +3137,9 @@ int main(int argc, char **argv) {
         case Screen::GameShelves: screen_game_shelves(); break;
         case Screen::ShelfName: screen_shelf_name(); break;
         case Screen::Dlc: screen_dlc(); break;
+        case Screen::Mods: screen_mods(); break;
+        case Screen::ModPage: screen_mod_page(); break;
+        case Screen::ModFind: screen_mod_find(); break;
         case Screen::Check: screen_check(); break;
         case Screen::Place: screen_place(); break;
         }

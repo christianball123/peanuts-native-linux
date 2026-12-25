@@ -138,6 +138,10 @@ conda_pkg() {   # <file> <sha256> -> $W/conda/<name>
 conda_pkg dotnet-runtime-10.0.15-h4dd03ba_1.conda "$(sed -n 's/^dotnet-runtime \(.*\)$/\1/p' "$HERE/ci/pins.txt")"
 conda_pkg spirv-tools-2026.4-hde6636f_2.conda "$(sed -n 's/^spirv-tools \(.*\)$/\1/p' "$HERE/ci/pins.txt")"
 
+say "7-Zip (mods packed as .7z and .rar)"
+fetch https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-arm64.tar.xz 7z.tar.xz edcc408aacce77da5223728f2eceb5e9f6dc713b8a9df934ad21e2a7f7560627
+rm -rf "$W/7z" && mkdir -p "$W/7z" && tar xJf "$DL/7z.tar.xz" -C "$W/7z"; "$W/7z/7zzs" | sed -n 2p
+
 say "fonts and the AppImage runtime"
 fetch https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip inter.zip
 rm -rf "$W/inter" && mkdir -p "$W/inter" && unzip -q -j "$DL/inter.zip" extras/ttf/Inter-Regular.ttf extras/ttf/Inter-SemiBold.ttf extras/ttf/InterDisplay-Bold.ttf LICENSE.txt -d "$W/inter"

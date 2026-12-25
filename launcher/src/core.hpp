@@ -318,6 +318,20 @@ std::vector<ModInfo> mods_of(const std::string &tid);
 std::string mod_import(const std::string &tid, const std::string &path, std::string &why, const std::string &game_nup = "", std::string *note = nullptr);   // the mod's name, or "" with why
 bool mod_remove(const std::string &tid, const std::string &name);
 void mod_enable(const std::string &tid, const std::string &name, bool on);
+// The mod browser (mods.cpp, builder/pnl_mods.py): GameBanana's lists. All but mod_sources and mod_get wait for the network: on a thread of their own
+struct ModSection { std::string id, name; int score = 0; };   // a part of the site; score 90 and up: surely this game's
+struct ModCard { std::string id, name, author, version, category, pic; long likes = 0, views = 0; long long at = 0; bool mature = false, old = false; };
+struct ModList { std::string why; std::vector<ModCard> cards; long total = 0; bool more = false; int hidden = 0; };
+struct ModFile { std::string id, name, verdict, why, note; uint64_t size = 0; long long at = 0; long downloads = 0; std::vector<std::string> parts; };   // verdict: ok, code, placed, unsure or no. parts: versions in one file
+struct ModPage { std::string id, why, name, author, url, pic, text; long likes = 0, downloads = 0; long long at = 0; std::vector<ModFile> files; };
+struct ModSource { std::string name, mod, file, author; long long at = 0; };   // name: the installed mod's
+struct ModGot { std::string name, why, kinds; std::vector<std::string> notes, same; };   // same: mods with some of the same files
+std::string mod_sections(const std::string &name, std::vector<ModSection> &out);   // "" or why not
+ModList mod_list(const std::string &section, const std::string &sort, int page, const std::string &search);
+ModPage mod_page(const std::string &id, const std::string &tid, const std::string &nup);
+void mod_pics(const std::vector<std::string> &urls); std::string mod_pic_path(const std::string &url); bool webp_read(const std::string &path, Picture &out);
+std::vector<ModSource> mod_sources(const std::string &tid);
+std::shared_ptr<Job> mod_get(const std::string &tid, const std::string &mod, const std::string &file, const std::string &part, const std::string &nup, const std::string &old, std::shared_ptr<ModGot> got);
 std::string code_mods_key(const std::string &tid);   // what the enabled code mods are: part of a build's stamp, so changing them asks for a build
 // ---------- Game versions ----------
 // A newer update than the player's, from titledb's list (gameupd.cpp); Switch 1 games

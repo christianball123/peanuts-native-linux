@@ -451,7 +451,7 @@ bool engine_ok() {
     // The launcher's helper is not part of the build engine's identity: a newer release brings a newer one without a rebuild of the games
     // and so are the files PNL_ENGINE_SYNC lists (fixes that need no rebuild of games already built, e.g. a game's patches for an update it gained)
     if (ok) {
-        std::vector<std::string> files = {"pnl_tool.py", "pnl_fps.py", "pnl_kits.py"};
+        std::vector<std::string> files = {"pnl_tool.py", "pnl_fps.py", "pnl_kits.py", "pnl_mods.py"};
         for (auto &l : split(read_file(P.engine_src + "/PNL_ENGINE_SYNC"), '\n')) { std::string f = trim(l); if (!f.empty() && f[0] != '#' && f.find("..") == std::string::npos) files.push_back(f); }
         for (auto &f : files) { std::string mine = read_file(P.engine_src + "/" + f, 16 << 20); if (!mine.empty() && read_file(P.engine + "/" + f, 16 << 20) != mine) write_file(P.engine + "/" + f, mine); }
     }

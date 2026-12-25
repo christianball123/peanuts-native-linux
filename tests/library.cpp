@@ -201,6 +201,39 @@ static void test_cheats(const std::string &base) {   // cheats_get (pnl_tool.py)
     mod_enable(tid, "Mine", false); v = cheat_list(g); check(v.size() == 4, "a mod that is off"); v[3].on = false; v[1].on = true; cheat_set(g, v); check(read_file(en) == "Coins\nCoins #2\n", "what belongs to it stays");
     check(mod_remove(tid, CHEATS_MOD) && cheat_list(g).empty(), "cheats removed");
 }
+static void test_mods(const std::string &base) {   // pnl_mods.py against a site kept on disk: lists, which files fit, installs (loose files by the game's own, one of several versions, an update in place), refusals
+    P.data = base + "/md"; P.python = "/usr/bin/python3"; C.kv.clear(); std::string src = std::string(__FILE__); src = src.substr(0, src.rfind("/tests/")); P.engine = src + "/builder"; const std::string tid = "01000000000000E1", api = base + "/gb"; setenv("PNL_MODS_API", ("file://" + api).c_str(), 1); std::string o;
+    write_file(api + "/Util_Game_NameMatch.json", R"~({"_aRecords":[{"_idRow":3,"_sName":"Some Game 2"},{"_idRow":4,"_sName":"Some Game (PC)"},{"_idRow":5,"_sName":"Some Game"},{"_idRow":6,"_sName":"Some Game (Switch)"}]})~"); write_file(api + "/Util_Search_Results.json", R"~({"_aRecords":[]})~");
+    std::vector<ModSection> se; o = mod_sections("Some Game\xE2\x84\xA2: Deluxe", se); check(o.empty() && se.size() == 2 && se[0].id == "6" && se[0].score >= 90 && se[1].id == "5", "the Switch part first, no other games");
+    write_file(api + "/Mod_Index.json", R"~({"_aMetadata":{"_nRecordCount":3,"_bIsComplete":true},"_aRecords":[{"_idRow":7,"_sModelName":"Mod","_sName":"A\tMod","_bHasFiles":true,"_sInitialVisibility":"show","_nLikeCount":4},{"_idRow":8,"_sModelName":"Mod","_sName":"x","_bHasFiles":true,"_sInitialVisibility":"hide"},{"_idRow":9,"_sModelName":"Mod","_sName":"y","_bHasFiles":true,"_sInitialVisibility":"warn","_aPreviewMedia":{"_aImages":[{"_sType":"screenshot","_sBaseUrl":"https://images.gamebanana.com/i","_sFile":"a.jpg"}]}}]})~");
+    ModList l = mod_list("6", "popular", 1, ""); check(l.why.empty() && l.cards.size() == 2 && l.cards[0].name == "A Mod" && l.cards[0].likes == 4 && l.cards[1].mature && l.cards[1].pic.empty() && l.hidden == 1 && !l.more, "a list without what the site hides");
+    write_file(base + "/mk.py", R"~(import zipfile, hashlib, json, sys
+api, tid = sys.argv[1:]
+packs = {1: {'atmosphere/contents/' + tid + '/romfs/a.bin': 'A', 'atmosphere/contents/' + tid[:-4] + '1001/romfs/dlc.bin': 'D', 'readme.txt': 'r'}, 2: {'One/romfs/a.bin': '1', 'Two/romfs/a.bin': '2', 'Two/exefs/x.ips': 'p'}, 3: {'movie3.cpk': 'M'}, 4: {'01000000000000F2/romfs/a.bin': 'o'}, 5: {'x/romfs/skyline/plugins/p.nro': 'n'}, 6: {'romfs/a.bin': 'bad sum'}, 7: {'../evil/romfs/a': 'e'}}
+files = []
+for i, c in packs.items():
+    p = f'{api}/f{i}.zip'
+    with zipfile.ZipFile(p, 'w') as z:
+        for n, t in c.items(): z.writestr(n, t)
+    b = open(p, 'rb').read(); files.append({'_idRow': i, '_sFile': f'f{i}.zip', '_nFilesize': len(b), '_sDownloadUrl': 'file://' + p, '_sMd5Checksum': 'x' if i == 6 else hashlib.md5(b).hexdigest(), '_sAvState': 'done', '_sAvResult': 'clean', '_sAnalysisResult': 'ok'})
+    open(f'{api}/File_{i}_RawFileList.json', 'w').write('\n'.join(c))
+files.append(dict(files[0], _idRow=8, _sFile='v.zip', _sAvResult='virus')); open(f'{api}/File_8_RawFileList.json', 'w').write('romfs/a.bin')
+json.dump({'_sName': "Tom's: Mod", '_aSubmitter': {'_sName': 'Tom'}, '_tsDateModified': 50, '_sText': 'Hi<br><b>you</b>&amp;<script>x</script><li>one', '_aFiles': files}, open(f'{api}/Mod_7_ProfilePage.json', 'w'))
+)~"); check(run_capture({"/usr/bin/python3", "-I", base + "/mk.py", api, tid}, {}, o) == 0, o.c_str());
+    ModPage p = mod_page("7", tid, ""); auto v = [&](const char *id) { for (auto &f : p.files) if (f.id == id) return f; return ModFile(); }; check(p.why.empty() && p.author == "Tom" && p.text == "Hi\nyou&\n• one", (p.why + p.text).c_str());
+    check(v("1").verdict == "ok" && v("2").verdict == "code" && v("2").parts.size() == 2 && v("3").verdict == "unsure" && v("4").verdict == "no" && v("5").verdict == "no" && v("8").verdict == "no", "which files fit");
+    auto get = [&](const char *f, const char *part, const char *old) { auto g = std::make_shared<ModGot>(); auto j = mod_get(tid, "7", f, part, "", old, g); while (!j->done) usleep(20000); return *g; }; const std::string root = P.data + "/mods/" + tid + "/";
+    ModGot g = get("1", "", ""); check(g.name == "Toms Mod" && read_file(root + "Toms Mod/romfs/a.bin") == "A" && !is_file(root + "Toms Mod/romfs/dlc.bin") && mod_sources(tid).size() == 1 && mod_sources(tid)[0].file == "1", (g.name + g.why).c_str()); mod_enable(tid, "Toms Mod", false);
+    g = get("2", "Two", ""); check(g.name == "Toms Mod - Two" && read_file(root + g.name + "/romfs/a.bin") == "2" && is_file(root + g.name + "/exefs/x.ips") && g.same.size() == 1 && g.same[0] == "Toms Mod", (g.name + g.why).c_str()); g = get("2", "Nope", ""); check(g.name.empty() && !g.why.empty(), "a version that is not there");
+    g = get("1", "", "Toms Mod"); check(g.name == "Toms Mod" && mods_of(tid).size() == 2 && !mods_of(tid)[0].enabled, "in place of the old one, its switch kept");
+    for (const char *f : {"3", "4", "5", "6", "7", "8", "99"}) { g = get(f, "", ""); check(g.name.empty() && !g.why.empty(), f); } check(mods_of(tid).size() == 2 && !is_dir(P.data + "/mods/evil") && !is_dir(P.data + "/mods/" + tid + "/evil"), "nothing left behind"); check(run_capture({"sh", "-c", "ls -A \"$1\" | grep -c '^\\.get' ", "sh", root}, {}, o) == 1, "no half downloads");
+    check(run_capture({"/usr/bin/python3", "-c", R"~(import sys; sys.path.insert(0, sys.argv[1]); import pnl_mods as m
+g = {x.lower(): x for x in ('movie.cpk', 'Data/Char/a.bin', 'Data/Char/b.bin', 'Data/Map/c.bin', 'Other/b.bin')}
+assert m.place(['movie3.cpk', 'readme.txt'], g) == {'movie3.cpk': 'movie3.cpk'}, 1
+assert m.place(['My mod/data/char/A.bin', 'My mod/data/char/new.bin'], g) == {'My mod/data/char/A.bin': 'Data/Char/a.bin', 'My mod/data/char/new.bin': 'Data/char/new.bin'}, 2
+assert m.place(['x/c.bin'], g) == {'x/c.bin': 'Data/Map/c.bin'} and m.place(['b.bin'], g) == {} and m.place(['zzz.exe'], g) == {} and m.place(['a.bin'], {}) == {}, 3
+assert m.score('Bayonetta 2', 'Bayonetta 3') == 0 and m.score('Diablo III: Eternal Collection', 'Diablo III') >= 90 and m.score('STORY OF SEASONS: Grand Bazaar', 'Story of Seasons') < 90 and m.score('Pokemon Sword', 'Pokemon Sword & Shield') >= 90 and m.score('Xenoverse 2', 'Xenoverse 2 (PS4)') == 0, 4)~", src + "/builder"}, {}, o) == 0, o.c_str()); unsetenv("PNL_MODS_API");
+}
 static void test_journal(const std::string &base) {   // journal.cpp: copies of a save as the game saves, the newest 10 and the kept ones, the last session's figures
     P.data = base + "/jod"; P.cache = base + "/joc"; P.share = base + "/jos"; C.kv.clear(); mkdirs(P.cache); const std::string tid = "01000000000000D5", sv = P.data + "/saves/" + tid, tl = P.data + "/save-timeline/" + tid; Game g; g.tid = tid;
     journal_begin(g); check(timeline_of(tid).empty(), "nothing to copy"); mkdirs(sv + "/sub"); write_file(sv + "/sub/a", "one"); journal_end(); auto v = timeline_of(tid); check(v.size() == 1 && read_file(v[0].dir + "/main/sub/a") == "one", "a copy at the end");
@@ -292,7 +325,7 @@ int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

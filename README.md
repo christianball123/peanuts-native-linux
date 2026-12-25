@@ -48,7 +48,12 @@ Peanuts Native offers to close it for you. The games are under Library → Non-S
 **60 fps patch:** Game settings → *60 fps patch* looks up your exact version of a game in FPSLocker's public collection
 ([FPSLocker-Warehouse](https://github.com/masagrator/FPSLocker-Warehouse)) and applies its patch at every start, with no new build of the game. Turn it off if something in the game goes wrong.
 
-**Mods:** Game settings → *Mods* → *Add a mod* takes a mod folder or `.zip` in the usual Atmosphère / Eden layout (`romfs`, `exefs`,
+**Get mods:** a game's page → *Get mods* shows the mods for that game on [GameBanana](https://gamebanana.com), with pictures: by downloads, likes or date, or by name. Opening one looks
+into its files first and says which fit your game, which change its code (then the game is built again), and which cannot work here (made for a computer, for BCML, or needing Skyline
+plugins). *Install* downloads, checks and unpacks it; files that come without a folder are put where your game has them. Mods with adult content are left out. If the wrong game comes up, choose the right one with *On GameBanana*.
+Only the game's name, what you search for and what you open is sent to the site. Mods are their authors' work; the author and license are kept beside each one.
+
+**Mods:** Game settings → *Mods* → *Add a mod* takes a mod folder, `.zip`, `.7z` or `.rar` in the usual Atmosphère / Eden layout (`romfs`, `exefs`,
 `exefs_patches`, also inside `atmosphere/contents/<title ID>/`). Game-file mods (`romfs`) are layered over the game at every start, first one
 wins, each with its own on/off switch. Code mods (`exefs` `.ips` or `.pchtxt` patches, replaced modules, `exefs_patches`) are applied when the game is built,
 so adding, removing or switching one asks for a build.

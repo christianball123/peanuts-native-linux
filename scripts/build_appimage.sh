@@ -48,6 +48,8 @@ cp "$B/prebuilt/"_nx*.so "$E/peanuts/.build/pymod/"
 cp "$HERE/builder/pnl_tool.py" "$E/pnl_tool.py"
 cp "$HERE/builder/pnl_fps.py" "$E/pnl_fps.py"   # Game settings > 60 fps patch
 cp "$HERE/builder/pnl_kits.py" "$E/pnl_kits.py"   # Settings > Build kits
+cp "$HERE/builder/pnl_mods.py" "$E/pnl_mods.py"   # a game's page > Get mods
+cp "$B/7z/7zzs" "$A/usr/bin/7zz"; chmod 755 "$A/usr/bin/7zz"; mkdir -p "$A/usr/share/doc/7zip"; cp "$B/7z/License.txt" "$A/usr/share/doc/7zip/"   # opens mods packed as .7z and .rar (pnl_tool.py unpack)
 # The build engine's identity: builds made by another identity are offered a rebuild. A release whose build tools did not change keeps the
 # previous identity (ENGINE_VERSION=<that release's PNL_ENGINE_VERSION>), so games built with it stay ready to play.
 # Without ENGINE_VERSION: ci/engine-compat.tsv's identity for this Peanuts Native version (a release of upstream), else "pn-<version>"

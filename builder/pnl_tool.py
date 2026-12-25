@@ -16,7 +16,7 @@
       The title of a .nup the launcher found in the games folder: lines "title <id>", "app <id>", "version <n>", "name <text>", "addons <n>".
   pnl_tool.py catalog <games.json> <out.tsv>
       The supported games (peanuts/games.json) as tab-separated rows for the launcher: title ID, name, builds (display=number,...), companion.
-  pnl_tool.py import-mod <title id> <mod folder or .zip> <mods folder> [name] [--game <game .nup>]
+  pnl_tool.py import-mod <title id> <mod folder, .zip, .7z or .rar> <mods folder> [name] [--game <game .nup>]
       A mod the game's profile has a port for (dm/games/<id>/mod_ports, e.g. CTGP Deluxe) is installed as the port lays it out (Java: modport.jar).
       A mod (Atmosphère / Eden / yuzu layout: romfs, exefs, exefs_patches, cheats, at any depth) copied into <mods folder>/<name>/ with those folders
       at its top. Prints "name=<name>" and "kinds=<romfs,exefs,...>".
@@ -639,6 +639,31 @@ def unzip_checked(src, tmp):
         z.extractall(tmp)
 
 
+def unpack(src, tmp):
+    """A mod's archive into tmp: .zip, .7z and .rar with 7-Zip (bin/7zz of the AppImage), else a .zip with Python. Nothing may land outside, no links"""
+    import re, shutil, subprocess, zipfile
+    z = shutil.which('7zz')
+    if not z:
+        if not zipfile.is_zipfile(src): fail('this file is not a .zip, and 7-Zip is not there to open it')
+        return unzip_checked(src, tmp)
+    r = subprocess.run([z, 'l', '-slt', '-ba', '-p-', '--', str(src)], capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
+    if r.returncode: fail('it needs a password' if 'password' in (r.stdout + r.stderr).lower() else 'this file could not be opened: it is damaged, or not a .zip, .7z or .rar')
+    total, n = 0, 0
+    for l in r.stdout.splitlines():
+        k, _, v = l.partition(' = ')
+        if k == 'Path':
+            n += 1
+            if v.startswith('/') or any(p == '..' for p in re.split(r'[/\\]', v)): fail(f'unsafe path in it: {v}')
+        elif k == 'Size' and v.isdigit(): total += int(v)
+        elif k == 'Encrypted' and v == '+': fail('it needs a password')
+        elif k in ('Symbolic Link', 'Hard Link') and v.strip(): fail('it holds a link')
+    if n > 200000 or total > shutil.disk_usage(tmp).free - (200 << 20): fail(f'not enough free space: unpacked it is {total >> 20} MB')
+    r = subprocess.run([z, 'x', '-y', '-bd', '-p-', '-o' + str(tmp), '--', str(src)], capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
+    if r.returncode > 1: fail('it could not be unpacked: ' + ((r.stderr or r.stdout).strip().splitlines() or ['?'])[-1][:200])
+    if any(p.is_symlink() for p in Path(tmp).rglob('*')): shutil.rmtree(tmp, ignore_errors=True); fail('it holds a link')
+    subprocess.run(['chmod', '-R', 'u+rwX', str(tmp)])
+
+
 def import_mod(tid, src, dest_root, name=None, game_nup=None):
     import re, shutil, tempfile, zipfile
     tid, src, dest_root = tid.upper(), Path(src), Path(dest_root)
@@ -649,8 +674,7 @@ def import_mod(tid, src, dest_root, name=None, game_nup=None):
             if re.fullmatch(r'[0-9A-Fa-f]{16,64}\.txt', src.name):   # a cheat file on its own: <build ID>.txt
                 (Path(tmp) / 'cheats').mkdir(); shutil.copyfile(src, Path(tmp) / 'cheats' / src.name)
             elif src.suffix.lower() == '.txt': fail("a cheat file's name is the game version's build ID, 16 letters and digits, for example 1A2B3C4D5E6F7788.txt")
-            elif not zipfile.is_zipfile(src): fail('this file is not a .zip; unpack the mod and pick its folder instead (.7z and .rar are not read)')
-            else: unzip_checked(src, tmp)
+            else: unpack(src, tmp)
             root = Path(tmp)
         elif not src.is_dir(): fail(f'{src} is not there')
         found = {}
