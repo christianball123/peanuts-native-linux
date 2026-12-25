@@ -344,4 +344,11 @@ StorageInfo storage_read(const std::string &builds);
 bool storage_drop_build(const std::string &builds, const std::string &tid, std::string &why);
 int storage_drop_logs(); bool storage_drop_captures();
 void keep_awake(bool on);
+// ---------- Best settings per game (best.cpp, launcher/data/best.tsv) ----------
+struct BestInfo { struct Row { std::string key, name, now, best, value; bool differs; }; bool known = false; std::string seen; int differ = 0; std::vector<Row> rows; };
+BestInfo best_info(const std::string &tid);
+std::string best_fix(const std::string &tid, const std::string &key);
+std::vector<std::string> best_env(const std::string &tid);
+void best_use(const std::string &tid); bool best_can_undo(const std::string &tid); void best_undo(const std::string &tid);
+void best_keep(const std::string &tid); int best_kept(const std::string &tid); void best_kept_use(const std::string &tid);
 }  // namespace pn

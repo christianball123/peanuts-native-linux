@@ -1099,6 +1099,7 @@ static void gpu_memory_hold() { if (C.get("gpu_keep", "1") == "1") gpu_memory("h
 // ---------- play ----------
 // Games whose own Unreal allocator the build keeps (scripts/patch_upstream.py, patch_nso.py PNL_UE_OWN_MALLOC): part of the build's stamp, so a game built before asks for a build
 bool pso_async_on(const std::string &tid) {
+    if (!C.kv.count(tid + ".pso_async")) { std::string v = best_fix(tid, "pso_async"); if (!v.empty()) return v == "1"; }   // a game that draws wrong with them (data/best.tsv)
     if (tid == "0100C9C00E25C000" && !C.kv.count(tid + ".pso_async")) return false;   // see play_start
     return C.game(tid, "pso_async", "1") == "1";
 }
@@ -1605,6 +1606,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         if (!have_dump) { mkdirs(live_dump_dir(g)); env.push_back("DM_NVN_SHDUMP=" + live_dump_dir(g)); }
         mkdirs(live_lib_dir(g.tid)); env.push_back("PNL_LIVE_SHLIB_DIR=" + live_lib_dir(g.tid));
     }
+    for (auto &e : best_env(g.tid)) env.push_back(e);   // Game settings › Best settings
     if (replay.empty()) shelf_play_env(g, env);   // power, screenshots, the button map, cheats
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     if (!replay.empty()) env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)

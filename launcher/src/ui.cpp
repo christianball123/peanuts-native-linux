@@ -5,6 +5,7 @@
 #include "mii_render.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "sound.hpp"
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
 #include <SDL3/SDL.h>
@@ -250,6 +251,7 @@ static void pill(ImDrawList *dl, ImVec2 p, const char *s, ImU32 fg, ImU32 bg) {
     dl->AddRectFilled(p, q, bg, px(100)); text_at(dl, F_SEMI, 18, ImVec2(p.x + px(12), p.y + px(5)), fg, s);
 }
 
+static Snd g_snd = Snd::None; static double g_snd_at = -9;   // the sound this frame asks for, played once at its end (main loop)
 static void restore_focus();
 static bool nav_button(const char *id, ImVec2 size) {
     // Custom rows draw their own focus outline. Keep ImGui's for standard buttons.
@@ -257,6 +259,7 @@ static bool nav_button(const char *id, ImVec2 size) {
     bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
     restore_focus();
+    if (pressed && g_snd != Snd::Back) g_snd = Snd::Select;
     return pressed;
 }
 
@@ -274,6 +277,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
                      if (on) dl->AddRect(ImVec2(a.x + t / 2, a.y + t / 2), ImVec2(b.x - t / 2, b.y - t / 2), alpha(IM_COL32_WHITE, 0.92f), rd, 0, t); }
       else { glass(dl, a, b, rd, enabled ? (on ? C_CARD_HI : C_CARD) : alpha(C_CARD, 0.3f)); if (on) ring(dl, ImVec2(a.x + t / 2, a.y + t / 2), ImVec2(b.x - t / 2, b.y - t / 2), rd, t); } }
     dl->ChannelsMerge();
+    if (r && enabled) g_snd = Snd::Select;
     if (enabled) restore_focus();
     ImGui::PopStyleColor(5);
     ImGui::EndDisabled(); ImGui::PopFont();
@@ -281,7 +285,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -292,7 +296,7 @@ static void go(Screen s) {
     if (!g_stack.empty() && !g_message_open) return_to[cur()] = ImGui::GetCurrentContext()->NavId;
     g_stack.push_back(s);
 }
-static void back() { if (g_stack.size() > 1) g_stack.pop_back(); }
+static void back() { if (g_stack.size() > 1) { g_stack.pop_back(); g_snd = Snd::Back; } }
 static std::string g_sel_tid;              // the game the Game page shows
 static std::shared_ptr<Job> g_job;         // the build or setup job on screen
 static std::string g_job_tid;              // the game it builds
@@ -306,7 +310,7 @@ static bool g_focus_first = true;          // put the controller's cursor on the
 static std::vector<Mii> g_miis; static int g_mii_at = -1; static bool g_miis_loaded = false; static std::string g_mii_section = "Profile";
 
 static std::string g_confirm_label; static std::function<void()> g_confirm;   // a second button on the message box
-static void message(const std::string &title, const std::string &text) { g_message_title = title; g_message = text; g_message_open = true; g_confirm = nullptr; }
+static void message(const std::string &title, const std::string &text) { g_message_title = title; g_message = text; g_message_open = true; g_confirm = nullptr; if (g_snd == Snd::None) g_snd = Snd::Note; }
 static void confirm(const std::string &title, const std::string &text, const std::string &yes, std::function<void()> on_yes) { message(title, text); g_confirm_label = yes; g_confirm = std::move(on_yes); }
 
 // ---------- the file browser (a page of its own: works with the controller, in Game Mode and on the desktop alike) ----------
@@ -649,7 +653,7 @@ static std::atomic<int> g_sto_state{0};   // Storage. 0: to be read, 1: reading,
 static void storage_open() { if (g_sto_state == 2) g_sto_state = 0; go(Screen::Storage); g_focus_first = true; }   // counted each time it is opened
 // ---------- small things of the games list ----------
 static const std::vector<std::pair<std::string, std::string>> LIB_SORTS = {{"name", "A to Z"}, {"recent", "Recently played"}, {"played", "Most played"}, {"ready", "Ready first"}};
-static void sort_step(int d) { std::string v = C.get("library_sort", "name"); int n = (int)LIB_SORTS.size(), at = 0; for (int i = 0; i < n; i++) if (LIB_SORTS[i].first == v) at = i; C.set("library_sort", LIB_SORTS[(at + d + n) % n].first); }
+static void sort_step(int d) { g_snd = Snd::Select; std::string v = C.get("library_sort", "name"); int n = (int)LIB_SORTS.size(), at = 0; for (int i = 0; i < n; i++) if (LIB_SORTS[i].first == v) at = i; C.set("library_sort", LIB_SORTS[(at + d + n) % n].first); }
 static void star(ImDrawList *dl, ImVec2 c, float r, ImU32 col) {   // a favorite
     for (int i = 0; i < 5; i++) { float a = -1.5707963f + i * 1.2566371f, w = 0.6283185f, q = r * 0.46f;
         ImVec2 p[4] = {c, ImVec2(c.x + std::cos(a - w) * q, c.y + std::sin(a - w) * q), ImVec2(c.x + std::cos(a) * r, c.y + std::sin(a) * r), ImVec2(c.x + std::cos(a + w) * q, c.y + std::sin(a + w) * q)}; dl->AddConvexPolyFilled(p, 4, col); }
@@ -670,6 +674,45 @@ static void request_quit() {
     confirm("Quit Peanuts Native?", "Return to Steam.", "Quit", [] {
         SDL_Event e{}; e.type = SDL_EVENT_QUIT; SDL_PushEvent(&e);
     });
+}
+static int g_cov_at = 0; static float g_cov_pos = 0; static std::string g_cov_tid;
+static void library_covers(const std::vector<Game> &games) {   // one large cover, its neighbours beside it, smaller and dimmer; left and right turn them
+    const int n = (int)games.size(); if (!n) return;
+    { bool there = false; for (int i = 0; i < n; i++) if (games[i].tid == g_cov_tid) { if (g_cov_at != i) { g_cov_at = i; g_cov_pos = (float)i; } there = true; } if (!there) { g_cov_at = std::clamp(g_cov_at, 0, n - 1); g_cov_pos = (float)g_cov_at; } }   // the same game after another order
+    const float W0 = ImGui::GetWindowWidth(), H0 = ImGui::GetWindowHeight(), big = std::min(px(560), H0 - px(290)), cx = ImGui::GetWindowPos().x + W0 / 2, cy = ImGui::GetWindowPos().y + px(98) + big / 2;
+    ImGui::SetCursorPos(ImVec2(W0 / 2 - big / 2, px(98))); ImGui::PushID("covers"); bool pressed = nav_button("cover", ImVec2(big, big)); focus_here(); const bool on = ImGui::IsItemFocused(), hov = lit(); const ImGuiID id = ImGui::GetItemID(); ImGui::PopID();
+    int step = 0;
+    if (on && !g_message_open) {
+        const ImGuiKey L[] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, ImGuiKey_GamepadLStickLeft}, Rr[] = {ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow, ImGuiKey_GamepadLStickRight};
+        for (int s : {-1, 1}) for (ImGuiKey k : s < 0 ? L : Rr) { if (ImGui::IsKeyPressed(k, false)) step = (g_cov_at + s + n) % n - g_cov_at; else if (ImGui::IsKeyPressed(k, true) && g_cov_at + s >= 0 && g_cov_at + s < n) step = s; ImGui::SetKeyOwner(k, id); }   // held: stops at the ends
+    }
+    if (float mw = ImGui::GetIO().MouseWheel; mw != 0 && !g_message_open && ImGui::IsWindowHovered()) step = std::clamp(g_cov_at + (mw < 0 ? 1 : -1), 0, n - 1) - g_cov_at;
+    auto place = [&](int i, ImVec2 &a, ImVec2 &b) { float d = i - g_cov_pos, ad = std::fabs(d), k = std::min(1.f, ad), sz = big * (1 - 0.42f * k - 0.05f * std::max(0.f, ad - 1)), x = cx + (d < 0 ? -1 : 1) * (k * big * 0.86f + std::max(0.f, ad - 1) * big * 0.60f); a = ImVec2(x - sz / 2, cy - sz / 2); b = ImVec2(x + sz / 2, cy + sz / 2); return ad; };
+    if (!g_message_open && ImGui::IsMouseClicked(0) && ImGui::IsWindowHovered()) for (int i = std::max(0, g_cov_at - 3); i < std::min(n, g_cov_at + 4); i++) { ImVec2 a, b; place(i, a, b); if (i != g_cov_at && ImGui::IsMouseHoveringRect(a, b) && !ImGui::IsMouseHoveringRect(ImVec2(cx - big / 2, cy - big / 2), ImVec2(cx + big / 2, cy + big / 2))) step = i - g_cov_at; }   // a touch on a neighbour
+    if (step) { g_cov_at += step; g_snd = Snd::Move; }
+    g_cov_tid = games[g_cov_at].tid; const Game &g = games[g_cov_at];
+    if (std::fabs(g_cov_at - g_cov_pos) > 5) g_cov_pos = g_cov_at - (g_cov_at > g_cov_pos ? 3.f : -3.f);   // from one end to the other: only the last bit
+    g_cov_pos += (g_cov_at - g_cov_pos) * std::min(1.f, ImGui::GetIO().DeltaTime * 12); if (std::fabs(g_cov_at - g_cov_pos) < 0.002f) g_cov_pos = (float)g_cov_at;
+    ImDrawList *dl = ImGui::GetWindowDrawList(); std::vector<int> v; for (int i = std::max(0, (int)g_cov_pos - 4); i <= std::min(n - 1, (int)g_cov_pos + 5); i++) v.push_back(i);
+    std::sort(v.begin(), v.end(), [&](int a, int b) { return std::fabs(a - g_cov_pos) > std::fabs(b - g_cov_pos); });
+    for (int i : v) {
+        const Game &q = games[i]; ImVec2 a, b; float ad = place(i, a, b), near = 1 - std::min(1.f, ad), rd = px(18) + px(12) * near; if (b.x < 0 || a.x > ImGui::GetIO().DisplaySize.x) continue;
+        texture(q.icon_path); auto mo = g_mood.find(q.icon_path); if (near > 0) glow(dl, a, b, rd, mo != g_mood.end() && mo->second.tint ? mo->second.tint : C_ACCENT, px(70), 0.42f * near);
+        draw_cover(dl, q, a, b, rd); const float dim = (1 - near) * std::min(0.72f, 0.22f + 0.14f * ad) + (q.cat ? 0.f : 0.3f * near); if (dim > 0) dl->AddRectFilled(a, b, alpha(C_BG, dim), rd);
+        if (near < 0.5f) dl->AddRect(a, b, C_EDGE, rd, 0, std::max(1.f, px(1.5f))); else if (on || hov) ring(dl, a, b, rd, px(5), near);
+        if (play_record(q.tid).favorite) { ImVec2 c(b.x - px(34), a.y + px(34)); dl->AddCircleFilled(c, px(22), alpha(C_BG, 0.82f), 32); star(dl, c, px(15), IM_COL32(255, 206, 92, 255)); }
+    }
+    // the name, then what is to know about it in one line
+    float y = cy + big / 2 + px(26); { float fs = 44; ImVec2 ts = text_size(F_DISP, fs, g.name.c_str()); if (ts.x > W0 - px(160)) { fs = std::max(24.f, fs * (W0 - px(160)) / ts.x); ts = text_size(F_DISP, fs, g.name.c_str()); } text_at(dl, F_DISP, fs, ImVec2(cx - ts.x / 2, y), C_TEXT, g.name.c_str()); y += px(66); }
+    ImU32 fg, bg; std::string st = state_text(g, fg, bg); if (g_job && g_job->running && g_job_tid == g.tid) { st = "Building"; fg = C_ACCENT_SOFT; bg = alpha(C_ACCENT, 0.16f); } if (std::string q = queue_state(g.tid); !q.empty()) st = q;
+    struct Bit { std::string t; ImU32 fg, bg; }; std::vector<Bit> bits = {{st, fg, bg}}; const PlayRecord pr = play_record(g.tid);
+    if (pr.seconds >= 60) bits.push_back({play_time_text(pr.seconds) + (pr.last ? " · " + play_last_text(pr.last) : ""), C_TEXT, alpha(C_DIM, 0.16f)});
+    if (GameUpdate u = game_update(g); upd_worth(u)) bits.push_back({"Update out", C_ACCENT_SOFT, alpha(C_ACCENT, 0.16f)});
+    { RustendoState os = rustendo_state(g); if (os != RustendoState::No) bits.push_back({os == RustendoState::On ? "Online works" : os == RustendoState::SignIn ? "Online works: sign in" : os == RustendoState::Off ? "Online is off" : "Online needs another version", online_colour(os), alpha(online_colour(os), 0.14f)}); }
+    float w = -px(12); for (auto &b : bits) w += text_size(F_SEMI, 18, b.t.c_str()).x + px(24) + px(12); float x = cx - w / 2; for (auto &b : bits) { pill(dl, ImVec2(x, y), b.t.c_str(), b.fg, b.bg); x += text_size(F_SEMI, 18, b.t.c_str()).x + px(36); }
+    { std::string c = std::to_string(g_cov_at + 1) + " of " + std::to_string(n); ImVec2 ts = text_size(F_REG, 20, c.c_str()); text_at(dl, F_REG, 20, ImVec2(cx - ts.x / 2, y + px(50)), C_DIM, c.c_str()); }
+    if (on && (pad_pressed(ImGuiKey_GamepadBack) || pad_pressed(ImGuiKey_F4))) { bool f = !play_record(g.tid).favorite; play_favorite(g.tid, f); g_snd = f ? Snd::On : Snd::Off; }
+    if (pressed && !step) { g_sel_tid = g.tid; go(Screen::Game); g_focus_first = true; }
 }
 static void screen_library() {
     fps_patch_poll();
@@ -711,15 +754,18 @@ static void screen_library() {
         float ch = cw + px(92);
         float total = cols * cw + (cols - 1) * gap, x0 = (ImGui::GetWindowWidth() - total) / 2;
         ImGui::SetCursorPos(ImVec2(0, px(126)));
+        const bool covers = C.get("library_view", "grid") == "covers";
         ImGui::BeginChild("grid", ImVec2(ImGui::GetWindowWidth(), ds.y - px(126) - px(88)), 0, ImGuiWindowFlags_NoBackground);
         {   // over the list: its order, several builds, storage
             const char *sn = "A to Z"; for (auto &o : LIB_SORTS) if (o.first == order) sn = o.second.c_str();
             ImGui::SetCursorPos(ImVec2(x0, px(20))); if (chip("sort", sn, "Sort by")) sort_step(1);
             ImGui::SameLine(0, px(16)); int left = queue_left(); if (chip("queue", left ? std::to_string(left) + (left == 1 ? " build to go" : " builds to go") : "Build several games")) { go(Screen::Queue); g_focus_first = true; }
             ImGui::SameLine(0, px(16)); if (chip("storage", "Storage")) { storage_open(); }
+            ImGui::SameLine(0, px(16)); if (chip("view", covers ? "Big covers" : "Grid", "View")) C.set("library_view", covers ? "grid" : "covers");
         }
+        if (covers) { selected.clear(); library_covers(games); }
         bool shown_unsupported_header = false; int col = 0; float y = px(96);
-        for (size_t i = 0; i < games.size(); i++) {
+        if (!covers) for (size_t i = 0; i < games.size(); i++) {
             const Game &g = games[i];
             if (!g.cat && !shown_unsupported_header) {
                 if (col) { y += ch + gap; col = 0; }
@@ -772,12 +818,12 @@ static void screen_library() {
                   }
                   upd_icon(gdl, ImVec2(at.x + px(16), at.y + px(16)), px(upd_worth(u) || hov ? 11 : 13), col);
               } }
-            if (ImGui::IsItemFocused()) { selected = g.name; if (pad_pressed(ImGuiKey_GamepadBack) || pad_pressed(ImGuiKey_F4)) play_favorite(g.tid, !play_record(g.tid).favorite); }
+            if (ImGui::IsItemFocused()) { selected = g.name; if (pad_pressed(ImGuiKey_GamepadBack) || pad_pressed(ImGuiKey_F4)) { bool f = !play_record(g.tid).favorite; play_favorite(g.tid, f); g_snd = f ? Snd::On : Snd::Off; } }
             if (pressed) { g_sel_tid = g.tid; go(Screen::Game); g_focus_first = true; }
             ImGui::PopID();
             if (++col == cols) { col = 0; y += ch + gap; }
         }
-        ImGui::SetCursorPos(ImVec2(0, y + (col ? ch + gap : 0) + px(40))); ImGui::Dummy(ImVec2(1, 1));
+        if (!covers) { ImGui::SetCursorPos(ImVec2(0, y + (col ? ch + gap : 0) + px(40))); ImGui::Dummy(ImVec2(1, 1)); }
         ImGui::EndChild();
     }
     if (pad_pressed(ImGuiKey_GamepadFaceUp) || pad_pressed(ImGuiKey_F2)) { go(Screen::Settings); g_focus_first = true; }
@@ -816,7 +862,7 @@ static void start_play_go(const Game &g) {
     std::string err;
     pid_t pid = play_start(g, g_play_log, err);
     if (pid < 0) { message("The game could not start", err); return; }
-    g_play_pid = pid; g_play_start = ImGui::GetTime(); g_play_name = g.name;
+    snd(Snd::Play); snd_playing(true); g_snd = Snd::None; g_play_pid = pid; g_play_start = ImGui::GetTime(); g_play_name = g.name;
     SDL_HideWindow(W);   // the game takes the screen; the launcher comes back when it ends
 }
 // Add to Steam: straight away when Steam is closed; in Desktop Mode it can close Steam first (a job: Steam takes a few seconds to go)
@@ -988,7 +1034,7 @@ static void screen_game() {
 // page went on offering Try it anyway)
 static void take_finished_build() {
     if (!g_job || !g_job->done || g_job->taken || g_job_tid.empty()) return;
-    g_job->taken = true; CAT.load_extra(provisional_dir()); LIB.refresh_builds();
+    g_job->taken = true; CAT.load_extra(provisional_dir()); LIB.refresh_builds(); if (g_job->rc == 0) g_snd = Snd::Done;
 }
 static void screen_build() {
     if (!g_job) { back(); return; }
@@ -1155,6 +1201,7 @@ static bool toggle_row(const char *label, const char *desc, bool v, float w) {
     float sw = px(72), sh = px(38), sx = p.x + w - sw - px(24), sy = p.y + (h - sh) / 2;
     dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + sw, sy + sh), alpha(C_FAINT, 0.35f), sh / 2); if (v) grad_rect(dl, ImVec2(sx, sy), ImVec2(sx + sw, sy + sh), sh / 2);
     dl->AddCircleFilled(ImVec2(v ? sx + sw - sh / 2 : sx + sh / 2, sy + sh / 2), sh / 2 - px(4), C_TEXT, 24);
+    if (pressed) g_snd = v ? Snd::Off : Snd::On;
     ImGui::PopID();
     return pressed;
 }
@@ -1174,7 +1221,7 @@ static bool choice_row(const char *label, const char *desc, const std::vector<st
     { float x1 = p.x + w - px(24), x0 = x1 - ts.x - px(92), cy = p.y + h / 2; dl->AddRectFilled(ImVec2(x0, cy - px(23)), ImVec2(x1, cy + px(23)), alpha(C_ACCENT, hov ? 0.26f : 0.14f), px(23));
       text_at(dl, F_SEMI, 24, ImVec2(x0 + px(46), cy - ts.y / 2), hov ? C_TEXT : C_ACCENT_SOFT, shown.c_str()); chevron(dl, ImVec2(x0 + px(23), cy), px(7), -1, C_ACCENT_SOFT); chevron(dl, ImVec2(x1 - px(23), cy), px(7), 1, C_ACCENT_SOFT); }
     bool changed = false;
-    if (pressed || (ImGui::IsItemFocused() && (pad_pressed(ImGuiKey_GamepadDpadRight) || pad_pressed(ImGuiKey_RightArrow)))) { idx = (idx + 1) % opts.size(); changed = true; }
+    if (pressed || (ImGui::IsItemFocused() && (pad_pressed(ImGuiKey_GamepadDpadRight) || pad_pressed(ImGuiKey_RightArrow)))) { idx = (idx + 1) % opts.size(); changed = true; g_snd = Snd::Select; }
     if (ImGui::IsItemFocused() && (pad_pressed(ImGuiKey_GamepadDpadLeft) || pad_pressed(ImGuiKey_LeftArrow))) { idx = (idx + opts.size() - 1) % opts.size(); changed = true; }
     if (changed) value = opts[idx].first;
     ImGui::PopID();
@@ -1307,6 +1354,8 @@ static void screen_settings() {
         std::vector<Game> ready; for (auto &g : LIB.snapshot()) if (g.state == GameState::Ready) ready.push_back(g);
         if (ready.empty()) message("No games to add", "Build a game first; built games can then be added to Steam."); else add_to_steam(ready); });
     section("Look");
+    { std::string v = C.get("library_view", "grid"); if (choice_row("Games list", "Grid: every game at a glance. Big covers: one large cover at a time", {{"grid", "Grid"}, {"covers", "Big covers"}}, v, w)) C.set("library_view", v); }
+    { std::string v = C.get("menu_sounds", "soft"); if (choice_row("Menu sounds", "Soft tones as you move and choose. Never while a game runs", {{"off", "Off"}, {"soft", "Soft"}, {"loud", "Louder"}}, v, w)) C.set("menu_sounds", v); }
     { std::string v = ui_theme();
       if (choice_row("Theme", "Galaxy: a violet nebula. Peanuts: amber on charcoal. Steam: the accent of Steam's interface, a Decky CSS Loader theme's when one sets it. The in-game menu takes its colour too", {{"galaxy", "Galaxy"}, {"peanuts", "Peanuts"}, {"steam", "Steam"}}, v, w)) { C.set("theme", v); apply_style(); } }
     if (toggle_row("Moving stars", "The sky behind every page drifts and twinkles. Off: it stands still", C.get("sky_motion", "1") == "1", w)) C.set("sky_motion", C.get("sky_motion", "1") == "1" ? "0" : "1");
@@ -1878,6 +1927,8 @@ static void screen_game_settings() {
             C.set(key("engine"), v); LIB.refresh_builds(); }
         focus_here();
     }
+    { BestInfo b = best_info(g.tid); const char *n = b.differ == 1 ? " setting of yours differs" : " of your settings differ";
+      link_row("Best settings", b.differ ? (b.known ? "Tested for this game · " : "Standard settings · ") + std::to_string(b.differ) + n : b.known ? "Tested for this game, and you are using them" : "You are using the standard ones", w, [] { go(Screen::Best); g_focus_first = true; }); focus_here(); }
     { std::string v = gv("layout", "switch"); if (choice_row("Button layout", nullptr, {{"switch", "Switch"}, {"xbox", "Labels"}}, v, w)) C.set(key("layout"), v); focus_here(); }
     { size_t n = pad_map_of(g.tid).size(); link_row("Change buttons", n ? std::to_string(n) + (n == 1 ? " button changed" : " buttons changed") + " for this game" : "Give any button another job, for this game only", w, [] { go(Screen::Buttons); g_focus_first = true; }); }
     { std::string sys = system_lang_code(), sysname = "English (US)";
@@ -2480,6 +2531,33 @@ static void screen_shot() {
     if (back_pressed()) { shots_free(false); back(); }
 }
 
+// ---------- Best settings ----------
+static void screen_best() {
+    Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("Best settings · " + g.name).c_str()); float w = page_begin("best"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    BestInfo b = best_info(g.tid); const std::string tid = g.tid; ImDrawList *dl = ImGui::GetWindowDrawList();
+    { std::string t = b.known ? "Tested for this game" : "Nobody has written down better ones for this game yet", d = b.known ? b.seen : "The standard settings are the best start. When you find something that works better, keep it below, or send it with Report a problem.";
+      ImVec2 p = ImGui::GetCursorScreenPos(); float wrap = w - px(56), h = px(84) + text_size(F_REG, 22, d.c_str(), wrap).y; glass(dl, p, ImVec2(p.x + w, p.y + h), px(24), C_CARD);
+      text_at(dl, F_SEMI, 28, ImVec2(p.x + px(28), p.y + px(20)), b.known ? C_OK : C_TEXT, t.c_str()); text_at(dl, F_REG, 22, ImVec2(p.x + px(28), p.y + px(62)), C_DIM, d.c_str(), wrap); ImGui::Dummy(ImVec2(w, h)); ImGui::Dummy(ImVec2(0, px(6))); }
+    const bool undo = best_can_undo(tid); const int kept = best_kept(tid); bool changed = false;
+    if (big_button(!b.differ ? "You are using these###use" : b.known ? "Use these###use" : "Use the standard settings###use", px(460), true, b.differ > 0)) { best_use(tid); g_snd = Snd::Done; changed = true; } if (b.differ) focus_here();
+    if (undo) { ImGui::SameLine(); if (big_button("Put mine back", px(340))) { best_undo(tid); changed = true; } if (!b.differ) focus_here(); }
+    if (aw_mode(g)) { ImGui::PushStyleColor(ImGuiCol_Text, v4(C_WARN)); ImGui::TextWrapped("These were tested with the Peanuts Native engine. This game is set to Asterwake."); ImGui::PopStyleColor(); }
+    ImGui::PushFont(F_REG, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextWrapped("Your buttons, language, picture style and power are never changed by Use these. Changes count from the next time you play."); ImGui::PopStyleColor(); ImGui::PopFont();
+    section("Your own");
+    if (kept != 2) { link_row("Keep my settings", kept ? "Replaces the ones you kept before" : "Remembers how this game is set now, so you can try other settings and come back", w, [tid] { best_keep(tid); g_snd = Snd::On; }); if (!b.differ && !undo) focus_here(); }
+    if (kept == 1) link_row("Go back to the ones I kept", "This game's speed and picture settings as you kept them", w, [tid] { best_kept_use(tid); g_snd = Snd::Done; });
+    if (kept == 2) { link_row("Your kept settings are in use", "Try other settings: you can come back here", w, [] {}); if (!b.differ && !undo) focus_here(); }
+    section("Yours and the best");
+    for (auto &r : b.rows) {
+        ImVec2 p = ImGui::GetCursorScreenPos(); float h = px(56); ImGui::PushID(r.key.c_str()); if (nav_button("row", ImVec2(w, h))) g_snd = Snd::None; ImGui::PopID(); const bool on = lit();   // (so that the controller can go down the list)
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), on ? C_CARD_HI : alpha(C_CARD, r.differs ? 0.9f : 0.45f), px(16)); if (r.differs) dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(C_WARN, 0.6f), px(16), 0, px(2));
+        text_at(dl, F_SEMI, 23, ImVec2(p.x + px(24), p.y + px(14)), r.differs ? C_TEXT : C_DIM, r.name.c_str()); std::string t = r.best; ImVec2 ts = text_size(F_SEMI, 23, t.c_str()); float x = p.x + w - px(24) - ts.x; text_at(dl, F_SEMI, 23, ImVec2(x, p.y + px(14)), C_OK, t.c_str());
+        if (r.differs) { x -= px(34); chevron(dl, ImVec2(x + px(12), p.y + h / 2), px(6), 1, C_DIM); std::string o = "yours: " + r.now; ts = text_size(F_REG, 21, o.c_str()); text_at(dl, F_REG, 21, ImVec2(x - px(10) - ts.x, p.y + px(16)), C_WARN, o.c_str()); }
+    }
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (changed) g_focus_first = true;   // the buttons are others now
+    if (back_pressed()) back(); hints({{"A", "Select"}, {"B", "Back"}});
+}
+
 // ---------- Change buttons: what each button of the controller is in this game ----------
 static void screen_buttons() {
     Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("Buttons · " + g.name).c_str()); float w = page_begin("buttons"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
@@ -2614,6 +2692,8 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "storage")) go(Screen::Storage);
         if (sc && !strcmp(sc, "shots")) { g_sel_tid = LIB.games[0].tid; go(Screen::Shots); }
         if (sc && !strcmp(sc, "shot")) { g_sel_tid = LIB.games[0].tid; g_shots = shots_of(g_sel_tid); go(Screen::Shot); }
+        if (sc && !strcmp(sc, "covers")) { C.kv["library_view"] = "covers"; g_cov_tid = LIB.games[std::min<size_t>(3, LIB.games.size() - 1)].tid; }
+        if (sc && !strncmp(sc, "best", 4)) { Game &q = LIB.games[0]; q.tid = !strcmp(sc, "best") ? "0100B1A00D8CE000" : "0100149019460000"; if (!strcmp(sc, "best")) C.kv[q.tid + ".safe_gfx"] = "1"; g_sel_tid = q.tid; go(Screen::Best); }
         if (sc && !strcmp(sc, "buttons")) { g_sel_tid = LIB.games[0].tid; go(Screen::Buttons); }
         if (sc && !strcmp(sc, "setup")) { g_stack.clear(); go(Screen::Setup); }
         if (sc && !strcmp(sc, "who")) { g_who_game = LIB.games[0].name; go(Screen::Who); }
@@ -2644,7 +2724,7 @@ int main(int argc, char **argv) {
             int rc;
             if (play_poll(g_play_pid, rc)) {
                 double secs = ImGui::GetTime() - g_play_start; g_play_pid = -1;
-                SDL_ShowWindow(W); SDL_RaiseWindow(W); g_focus_first = true;
+                SDL_ShowWindow(W); SDL_RaiseWindow(W); g_focus_first = true; snd_playing(false);
                 bool hang = false;
                 { std::string t = read_file(g_play_log, 8 << 20); hang = t.find("GPU hang: the host exits") != std::string::npos || t.find("vk: GPU hang:") != std::string::npos; }
                 std::string mem = play_memory_note();
@@ -2717,12 +2797,20 @@ int main(int argc, char **argv) {
         case Screen::Shots: screen_shots(); break;
         case Screen::Shot: screen_shot(); break;
         case Screen::Buttons: screen_buttons(); break;
+        case Screen::Best: screen_best(); break;
         }
         // A removed item falls back to the page default on the next frame.
         restore_id = 0;
         drawing_message = true;
         draw_message();
         drawing_message = false;
+        {   // the frame's sound: what was chosen, else the cursor's step
+            static ImGuiID nav = 0; const ImGuiID now = ImGui::GetCurrentContext()->NavId; bool keys = false;
+            for (ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown,
+                               ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow}) keys |= ImGui::IsKeyDown(k);
+            if (now != nav && keys && g_snd == Snd::None && ImGui::GetTime() - g_snd_at > 0.05) g_snd = Snd::Move;
+            nav = now; if (g_snd != Snd::None) { if (!shot) snd(g_snd); g_snd_at = ImGui::GetTime(); g_snd = Snd::None; }
+        }
         // ImGui also binds Y to activation and X to window switching. Reserve
         // launcher shortcuts for the next frame before ImGui processes them.
         ImGuiID owner = ImGui::GetID("launcher shortcuts");
@@ -2748,7 +2836,7 @@ int main(int argc, char **argv) {
     }
     if (g_job && g_job->running) g_job->cancel();
     ImGui_ImplSDLRenderer3_Shutdown(); ImGui_ImplSDL3_Shutdown(); ImGui::DestroyContext();
-    SDL_DestroyRenderer(R); SDL_DestroyWindow(W); SDL_Quit();
+    snd_end(); SDL_DestroyRenderer(R); SDL_DestroyWindow(W); SDL_Quit();
     if (g_launch_go) return launch_direct(launch);
     return 0;
 }

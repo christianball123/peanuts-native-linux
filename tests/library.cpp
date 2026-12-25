@@ -178,11 +178,29 @@ static void test_shelf(const std::string &base) {   // shelf.cpp: play times, th
     queue_start(LIB.snapshot()); g_job.reset(); g_message_open = false; queue_tick(); check(!g_queue_on && g_message_open && g_message.find("Ready to play:\nAlpha") != std::string::npos && g_message.find("Not built:\nbeta") != std::string::npos, "queue end"); g_message_open = false;
     queue_start(LIB.snapshot()); g_queue[0].st = 1; g_job = g_queue_job = std::make_shared<Job>(); g_job->running = true; queue_tick(); check(g_queue_on && g_queue[0].st == 1 && queue_left() == 2, "queue waits"); g_job->running = false; g_job->rc = 1; g_job->done = true; queue_tick(); check(!g_queue_on && g_message.find("Not built:\nAlpha\nbeta") != std::string::npos, "queue failure"); g_message_open = false; g_job.reset();
 }
+static void test_best(const std::string &base) {   // best.cpp and sound.cpp
+    P.data = base + "/data"; P.share = base + "/share"; mkdirs(P.share); C.kv.clear(); std::string src = std::string(__FILE__); src = src.substr(0, src.rfind("/tests/")); std::string tsv = read_file(src + "/launcher/data/best.tsv");
+    write_file(P.share + "/best.tsv", tsv); const std::string rain = "0100149019460000", doom = "0100B1A00D8CE000", xv = "010078D000F88000", none = "0100000000000001"; int rows = 0;
+    for (auto &l : split(tsv, '\n')) if (!l.empty() && l[0] != '#') { auto f = split(l, '\t'); check(f.size() == 5 && f[0].size() == 16 && f[4].size() > 20, "best row"); rows++; for (auto &s : split(f[2], ';')) { bool ok = s.empty(); for (auto &r : best_info(none).rows) ok |= s.rfind(r.key + "=", 0) == 0; check(ok, s.c_str()); } }
+    check(rows >= 10, "best rows");
+    check(!best_info(none).known && best_info(none).differ == 0 && best_env(none).empty() && pso_async_on(none), "no entry");
+    C.kv["pso_async"] = "1"; check(!pso_async_on(rain) && best_info(rain).differ == 0, "a fix is on by itself"); C.kv[rain + ".pso_async"] = "1"; check(pso_async_on(rain) && best_info(rain).differ == 1, "the player's own setting wins");
+    C.kv["pso_async"] = "0"; best_use(rain); check(!pso_async_on(rain) && !C.kv.count(rain + ".pso_async") && best_can_undo(rain), "use these"); best_undo(rain); check(pso_async_on(rain) && !best_can_undo(rain), "put mine back"); C.kv.erase("pso_async");
+    check(best_env(doom) == std::vector<std::string>({"DM_NVN_REPORT_VALUE_TS=1"}) && best_info(doom).differ == 1, "speed switches wait"); C.kv[doom + ".safe_gfx"] = "1"; C.kv[doom + ".layout"] = "xbox"; C.kv[doom + ".crt"] = "2"; best_keep(doom); check(best_kept(doom) == 2, "kept");
+    best_use(doom); check(best_env(doom).size() == 3 && best_info(doom).differ == 0 && best_kept(doom) == 1 && C.get(doom + ".layout") == "xbox" && C.get(doom + ".crt") == "2", "speed switches on"); C.kv[doom + ".upscaler"] = "fsr";
+    best_kept_use(doom); check(best_kept(doom) == 2 && C.get(doom + ".safe_gfx") == "1" && best_env(doom).size() == 1 && !C.kv.count(doom + ".upscaler") && C.get(doom + ".layout") == "xbox", "back to the kept ones");
+    C.kv[xv + ".safe_gfx"] = "1"; C.kv[xv + ".pso_async"] = "0"; check(best_info(xv).differ == 2, "xv2"); best_use(xv); check(best_info(xv).differ == 0, "xv2 used");
+    for (Snd s : {Snd::Move, Snd::Select, Snd::Back, Snd::On, Snd::Off, Snd::Note, Snd::Done, Snd::Play}) {   // no clicks: from 0 to 0 without a jump; never too loud
+        auto v = snd_make(s); float peak = 0, jump = std::fabs(v[0]) + std::fabs(v.back()); for (size_t i = 0; i < v.size(); i++) { peak = std::max(peak, std::fabs(v[i])); if (i) jump = std::max(jump, std::fabs(v[i] - v[i - 1])); }
+        check(peak > 0.04f && peak < 0.7f && jump < 0.09f && v.size() < 48000 * 2, ("sound " + std::to_string((int)s) + " " + std::to_string(peak) + " " + std::to_string(jump)).c_str()); }
+    C.kv["menu_sounds"] = "loud"; SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "disk"); std::string raw = base + "/out.raw"; SDL_SetHint(SDL_HINT_AUDIO_DISK_OUTPUT_FILE, raw.c_str()); snd(Snd::Select); usleep(700000); snd_end();
+    std::string pcm = read_file(raw, 8 << 20); bool heard = false; for (char c : pcm) heard |= c != 0; check(pcm.size() > 20000 && heard, "sound played");
+}
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

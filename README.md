@@ -61,6 +61,14 @@ Game settings says when it is for another. Cheats are not used in a game while *
 *Build several games* builds the ones you pick one after another and keeps the handheld awake meanwhile. *Storage* shows what each build takes and deletes
 builds, old logs and debug captures; saves, settings, mods, screenshots and your own game files are never touched.
 
+*View* (or Settings → *Look* → *Games list*) switches between the grid and *Big covers*, one large cover at a time: left and right, the wheel or a touch turn them.
+
+**Best settings:** Game settings → *Best settings* shows what was tested for a game and what of yours differs; *Use these* sets it, *Put mine back* undoes that, and *Keep my settings*
+remembers your own. Only what somebody played or measured is listed (`launcher/data/best.tsv`); every other game shows the standard settings. Where a game draws wrong without a
+setting, it is right by itself. Buttons, language, picture style and power are never changed.
+
+**Menu sounds:** Settings → *Look* → *Menu sounds*: Off, Soft (the default) or Louder. They stop while a game runs.
+
 **Screenshots:** Start + Select → *Take a screenshot* saves the game's picture to `~/Pictures/Peanuts Native/<game>`; the game's page → *Screenshots* shows them.
 
 **Buttons:** Game settings → *Change buttons* gives any button another job, for that game only.
