@@ -1268,6 +1268,82 @@ EDITS += [
      "            Path(str(tmp)).unlink(missing_ok=True)\n"),
 ]
 
+# DLC put beside the game after its .nup was made (Xenoverse 2: a bigger DLC folder whose files are dated before the .nup): the .nup was reused by the files' dates
+# alone and the game went on without them. Its add-ons are compared with the files now. <nup>.dlc.tsv keeps the versions that went in and, by its SHA-256, each damaged
+# file left out, so that one does not import the game again at every build. An add-on whose file is gone stays in the .nup: nothing is made again for it
+EDITS += [
+    ('peanuts/scripts/peanuts_build.py',
+     "Plan = namedtuple('Plan', 'app name base_file version update_file dlc_files')\n",
+     "Plan = namedtuple('Plan', 'app name base_file version update_file dlc_files')\n"
+     "TITLES = []   # PNL: every title the probe found (dlc_titles)\n"),
+    ('peanuts/scripts/peanuts_build.py',
+     "        if (t.file, t.title) in sized: SIZES[(t.file, t.title)] = sized[(t.file, t.title)] + (t.app,)\n    return titles\n",
+     "        if (t.file, t.title) in sized: SIZES[(t.file, t.title)] = sized[(t.file, t.title)] + (t.app,)\n    TITLES.extend(titles)\n    return titles\n"),
+    ('peanuts/scripts/peanuts_build.py',
+     "def import_nup(importer, keys, nup, plan, dry, force):\n",
+     "def file_sha(f):   # PNL\n"
+     "    import hashlib\n"
+     "    with open(f, 'rb') as h: return hashlib.file_digest(h, 'sha256').hexdigest()\n"
+     "\n"
+     "\n"
+     "def dlc_titles(app, files):   # PNL: {add-on's title ID: (version, file)} of the DLC files, the newest of each\n"
+     "    out = {}\n"
+     "    for t in TITLES:\n"
+     "        if t.app == app and t.kind not in ('base', 'update') and t.file in files and (t.title not in out or t.version > out[t.title][0]): out[t.title] = (t.version, t.file)\n"
+     "    return out\n"
+     "\n"
+     "\n"
+     "def dlc_note(nup): return Path(str(nup) + '.dlc.tsv')\n"
+     "\n"
+     "\n"
+     "def new_dlc(nup, plan):\n"
+     "    \"\"\"PNL: the DLC files whose add-on is not in the .nup, or is there in an older version; [] too when the .nup does not read (the pack step says so)\"\"\"\n"
+     "    want = dlc_titles(plan.app, plan.dlc_files)\n"
+     "    if not want: return []\n"
+     "    tools = str(Path(__file__).resolve().parents[2] / 'dm' / 'tools')\n"
+     "    if tools not in sys.path: sys.path.append(tools)\n"
+     "    try:\n"
+     "        import nup as nup_mod\n"
+     "        have = {f'{p.title_id:016X}' for p in nup_mod.open_nup(str(nup)).packages}\n"
+     "    except Exception as e: say(f'[RED] the add-ons in {nup} could not be listed ({e}): used as it is'); return []\n"
+     "    went, out = {}, {}\n"
+     "    note = dlc_note(nup)\n"
+     "    if note.is_file() and note.stat().st_mtime >= nup.stat().st_mtime:   # else of an earlier .nup\n"
+     "        for line in note.read_text(encoding='utf-8', errors='replace').splitlines():\n"
+     "            c = line.split('\\t')\n"
+     "            if len(c) == 3 and c[0] == 'in' and c[2].isdigit(): went[c[1]] = int(c[2])\n"
+     "            elif len(c) == 3 and c[0] == 'out': out.setdefault(c[1], set()).add(c[2])\n"
+     "    return [f for t, (v, f) in want.items() if (t.upper() not in have or v > went.get(t, v)) and not (t in out and file_sha(f) in out[t])]\n"
+     "\n"
+     "\n"
+     "def import_nup(importer, keys, nup, plan, dry, force):\n"),
+    ('peanuts/scripts/peanuts_build.py',
+     "    if nup.is_file() and not force and nup.stat().st_mtime > max(f.stat().st_mtime for f in inputs):\n"
+     "        say(f'reusing {nup} (newer than its inputs; --force-nup rebuilds it)')\n"
+     "        return\n",
+     "    if nup.is_file() and not force and nup.stat().st_mtime > max(f.stat().st_mtime for f in inputs):\n"
+     "        more = new_dlc(nup, plan)   # PNL\n"
+     "        if not more:\n"
+     "            say(f'reusing {nup} (newer than its inputs; --force-nup rebuilds it)')\n"
+     "            return\n"
+     "        say(f'{len(more)} DLC of yours not in the game file of the last build yet: importing the game again with them')\n"
+     "        for f in more: say(f'  new: {Path(f).name}')\n"),
+    ('peanuts/scripts/peanuts_build.py',
+     "    if rc or 'ok,' not in last:\n"
+     "        nup.unlink(missing_ok=True)   # so the next run rebuilds it rather than reusing a broken file\n"
+     "        die(f'verify failed for {nup} (the .nup was removed): {last or \"no output\"}')\n"
+     "    say(last)\n",
+     "    if rc or 'ok,' not in last:\n"
+     "        nup.unlink(missing_ok=True)   # so the next run rebuilds it rather than reusing a broken file\n"
+     "        die(f'verify failed for {nup} (the .nup was removed): {last or \"no output\"}')\n"
+     "    say(last)\n"
+     "    try:   # PNL: what went in and what did not (new_dlc)\n"
+     "        left = [f for f in plan.dlc_files if f not in dlc]\n"
+     "        dlc_note(nup).write_text(''.join(f'in\\t{t}\\t{v}\\n' for t, (v, _f) in dlc_titles(plan.app, dlc).items())\n"
+     "                                 + ''.join(f'out\\t{t}\\t{file_sha(f)}\\n' for t, (_v, f) in dlc_titles(plan.app, left).items()), encoding='utf-8')\n"
+     "    except OSError as e: say(f'[RED] {dlc_note(nup)} was not written: {e}')\n"),
+]
+
 # A file that does not read as a Switch file though the launcher's scan had read it (Xenoverse 2 with 88 DLC files, one "not an NSP, XCI or NCA"): read again up to four
 # times, past the system's cache and with pauses, and used as soon as it reads. One that never does stops the build, which says what the file starts with
 EDITS += [
