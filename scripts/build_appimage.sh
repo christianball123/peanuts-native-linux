@@ -47,6 +47,7 @@ cp "$B/prebuilt/unoodle" "$E/peanuts/.build/ooz/unoodle"
 cp "$B/prebuilt/"_nx*.so "$E/peanuts/.build/pymod/"
 cp "$HERE/builder/pnl_tool.py" "$E/pnl_tool.py"
 cp "$HERE/builder/pnl_fps.py" "$E/pnl_fps.py"   # Game settings > 60 fps patch
+cp "$HERE/builder/pnl_kits.py" "$E/pnl_kits.py"   # Settings > Build kits
 # The build engine's identity: builds made by another identity are offered a rebuild. A release whose build tools did not change keeps the
 # previous identity (ENGINE_VERSION=<that release's PNL_ENGINE_VERSION>), so games built with it stay ready to play.
 # Without ENGINE_VERSION: ci/engine-compat.tsv's identity for this Peanuts Native version (a release of upstream), else "pn-<version>"
@@ -115,6 +116,8 @@ cp "$INTER/LICENSE.txt" "$S/fonts/Inter-LICENSE.txt"
 cp "$B/fonts/standard.ttf" "$B/fonts/nintendo_ext.ttf" "$S/fonts/"
 mkdir -p "$S/fonts/starfox"; cp "$HERE/assets/starfox-fonts/"* "$S/fonts/starfox/"   # Star Fox's companion page (ci/aw/pnl_starfox.c)
 python3 "$HERE/builder/pnl_tool.py" catalog "$B/pn/peanuts/games.json" "$S/catalog.tsv"
+# the kit versions the profiles in here are as new as (ci/build.sh), of the games that have one: a game without is offered its kit
+[ -f "$B/kit-versions.tsv" ] && while IFS=$'\t' read -r i v; do [ ! -f "$E/dm/games/$i/game.tsv" ] || printf '%s\t%s\n' "$i" "$v"; done < "$B/kit-versions.tsv" > "$S/kit-versions.tsv" && echo "build kits: $(wc -l < "$S/kit-versions.tsv") profiles with a kit version"
 cp "$HERE/appimage/install-max-clocks.sh" "$S/"
 # the bottom screen's companion packages, one folder per title id
 [ -d "$B/companions" ] && cp -a "$B/companions" "$S/companions"

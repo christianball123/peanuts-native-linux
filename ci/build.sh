@@ -43,6 +43,10 @@ UP23=4d7476d6c11520dec4135185641bf3e88343b894
 KITS_REF=cd9db3bf8eb098494fcc5cbb4a8a79078fb29c79; rm -rf "$W/kits"
 git clone -q --filter=blob:none --no-checkout https://github.com/igawa6/peanuts-kits.git "$W/kits"
 ( cd "$W/kits" && git checkout -q "$KITS_REF" -- $(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import patch_upstream as p; print(*("kits/" + t for t in p.KIT_GAMES))' "$HERE/scripts") )
+# and the version of every kit at that commit: what the profiles in the AppImage are as new as (Settings > Build kits, launcher/src/kits.cpp)
+( cd "$W/kits" && git checkout -q "$KITS_REF" -- 'kits/*/kit.toml' && python3 -c '
+import glob, tomllib
+for f in sorted(glob.glob("kits/*/kit.toml")): k = tomllib.load(open(f, "rb")); print(k["title_id"].upper(), k["version"], sep="\t")' > "$W/kit-versions.tsv" ); echo "build kits: $(wc -l < "$W/kit-versions.tsv") versions known"
 PNL_KITS="$W/kits/kits" python3 "$HERE/scripts/patch_upstream.py" "$W/pn"
 
 say "the shader translator again, from the port's edits of its source (scripts/patch_upstream.py ryu_fmz)"
@@ -173,7 +177,7 @@ B=$W RUNTIME=$DL/runtime-aarch64 SYSROOT=$PFX INTER=$W/inter STRIP=strip PYTHON_
   UPSTREAM_COMMIT=$UP sh "$HERE/scripts/build_appimage.sh" "$VER" "$OUT/PeanutsNative-aarch64.AppImage"
 # the bundle check: every program starts and the TLS slot is where the packs expect it
 # (each prints its usage and exits non-zero: the output is kept and looked at, as pipefail would count the exit status)
-o=$("$W/AppDir/usr/bin/peanuts-run" 2>&1 || true); grep -q "usage: peanuts-run" <<<"$o" || { echo "peanuts-run does not start:"; echo "$o"; exit 1; }
+o=$("$W/AppDir/usr/bin/peanuts-run" 2>&1 || true); grep -q "usage: peanuts-run" <<<"$o" && grep -q "takeovers: [1-9][0-9]*, ok" <<<"$o" || { echo "peanuts-run does not start:"; echo "$o"; exit 1; }
 o=$("$W/AppDir/usr/bin/peanuts-bottom" 2>&1 || true); grep -q "usage:" <<<"$o" || { echo "peanuts-bottom does not start:"; echo "$o"; exit 1; }
 # Asterwake's packer, as the launcher runs it (core.cpp cherry_ok / build_job): a writable copy, the translator wrapper beside its dlls, the bundled Python,
 # .NET and spirv-val. The shader build with an empty package must get past its tool checks (chain version, spirv-val, the translator's lock) to the package

@@ -221,6 +221,22 @@ std::string companion_label(const Game &g);   // "Persona 5 Royal companion 1.2.
 // Puts the package where the game's host looks (builds/<id>/<id>-work/peanuts/DualScreen-<id>), when it is missing or different. false: no package
 bool own_companion(const std::string &tid);   // a companion page of the port's own is built into the game's host (Star Fox: ci/aw/pnl_starfox.c), used when no package is there
 bool companion_install(const Game &g, std::string *why = nullptr);
+// Build kits from the peanuts-kits project's list (kits.cpp). A game's versions, newest first
+struct KitVersion { std::string tid, version, date, sha, url, status, builds, name; long long size = 0; bool too_new = false; std::vector<std::pair<std::string, std::string>> changes; };   // changes: on the newest, "<version> · <day>" and a line
+struct KitNews { std::vector<KitVersion> all; int newest = -1; std::string have, builtin, got; bool update = false, waits = false; };   // newest: the newest this engine can use; have: in use for a build; waits: a newer one needs a newer Peanuts Native
+KitNews kit_news(const std::string &tid);                          // (the UI thread's)
+std::string kit_in_use(const std::string &tid);                    // the downloaded kit's version when the next build uses it, else ""
+std::string kit_builtin(const std::string &tid);                   // the kit the AppImage's own profile is as new as, "" when it has none
+bool kits_check(std::string *why = nullptr);                       // reads the list (blocks: a thread's)
+long long kits_checked();
+void kits_watch();
+std::string kit_get(const KitVersion &v, bool chosen);             // downloads and unpacks it: "" or why not (a thread's). chosen: used though it is not newer
+std::string kit_place(const std::string &tid);                     // the build engine's profile of the game: the kit in use, or its own again. "" or why not
+std::string kit_drop(const std::string &tid);                      // back to the AppImage's own
+std::vector<KitVersion> kits_new_games();
+bool kits_catalog();                                               // (the UI thread's) false: the library is being read, ask again
+bool kit_shareable(const Game &g);                                 // a game with a profile made on this handheld, built
+std::string kit_share(const Game &g, std::string &why, int &shaders);   // that profile as a kit file in Downloads: its path, or "" with why (a thread's)
 // A .dsmod.zip from the Eden Duo companions releases: checked and unpacked into <data>/companions/<its title id>. Returns the title id, or "" with why
 // saves: from and to Eden (and yuzu, citron, sudachi, suyu, torzu), as a .zip, and the backups made before each import (builder/pnl_tool.py save-*)
 struct EmuSave { std::string kind, path, emu; long long mtime = 0; };   // kind: main or device

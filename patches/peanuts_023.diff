@@ -1087,25 +1087,6 @@ index c957a04..2b81e09 100644
  HLE_FORCE("_ZN2nn5audio21GetAudioOutSampleRateEPKNS0_8AudioOutE", "sample rate", int, h_au_Rate, const void *g) { (void)ao(g); return RATE; }
  HLE_FORCE("_ZN2nn5audio23GetAudioOutChannelCountEPKNS0_8AudioOutE", "channel count", int, h_au_Ch, const void *g) { return ao(g)->ch; }
  HLE_FORCE("_ZN2nn5audio15GetAudioOutNameEPKNS0_8AudioOutE", "device name; the host has only the default device", const char *, h_au_Name, const void *g) { (void)g; return "DeviceOut"; }
-diff --git a/dm/host/hle_codec.c b/dm/host/hle_codec.c
-index a196edc..91739a1 100644
---- a/dm/host/hle_codec.c
-+++ b/dm/host/hle_codec.c
-@@ -75,6 +75,14 @@ HLE_FORCE("_ZN2nn5codec27FinalizeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderT
-     void (*f)(void *) = opus_fn("_ZN2nn5codec19FinalizeOpusDecoderEPNS0_15OpusDecoderTypeE");
-     void *s = objmap_del(hw); if (s) { f(s); free(s); }
- }
-+// The class's Finalize called by name, not through the vtable (Portal Knights, SDK 9.3.1: main imports HardwareOpusDecoder's C1, Initialize, Finalize and
-+// D1 and decodes with DecodeOpusInterleavedWithHardware on the object's +8). The sdk's Initialize (add x0, #8; b InitializeHardwareOpusDecoder) hands the object's
-+// HardwareOpusDecoderType to the hook above, so the decoder's state is the host's; the sdk's Finalize then called through the type's first word, the hwopus session a
-+// console has there, and faulted at 0 (sdk+0x22fd44, three seconds into the game). It ends the host's decoder instead; one never initialized has none. The sdk's D1 is a
-+// bare ret and stays
-+HLE_FORCE("_ZN2nn5codec19HardwareOpusDecoder8FinalizeEv", "hwopus service; software OpusDecoder", void, h_codec_HwOpusClassFini, void *self) {
-+    h_codec_HwOpusFini((char *)self + 8);
-+}
- HLE_FORCE_BIG("_ZN2nn5codec32GetHardwareOpusDecoderSampleRateEPKNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", int, h_codec_HwOpusRate, const void *hw) {   // PEANUTS(upstream-candidate): on the big host stack (logging; The Witcher 3 calls it from a thread with a 4 KB stack)
-     { popus *p = popus_of(hw); if (p) return p->rate; if (popus_on()) return 0; }   // PEANUTS: 0 for a decoder whose initialization failed
-     int (*f)(const void *) = opus_fn("_ZN2nn5codec24GetOpusDecoderSampleRateEPKNS0_15OpusDecoderTypeE"); return f(opus_soft(hw));
 diff --git a/dm/host/hle_fs.c b/dm/host/hle_fs.c
 index 5bde35e..6f9d689 100644
 --- a/dm/host/hle_fs.c
@@ -1184,16 +1165,6 @@ diff --git a/dm/host/hle_oe.c b/dm/host/hle_oe.c
 index 8a0b63b..9e6924a 100644
 --- a/dm/host/hle_oe.c
 +++ b/dm/host/hle_oe.c
-@@ -216,6 +216,9 @@ int dm_program_return(int index) {
-     h_oe_ExecProgram(index, NULL, 0);
-     return 0;
- }
-+// the console's crash report after an application error, switched through am's proxy (never created here: the SDK's own code read a null pointer at the start of a game that calls it)
-+HLE_FORCE("_ZN2nn2oe17EnableCrashReportEv", "system crash report switch; the host writes its own log", void, h_oe_EnableCrashReport, void) {}
-+HLE_FORCE("_ZN2nn2oe18DisableCrashReportEv", "system crash report switch; the host writes its own log", void, h_oe_DisableCrashReport, void) {}
- HLE_FORCE("_ZN2nn2oe16DisableRecordingEv", "video recording switch; the host has no system recording", void, h_oe_DisableRec, void) {}
- // Silence the game's sound in system video captures (through am; FINAL FANTASY RESONANCE imports both): the host records nothing
- HLE_FORCE("_ZN2nn2oe13MuteRecordingEv", "mute the sound of system video recording; the host has no system recording", void, h_oe_MuteRec, void) {}
 @@ -238,6 +241,14 @@ HLE_FORCE("_ZN2nn2oe29BeginAutoSleepDisabledSectionEv", "open an auto-sleep disa
  HLE_FORCE("_ZN2nn2oe27EndAutoSleepDisabledSectionEv", "close an auto-sleep disabled section (through am)", void, h_oe_NoSleepEnd, void) { if (g_nosleep > 0) g_nosleep--; }
  HLE_FORCE("_ZN2nn2oe19IsAutoSleepDisabledEv", "whether an auto-sleep disabled section is open", unsigned, h_oe_NoSleepQ, void) { return g_nosleep > 0; }

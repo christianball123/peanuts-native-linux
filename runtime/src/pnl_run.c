@@ -397,7 +397,7 @@ int main(int argc, char **argv) {
     pnl_log_limit();
     int tls = pnl_tls_check();
     if (tls) { note("[RED] this build's thread slot is at tpidr_el0 %+d, not +16: games would crash. Please report this with your system details.", tls); return 3; }
-    if (argc < 2) { fprintf(stderr, "usage: peanuts-run <pack folder>   (normally started by Peanuts Native)\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "usage: peanuts-run <pack folder>   (normally started by Peanuts Native)\n"); extern unsigned pnl_tables_check(void); fprintf(stderr, "takeovers: %u, ok\n", pnl_tables_check()); return 2; }
     // PNL_REPLAY=<capture>: replay a debug capture (Save a debug capture in the in-game menu) instead of playing: the frame redrawn by this build without the game, its
     // colour targets written as PNGs beside it (vka_replay.c nxhost_replay; started by the launcher with the game's own settings). PNL_REPLAY_ARGS: more of its options
     { const char *rp = getenv("PNL_REPLAY");

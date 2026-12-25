@@ -217,6 +217,21 @@ static void test_companions(const std::string &base) {   // companions.cpp and t
     put(bun, "1.10.0"); check(companion_source(g) == bun, "the AppImage caught up"); put(got, "1.2.0"); companion_use_got(g); check(companion_source(g) == got && !companion_news(g).update, "an older one on purpose");
     companion_drop_got(g); check(companion_source(g) == bun && !is_dir(got) && C.game(tid, "companion_pick", "").empty(), "back"); put(bun, "1.0.0"); put(imp, "1.0.0"); check(companion_source(g) == imp && !companion_news(g).update, "an import stays");
 }
+static void test_kits(const std::string &base) {   // kits.cpp: which kit a build uses, what is offered, the catalog and a build's stamp
+    P.data = base + "/kid"; P.share = base + "/kis"; P.cache = base + "/kic"; P.engine = base + "/kie"; P.engine_version = "current"; C.kv.clear(); const std::string tid = "01000000000000E0", nu = "01000000000000F0", U = "https://github.com/x";
+    mkdirs(P.share); mkdirs(P.cache); write_file(P.share + "/kit-versions.tsv", tid + "\t1.2.0\n");
+    auto row = [&](const std::string &t, const std::string &v, const std::string &no = "") { return "K\t" + t + "\t" + v + "\t2026-12-20\t5\tab\t" + U + "\t" + no + "\tsupported\t1.0, 1.1\tA Game\n"; };
+    write_file(P.cache + "/kits.tsv", "# 5\n" + row(tid, "2.0.0", "new") + row(tid, "1.10.0") + "C\t" + tid + "\t2.0.0\t2026-12-20\tFaster\nbroken\nC\t" + nu + "\tx\n" + row(nu, "1.0.0"));
+    KitNews n = kit_news(tid); check(n.all.size() == 2 && n.newest == 1 && n.update && n.waits && n.have == "1.2.0" && n.builtin == "1.2.0" && n.all[0].changes.size() == 1, "a newer kit, and one for a newer app");
+    n = kit_news(nu); check(n.update && n.have.empty() && kits_new_games().size() == 1 && kit_in_use(nu).empty(), "a new game");
+    auto put = [&](const std::string &t, const std::string &v) { mkdirs(P.data + "/kits/" + t + "/files"); write_file(P.data + "/kits/" + t + "/kit.tsv", "version\t" + v + "\n"); write_file(P.data + "/kits/" + t + "/files/game.tsv", "name\tNew One\nbuild\tv65536\t1.1\tmain=a\nbuild\tv0\t1.0\tmain=b\n"); };
+    put(tid, "1.10.0"); n = kit_news(tid); check(kit_in_use(tid) == "1.10.0" && !n.update && n.got == n.have, "the downloaded one"); put(tid, "1.1.0"); check(kit_in_use(tid).empty() && kit_news(tid).have == "1.2.0", "the AppImage is newer");
+    write_file(P.data + "/kits/" + tid + "/chosen", "1.1.0\n"); check(kit_in_use(tid) == "1.1.0" && !kit_news(tid).update, "an older one on purpose");
+    put(nu, "1.0.0"); CAT.by_tid[tid] = {tid, "Test", {{"1.1", 65536}}, false}; check(kits_catalog(), "catalog"); const CatalogEntry *c = CAT.find(nu); check(c && c->name == "New One" && c->builds.size() == 2 && !c->provisional && CAT.find(tid)->builds.size() == 2, "its game is in the catalog");
+    Game g; g.tid = nu; g.version = 65536; g.cat = c; C.kv["builds_dir"] = base + "/kib"; g.build_dir = base + "/kib/" + nu; const std::string pack = g.build_dir + "/" + nu + "-work/android-pack"; mkdirs(pack); write_file(g.build_dir + "/t.nup", "x"); write_file(pack + "/pack.tsv", "title_id\t" + nu + "\nversion\t65536\nromfs\tt.nup:base/romfs\n");
+    write_file(g.build_dir + "/.pnl-built", "current 65536\n"); refresh_build(g); check(g.state == GameState::NeedsRebuild && !g.pack_dir.empty(), "built before its kit"); write_file(g.build_dir + "/.pnl-built", "current 65536 kit:1.0.0\n"); refresh_build(g); check(g.state == GameState::Ready, "built with its kit");
+    kit_drop(nu); check(!is_dir(P.data + "/kits/" + nu) && CAT.find(nu)->provisional && kit_news(nu).update, "removed"); CAT.by_tid.erase(tid); CAT.by_tid.erase(nu); C.kv.clear();
+}
 static void test_best(const std::string &base) {   // best.cpp and sound.cpp
     P.data = base + "/data"; P.share = base + "/share"; mkdirs(P.share); C.kv.clear(); std::string src = std::string(__FILE__); src = src.substr(0, src.rfind("/tests/")); std::string tsv = read_file(src + "/launcher/data/best.tsv");
     write_file(P.share + "/best.tsv", tsv); const std::string rain = "0100149019460000", doom = "0100B1A00D8CE000", xv = "010078D000F88000", none = "0100000000000001"; int rows = 0;
@@ -239,7 +254,7 @@ int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_companions(tmp); test_journal(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

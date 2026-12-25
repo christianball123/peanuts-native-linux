@@ -285,7 +285,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Journal };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -539,6 +539,9 @@ static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float 
     }
 }
 static void companions_open(const std::string &tid);   // (below)
+static void kits_open(const std::string &tid);
+static std::atomic<int> g_kshare{0}; static std::string g_kshare_out, g_kshare_why; static int g_kshare_n = 0;   // 1: making it, 2: done
+static void kit_share_start(const Game &g) { if (g_kshare) return; g_kshare = 1; std::thread([g] { g_kshare_why.clear(); g_kshare_out = kit_share(g, g_kshare_why, g_kshare_n); g_kshare = 2; }).detach(); }
 static bool g_jo_read = true;   // screen_journal reads its files again
 // ---------- updates ----------
 static std::atomic<int> g_upd_state{0};   // 0 not checked, 1 checking, 2 a newer one, 3 up to date, 4 could not check
@@ -974,6 +977,10 @@ static void screen_game() {
         if (at_new > 0) info_row("Shaders", std::to_string(at_new) + " new shaders were saved while you played. They are made while you play; Build again also puts them in the game's build.", C_DIM);
     }
     if (!g.pack_dir.empty()) info_row("Build", g.state == GameState::Ready ? "ready, made from your " + version_label(g, g.version) : "older build available to play", g.state == GameState::Ready ? C_OK : C_WARN);
+    static KitNews kn; static bool kn_share = false; { static std::string at; static Uint64 when = 0; if (at != g.tid || SDL_GetTicks() - when > 2000) { at = g.tid; when = SDL_GetTicks(); kn = kit_news(g.tid); kn_share = kit_shareable(g); } }
+    const bool kit_new = kn.update && !aw_mode(g) && !(g.cat && g.cat->s2);
+    if (kit_new) info_row("Build kit", (g.cat && !kn.have.empty() ? "A newer setup for this game is out: " : "There is a tested setup for this game: ") + kn.all[kn.newest].version, C_OK);
+    else if (!kn.got.empty() && kn.have == kn.got) info_row("Build kit", kn.got + ", downloaded", C_DIM);
     ImGui::Dummy(ImVec2(0, px(18)));
     float bw = std::min(w, px(560));
     if (g.cat || aw_mode(g)) {
@@ -1011,8 +1018,10 @@ static void screen_game() {
         // Try it anyway: a profile guessed from the game's own files on this handheld (pnl_tool.py new-profile), then the usual build
         bool can = !(g_job && g_job->running);
         if (building) { if (big_button("Show the build", bw, true)) { go(Screen::Build); g_focus_first = true; } focus_here(); }
-        else if (big_button("Try it anyway (experimental)", bw, true, can && (g.is_nup || !g.base.empty()))) start_build(g, false);
-        if (!building) focus_here();
+        else if (kit_new && big_button("Get its build kit", bw, true)) { kits_open(g.tid); }
+        if (kit_new && !building) focus_here();
+        if (!building && big_button("Try it anyway (experimental)", bw, !kit_new, can && (g.is_nup || !g.base.empty()))) start_build(g, false);
+        if (!building && !kit_new) focus_here();
         if (!can && !building) { ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextUnformatted("Another build is running."); ImGui::PopStyleColor(); }
         if (!g.is_nup && g.base.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, v4(C_WARN)); ImGui::TextWrapped("The base game's file is not in your games folder. Add it and rescan."); ImGui::PopStyleColor(); }
         if (!aw_host(g.tid).empty() && big_button("Game settings (engine)", bw)) { go(Screen::GameSettings); g_focus_first = true; }
@@ -1025,6 +1034,11 @@ static void screen_game() {
         if (big_button("Where you left off", bw)) { g_jo_read = true; go(Screen::Journal); g_focus_first = true; }
         if (big_button("Cheats", bw)) { go(Screen::Cheats); g_focus_first = true; }
         if (big_button(n ? ("Screenshots (" + std::to_string(n) + ")###shots").c_str() : "Screenshots###shots", bw)) { go(Screen::Shots); g_focus_first = true; } }
+    if (kit_new && g.cat && big_button("Newer build kit", bw)) kits_open(g.tid);
+    if (kn_share) {
+        if (big_button(g_kshare ? "Making the kit…###kshare" : "Make a kit to share###kshare", bw, false, !g_kshare)) kit_share_start(g);
+        ImGui::PushFont(F_REG, px(20)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + bw); ImGui::TextWrapped("For a friend with this game on Peanuts Native for Android. One small file in Downloads, with no part of the game in it"); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); ImGui::PopFont();
+    }
     if (g.cat || !g.pack_dir.empty()) if (big_button(play_record(g.tid).favorite ? "Remove from favorites###fav" : "Add to favorites###fav", bw)) play_favorite(g.tid, !play_record(g.tid).favorite);
     if (big_button(g_rep_state == 1 ? "Packing the report…###report" : "Report a problem###report", bw, false, g_rep_state == 0)) report_start(g.tid, g.name);
     ImGui::PushFont(F_REG, px(20)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + bw); ImGui::TextWrapped("Packs this game's logs into one small file in Downloads, ready to send"); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); ImGui::PopFont();
@@ -1380,6 +1394,7 @@ static void screen_settings() {
             if (chk != 1) { chk = 1; std::thread([] { chk = game_updates_check() ? 0 : 2; }).detach(); } });
     }
     link_row("Companions", "Newer maps, items and quests for the bottom screen, without waiting for an update of this app", w, [] { companions_open(""); });
+    link_row("Build kits", "Newer setups for your games, and games this version does not have yet, without waiting for an update of this app", w, [] { kits_open(""); });
     if (big_button("Quit Peanuts Native", px(480))) request_quit();
     // One read-only navigation stop. Let ImGui scroll the whole text into
     // view without making the individual lines look or behave like buttons.
@@ -2671,6 +2686,82 @@ static void screen_companions() {
     ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) { back(); if (single) { g_co_tid.clear(); g_co_read = true; } } hints({{"A", "Select"}, {"B", "Back"}});
 }
 
+// ---------- Build kits: newer setups of the games, all or one game's (kits.cpp) ----------
+struct KitRow { Game g; KitNews n; };
+static std::vector<KitRow> g_ki; static bool g_ki_read = true; static std::string g_ki_tid; static std::vector<KitVersion> g_ki_more;   // g_ki_tid: one game's page, "" for all; g_ki_more: games the AppImage has no profile of
+static struct { std::atomic<int> state{0}, at{0}; std::vector<KitVersion> todo; std::vector<std::string> why; bool chosen = false; } g_kig;   // state 1: downloading, 2: done
+static std::atomic<int> g_kic{0}; static std::string g_kic_why;
+static void kits_open(const std::string &tid) { g_ki_tid = tid; g_ki_read = true; go(Screen::Kits); g_focus_first = true; }
+static void kits_ask() { if (g_kic == 1) return; g_kic = 1; std::thread([] { std::string w; bool ok = kits_check(&w); g_kic_why = w; g_kic = ok ? 2 : 3; }).detach(); }
+static bool kit_busy(const std::string &tid) { return g_job && g_job->running && (tid.empty() || g_job_tid == tid); }
+static void kits_start(const std::vector<KitVersion> &v, bool chosen) {
+    if (g_kig.state || v.empty()) return;
+    for (auto &k : v) if (kit_busy(k.tid)) { message("This game is being built", "Wait until its build is finished, then get the kit."); return; }
+    g_kig.todo = v; g_kig.why.assign(v.size(), ""); g_kig.at = 0; g_kig.chosen = chosen; g_kig.state = 1;
+    std::thread([] { for (size_t i = 0; i < g_kig.todo.size(); i++) { g_kig.at = (int)i; g_kig.why[i] = kit_get(g_kig.todo[i], g_kig.chosen); } g_kig.state = 2; }).detach();
+}
+static void kits_poll() {
+    if (g_kshare == 2 && !g_message_open) {
+        g_kshare = 0;
+        if (g_kshare_out.empty()) message("The kit was not made", g_kshare_why);
+        else { g_snd = Snd::Done; message("Your kit is ready", basename_of(g_kshare_out) + " is in your Downloads folder, with the names of " + std::to_string(g_kshare_n) + " shaders and the game's settings. No part of the game is in it: your friend needs their own copy.\n\nOn Android (Peanuts Native 0.2.3 or newer) they open the file with Peanuts Native, say yes to changing the old file and to using a kit that is not signed, then build the game. "
+            "Fixes this app makes while a game runs are not part of a kit, so it can play differently there."); }
+    }
+    if (g_kic == 2) { g_kic = 0; g_ki_read = true; g_focus_first |= cur() == Screen::Kits; } if (g_kic == 3 && !g_message_open) { g_kic = 0; message("The list of build kits could not be read", g_kic_why); }
+    if (g_kig.state != 2 || g_message_open || !kits_catalog()) return;
+    std::string bad, name; int ok = 0; bool built = false;
+    for (size_t i = 0; i < g_kig.todo.size(); i++) { Game g; std::string n = find_game(g_kig.todo[i].tid, g) ? g.name : g_kig.todo[i].name; if (g_kig.why[i].empty()) { ok++; name = n; built |= !g.pack_dir.empty(); } else bad += (bad.empty() ? "" : "\n") + (g_kig.todo.size() > 1 ? n + ": " : "") + g_kig.why[i]; }
+    g_kig.state = 0; g_ki_read = true; if (cur() == Screen::Kits) g_focus_first = true; if (ok) { g_snd = Snd::Done; LIB.rescan(); }
+    if (!bad.empty()) message(ok ? "Some kits were not downloaded" : "Not downloaded", bad);
+    else message(ok == 1 ? "Build kit ready" : "Build kits ready", (ok == 1 ? name + " uses it" : std::to_string(ok) + " games use them") + " from the next build. " + (built ? "Press Build again on the game's page when you like; what is installed keeps working until then." : "Press Build on the game's page."));
+}
+static void screen_kits() {
+    Game one; const bool single = !g_ki_tid.empty(); if (single && !find_game(g_ki_tid, one)) { back(); return; }
+    topbar(single ? ("Build kit · " + one.name).c_str() : "Build kits"); float w = page_begin("kits"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    if (g_ki_read) { g_ki_read = false; g_ki.clear(); std::set<std::string> have;
+        for (auto &g : LIB.snapshot()) { have.insert(g.tid); if (single ? g.tid != g_ki_tid : g.cat && g.cat->s2) continue; KitRow r; r.g = g; r.n = kit_news(g.tid); if (single || !r.n.all.empty() || !r.n.got.empty()) g_ki.push_back(r); }
+        std::stable_sort(g_ki.begin(), g_ki.end(), [](const KitRow &a, const KitRow &b) { return a.n.update > b.n.update; });
+        g_ki_more = kits_new_games(); g_ki_more.erase(std::remove_if(g_ki_more.begin(), g_ki_more.end(), [&](const KitVersion &v) { return have.count(v.tid) > 0; }), g_ki_more.end());
+        std::sort(g_ki_more.begin(), g_ki_more.end(), [](const KitVersion &a, const KitVersion &b) { return a.name < b.name; }); }
+    const bool busy = g_kig.state != 0; std::vector<KitVersion> news; for (auto &r : g_ki) if (r.n.update) news.push_back(r.n.all[r.n.newest]);
+    ImDrawList *dl = ImGui::GetWindowDrawList(); const long long at = kits_checked();
+    { long long m = std::max(0LL, ((long long)time(nullptr) - at) / 60); std::string when = !at ? "Not checked yet" : "Checked " + (m < 2 ? std::string("just now") : m < 120 ? std::to_string(m) + " minutes ago" : m < 2880 ? std::to_string(m / 60) + " hours ago" : std::to_string(m / 1440) + " days ago");
+      const KitNews *n = single && !g_ki.empty() ? &g_ki[0].n : nullptr; const bool down = n && !n->got.empty() && n->have == n->got;
+      std::string t = busy ? "Downloading " + (g_kig.todo.size() > 1 ? std::to_string(g_kig.at + 1) + " of " + std::to_string(g_kig.todo.size()) + "…" : std::string("the build kit…"))
+                    : n ? (n->update ? (n->have.empty() ? "There is a build kit for this game" : "A newer build kit is out: " + n->all[n->newest].version) : n->have.empty() ? "No build kit for this game yet" : "Build kit " + n->have + (down ? " (downloaded)" : " (built in)"))
+                    : !at ? "See what is new" : news.empty() ? "Your build kits are up to date" : std::to_string(news.size()) + (news.size() == 1 ? " new build kit for your games" : " new build kits for your games");
+      std::string d = (n && n->update && !n->have.empty() ? "You have " + n->have + ". " : "") + when + (single ? ". A kit is used from the game's next build, and you can always come back here." : ". A build kit is what the build knows about a game: its settings and its list of shaders, by the peanuts-kits project. New ones come out between updates of this app.");
+      if (n && n->waits) d += " Version " + n->all[0].version + " needs a newer Peanuts Native.";
+      ImVec2 p = ImGui::GetCursorScreenPos(); float wrap = w - px(56), h = px(84) + text_size(F_REG, 22, d.c_str(), wrap).y; glass(dl, p, ImVec2(p.x + w, p.y + h), px(24), C_CARD);
+      text_at(dl, F_SEMI, 28, ImVec2(p.x + px(28), p.y + px(20)), !busy && !news.empty() ? C_OK : C_TEXT, t.c_str()); text_at(dl, F_REG, 22, ImVec2(p.x + px(28), p.y + px(62)), C_DIM, d.c_str(), wrap); ImGui::Dummy(ImVec2(w, h)); ImGui::Dummy(ImVec2(0, px(6))); }
+    if (!news.empty()) { if (big_button(busy ? "Downloading…###all" : news.size() == 1 ? "Get it###all" : "Get them all###all", px(400), true, !busy)) kits_start(news, false); if (!busy) focus_here(); ImGui::SameLine(); }
+    if (big_button(g_kic == 1 ? "Checking…###chk" : "Check now###chk", px(300), false, g_kic != 1)) kits_ask(); if (news.empty() || busy) focus_here();
+    if (single && !g_ki.empty()) {
+        const KitRow &r = g_ki[0]; const std::string tid = r.g.tid;
+        if (!r.n.got.empty() && !busy) { ImGui::SameLine(); if (big_button(r.n.builtin.empty() ? "Remove it" : "Use the built-in one", px(400))) {
+            if (kit_busy(tid)) message("This game is being built", "Wait until its build is finished."); else if (!LIB.scanning) { std::string bad = kit_drop(tid); if (!bad.empty()) message("Not finished", bad); LIB.rescan(); g_ki_read = true; g_focus_first = true; g_snd = Snd::Off; } } }
+        if (!r.n.all.empty()) section("Versions");
+        for (auto &v : r.n.all) {
+            const bool cur_v = v.version == r.n.have; std::string l = v.version + (cur_v ? "  ·  in use" : ""), d = v.date + (v.size ? "  ·  " + size_mb(v.size) : "") + (v.builds.empty() ? "" : "  ·  for update " + v.builds) + (v.status.empty() ? "" : "  ·  " + v.status) + (v.too_new ? "  ·  needs a newer Peanuts Native" : "");
+            KitVersion vv = v; std::string gn = r.g.name; ImGui::PushID(v.version.c_str());
+            link_row(l.c_str(), d, w, [vv, gn, cur_v] { if (cur_v || g_kig.state) return; if (vv.too_new) { message("Not yet", "This kit needs a newer Peanuts Native. It will be offered after an update of this app."); return; }
+                confirm("Use version " + vv.version + "?", gn + "\n" + vv.date + (vv.size ? ", " + size_mb(vv.size) : "") + "\n\nIt is used from the game's next build.", "Download", [vv] { kits_start({vv}, true); }); }); ImGui::PopID();
+        }
+        if (!r.n.all.empty() && !r.n.all[0].changes.empty()) { section("What changed"); auto &cs = r.n.all[0].changes;
+            for (size_t i = 0; i < cs.size();) { std::string head = cs[i].first, first = cs[i].second, all; size_t k = i; for (; k < cs.size() && cs[k].first == head; k++) all += (all.empty() ? "" : "\n\n") + cs[k].second;
+                if (k - i > 1) first += "  (+" + std::to_string(k - i - 1) + ")"; ImGui::PushID((int)i); link_row(head.c_str(), first, w, [head, all] { message(head, all); }); ImGui::PopID(); i = k; } }
+    } else if (!single) {
+        ImGui::Dummy(ImVec2(0, px(8)));
+        if (toggle_row("Look for new build kits", "Reads the project's signed list twice a day and marks what is new here. Which games you have is not sent, and nothing is downloaded until you say so", C.get("kit_updates", "1") == "1", w)) C.set("kit_updates", C.get("kit_updates", "1") == "1" ? "0" : "1");
+        if (!g_ki.empty()) section("Your games");
+        for (auto &r : g_ki) { std::string tid = r.g.tid; ImGui::PushID(tid.c_str());
+            link_row(r.g.name.c_str(), r.n.update ? (r.n.have.empty() ? "New: " : "New version: ") + r.n.all[r.n.newest].version + (r.n.have.empty() ? "" : ", you have " + r.n.have) : (r.n.have.empty() ? "Needs a newer Peanuts Native" : r.n.have + (r.n.have == r.n.got ? "  ·  downloaded" : "")), w, [tid] { kits_open(tid); }); ImGui::PopID(); }
+        if (!g_ki_more.empty()) { section("More games"); std::string l; for (auto &v : g_ki_more) l += (l.empty() ? "" : "\n") + v.name;
+            link_row("Games that work with a kit", std::to_string(g_ki_more.size()) + (g_ki_more.size() == 1 ? " game" : " games") + " newer than this version of the app. Put one in your games folder and its kit is offered here", w, [l] { message("Games that work with a kit", l); }); }
+    }
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) { back(); if (single) { g_ki_tid.clear(); g_ki_read = true; } } hints({{"A", "Select"}, {"B", "Back"}});
+}
+
 // ---------- Where you left off: the player's note, the last session and the saves of before (journal.cpp) ----------
 static void session_graph(ImDrawList *dl, const Session &s, ImVec2 a, ImVec2 b) {   // the frame rate over the session, its lowest of each stretch
     float top = 30; for (float v : s.line) top = std::max(top, v); top = top <= 32 ? 35 : top <= 63 ? 66 : top * 1.08f; const float l = a.x + px(52), n = (float)std::max<size_t>(s.line.size() - 1, 1); auto y = [&](float v) { return b.y - (b.y - a.y) * std::clamp(v / top, 0.f, 1.f); };
@@ -2780,7 +2871,7 @@ static int launch_direct(std::string tid) {
 
 // ---------- main ----------
 int main(int argc, char **argv) {
-    P.init(); C.load(); CAT.load(P.share + "/catalog.tsv"); CAT.load_s2(); CAT.load_extra(provisional_dir());
+    P.init(); C.load(); CAT.load(P.share + "/catalog.tsv"); CAT.load_s2(); CAT.load_extra(provisional_dir()); kits_catalog();
     std::string launch;   // --launch <title id> [--profile <name>]: with several players and none named, "Who's playing?" comes first
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--profile") && (i + 1 >= argc || !player_force(argv[i + 1]))) {
         std::string names; for (auto &p : players()) names += (names.empty() ? "" : ", ") + p.label();
@@ -2830,7 +2921,7 @@ int main(int argc, char **argv) {
     else if (!keys_ok() || !is_dir(C.get("games_dir"))) go(Screen::Setup);
     else { go(Screen::Library); LIB.rescan(); }
     if (!g_launch_mode && C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
-    if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); game_updates_watch(); companions_watch(); logs_shrink_async(); }
+    if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); game_updates_watch(); companions_watch(); kits_watch(); logs_shrink_async(); }
     std::string why; if (!g_launch_mode && !tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
     // ---- screenshot hooks for the build machine's checks: PNL_SHOT=<file.bmp> after PNL_SHOT_FRAMES frames; PNL_DEMO=1 fills the library with sample games ----
     const char *shot = getenv("PNL_SHOT"); int shot_frames = getenv("PNL_SHOT_FRAMES") ? atoi(getenv("PNL_SHOT_FRAMES")) : 30, frame = 0;
@@ -2867,6 +2958,8 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "setup")) { g_stack.clear(); go(Screen::Setup); }
         if (sc && !strcmp(sc, "who")) { g_who_game = LIB.games[0].name; go(Screen::Who); }
         if (sc && (!strcmp(sc, "companions") || !strcmp(sc, "companion"))) { if (const char *t = getenv("PNL_DEMO_TID")) LIB.games[0].tid = t; companions_open(!strcmp(sc, "companion") ? LIB.games[0].tid : ""); }
+        if (sc && (!strcmp(sc, "kits") || !strcmp(sc, "kit"))) { if (const char *t = getenv("PNL_DEMO_TID")) LIB.games[0].tid = t; kits_open(!strcmp(sc, "kit") ? LIB.games[0].tid : ""); }
+        if (sc && !strcmp(sc, "newgame")) { if (const char *t = getenv("PNL_DEMO_TID")) LIB.games.back().tid = t; g_sel_tid = LIB.games.back().tid; go(Screen::Game); }
         if (sc && !strcmp(sc, "journal")) { LIB.games[0].pack_dir = "/"; g_sel_tid = LIB.games[0].tid; go(Screen::Journal); }
         if (sc && !strcmp(sc, "players")) go(Screen::Players);
         if (sc && !strcmp(sc, "player")) { auto v = players(); player_open(&v.back(), (int)v.size()); }
@@ -2943,7 +3036,7 @@ int main(int argc, char **argv) {
             restore_id = g_stack.size() < depth ? return_to[cur()] : 0;
             depth = g_stack.size();
         }
-        take_finished_build(); queue_tick(); report_poll(); cheats_poll(); companions_poll();
+        take_finished_build(); queue_tick(); report_poll(); cheats_poll(); companions_poll(); kits_poll();
         switch (cur()) {
         case Screen::Prepare: screen_prepare(); break;
         case Screen::Setup: screen_setup(); break;
@@ -2971,6 +3064,7 @@ int main(int argc, char **argv) {
         case Screen::Best: screen_best(); break;
         case Screen::Cheats: screen_cheats(); break;
         case Screen::Companions: screen_companions(); break;
+        case Screen::Kits: screen_kits(); break;
         case Screen::Journal: screen_journal(); break;
         }
         // A removed item falls back to the page default on the next frame.

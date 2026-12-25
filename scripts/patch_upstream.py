@@ -1541,6 +1541,20 @@ def lz5_worker(root):
                      "decode\toodle\tDRAGON QUEST XI S (legacy Unreal paks, LZ5 2.0: the worker decodes it too)\n", encoding='utf-8')
     print('patched the Oodle worker: LZ5 2.0')
 
+def no_twice(root):
+    """The host stops every game at its start when two takeovers have one name ("duplicate entry in the forced takeover list"): two of the port's diffs may bring the same one"""
+    seen = {}
+    for f in sorted((root / 'dm').rglob('*.c')):
+        if 'third_party' in f.parts or 'tests' in f.parts: continue
+        for m in re.finditer(r'^[ \t]*(PN_|HLE_)FORCE(?:_BIG)?\(\s*"([^"]+)"', f.read_text(encoding='utf-8', errors='replace'), re.M):
+            seen.setdefault((m[1], m[2]), []).append(str(f.relative_to(root)))
+    twice = [f'{k[1]}: {", ".join(v)}' for k, v in seen.items() if len(v) > 1]
+    if twice: sys.exit('[RED] a takeover is there twice, so no game would start:\n' + '\n'.join(twice))
+    print(f'takeovers: {len(seen)} names, none twice')
+
+# peanuts-run without a game (runtime/src/pnl_run.c, ci/build.sh): the takeover list as a game's start reads it, which ends the program when a name is there twice
+EDITS += [('dm/host/loader.c', 'static void *force_lookup(const char *name) {\n', '#ifdef PEANUTS_LINUX\nunsigned pnl_tables_check(void) { force_init(); return g_nforce; }\n#endif\nstatic void *force_lookup(const char *name) {\n')]
+
 def apply_diffs(root, diffs):
     import subprocess
     pd = Path(__file__).resolve().parent.parent / 'patches'
@@ -1895,6 +1909,7 @@ def main():
     runtime_shaders(root)
     lz5_worker(root)
     apply_diffs(root, DIFFS)
+    no_twice(root)
 
 if __name__ == '__main__':
     main()

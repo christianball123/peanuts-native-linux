@@ -14,6 +14,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | Eden Duo companion packages and their reader modules (usr/share/peanuts-native/companions) | github.com/igawa6/eden-duo-companions | GPL-3.0 |
 | Online rooms' co-op module (runtime/online: peer connections, encryption, resume), by davdxpx, from the branch online/rooms-client (a230ee1f) | github.com/igawa6/peanuts-native | GPL-3.0-or-later; parts MIT (runtime/online/coop/LICENSE) |
 | Build kits of five games (Moomin: Midsummer Madness, Dreadout, Woodo, Constance, The Rogue Prince of Persia) | github.com/igawa6/peanuts-kits | GPL-3.0 |
+| The list of build kits and the kits themselves, downloaded when the player asks (Settings > Build kits); none of them is in the AppImage | github.com/davdxpx/peanuts-kits | GPL-3.0 |
 | ZeroFG 1.3.0 (Smooth motion), unchanged, as Peanuts Native 0.2.3 vendors it (third_party/zerofg) | github.com/ZeroFGLabs/ZeroFG | Apache-2.0 (or GPL-2.0-or-later; used under Apache-2.0) |
 | Mbed TLS (online play: dm/peanuts/third_party/mbedtls) | github.com/Mbed-TLS/mbedtls | Apache-2.0 or GPL-2.0-or-later |
 | SDL 3 | libsdl.org | zlib |

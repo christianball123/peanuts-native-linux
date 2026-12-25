@@ -451,7 +451,7 @@ bool engine_ok() {
     // The launcher's helper is not part of the build engine's identity: a newer release brings a newer one without a rebuild of the games
     // and so are the files PNL_ENGINE_SYNC lists (fixes that need no rebuild of games already built, e.g. a game's patches for an update it gained)
     if (ok) {
-        std::vector<std::string> files = {"pnl_tool.py", "pnl_fps.py"};
+        std::vector<std::string> files = {"pnl_tool.py", "pnl_fps.py", "pnl_kits.py"};
         for (auto &l : split(read_file(P.engine_src + "/PNL_ENGINE_SYNC"), '\n')) { std::string f = trim(l); if (!f.empty() && f[0] != '#' && f.find("..") == std::string::npos) files.push_back(f); }
         for (auto &f : files) { std::string mine = read_file(P.engine_src + "/" + f, 16 << 20); if (!mine.empty() && read_file(P.engine + "/" + f, 16 << 20) != mine) write_file(P.engine + "/" + f, mine); }
     }
@@ -611,8 +611,8 @@ void refresh_build(Game &g) {
     else if (g.pack_dir.empty()) g.state = GameState::NeedsBuild;
     else {
         std::string stamp = trim(read_file(g.build_dir + "/.pnl-built"));   // "<engine version> <game version>"
-        std::string mk = code_mods_key(g.tid);
-        bool same = stamp == P.engine_version + " " + std::to_string(g.version) + (mk.empty() ? "" : " " + mk);
+        std::string mk = code_mods_key(g.tid), kit = kit_in_use(g.tid);
+        bool same = stamp == P.engine_version + " " + std::to_string(g.version) + (mk.empty() ? "" : " " + mk) + (kit.empty() ? "" : " kit:" + kit);
         g.state = same ? GameState::Ready : GameState::NeedsRebuild;
     }
     if (aw_mode(g)) {   // Asterwake's build of a Switch 1 game: its own pack (aw_dir), made from the game's .nup (the Peanuts build's, or one imported for it)
@@ -779,7 +779,11 @@ static std::string live_lib_dir(const std::string &tid) { return P.data + "/live
 std::shared_ptr<Job> build_job(const Game &g0, bool force) {
     Game g = g0;
     std::string log = P.logs + "/build-" + g.tid + "-" + now_stamp() + ".log";
-    bool experimental = (!g.cat || g.cat->provisional) && !is_file(P.engine + "/dm/games/" + g.tid + "/game.tsv") && !is_file(P.engine_src + "/dm/games/" + g.tid + "/game.tsv");   // Try it anyway: no profile yet, or an experimental one (its shader split made again while it is empty)
+    bool experimental = (!g.cat || g.cat->provisional) && !is_file(P.engine + "/dm/games/" + g.tid + "/game.tsv") && !is_file(P.engine_src + "/dm/games/" + g.tid + "/game.tsv") && kit_in_use(g.tid).empty();   // Try it anyway: no profile yet, or an experimental one (its shader split made again while it is empty)
+    if (force && !aw_mode(g)) {   // only the build kit is another one: the game's files are imported already
+        std::string st = trim(read_file(g.build_dir + "/.pnl-built")), mk = code_mods_key(g.tid); if (size_t k = st.find(" kit:"); k != std::string::npos) st.resize(k);
+        if (st == P.engine_version + " " + std::to_string(g.version) + (mk.empty() ? "" : " " + mk)) force = false;
+    }
     return start_job((experimental ? "Trying " : "Building ") + g.name, log, {
         [g, force, experimental](Job &j) {
             if (aw_mode(g)) {   // Asterwake's packer (scripts/pack_android.py, as its Linux linux-pack.sh runs it) from the game's .nup or dump folder
@@ -925,6 +929,9 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                 return 0;
             }
             if (!engine_ok()) { j.add_line("[RED] the build engine is not ready: restart Peanuts Native"); return 1; }
+            const std::string kit = kit_in_use(g.tid);
+            if (std::string kw = kit_place(g.tid); !kw.empty()) { j.add_line("[RED] " + kw); return 1; }
+            if (!kit.empty()) j.add_line("Build kit " + kit + " (peanuts-kits, downloaded)");
             mkdirs(g.build_dir);
             if (experimental) j.add_line("Experimental: Peanuts Native has no profile for this game, so one is guessed from its files on this handheld. It may not start or may not draw right: send the build log and the game's log.");
             std::vector<std::string> argv = {P.python, P.engine + "/peanuts/scripts/peanuts_build.py"};
@@ -1063,7 +1070,7 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
             std::string pack = g.build_dir + "/" + g.tid + "-work/android-pack";
             if (!is_file(pack + "/pack.tsv")) { j.add_line("[RED] the builder finished without making " + pack + "/pack.tsv"); return 1; }
             { std::string o; run_capture({"rm", "-rf", live_lib_dir(g.tid)}, {}, o); }   // the shaders made while playing: the new library is made again (an experimental profile's takes them in)
-            { std::string mk = code_mods_key(g.tid); write_file(g.build_dir + "/.pnl-built", P.engine_version + " " + std::to_string(g.version) + (mk.empty() ? "" : " " + mk) + "\n"); }
+            { std::string mk = code_mods_key(g.tid); write_file(g.build_dir + "/.pnl-built", P.engine_version + " " + std::to_string(g.version) + (mk.empty() ? "" : " " + mk) + (kit.empty() ? "" : " kit:" + kit) + "\n"); }
             // the title's icon the builder writes beside the .nup
             std::string icon = P.cache + "/icons/" + g.tid + ".png";
             if (!is_file(icon)) { std::string o; run_capture({"sh", "-c", "for f in \"$1\"/*.png; do [ -f \"$f\" ] && cp \"$f\" \"$2\" && break; done", "sh", g.build_dir, icon}, {}, o); }
@@ -1372,6 +1379,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (aw_mode(g)) return play_start_s2(g, log_path, error);
     const auto &source = g.direct_manifest.empty() ? g.nup : g.direct_manifest;
     if (g.pack_dir.empty() || source.empty()) { error = "This game is not built yet."; return -1; }
+    // a build made with a downloaded kit is played with that kit's settings, also after the build engine was copied again (kits.cpp)
+    if (std::string k = kit_in_use(g.tid); !k.empty() && (trim(read_file(g.build_dir + "/.pnl-built")) + " ").find(" kit:" + k + " ") != std::string::npos) if (std::string kw = kit_place(g.tid); !kw.empty()) fprintf(stderr, "[launcher] %s: %s\n", g.tid.c_str(), kw.c_str());
     std::string out;
     std::vector<std::string> tenv = tool_env();
     if (C.game(g.tid, "fps_patch", "0") == "1" && C.game(g.tid, "profile_fps", "1") == "1") tenv.push_back("PNL_FPS_PATCH=1");
