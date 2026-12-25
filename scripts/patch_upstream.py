@@ -1298,6 +1298,23 @@ EDITS += [
      """    if (!memcmp(h, "PFS0", 4)) { c->kind = 0; if (read_fs0(c, 0, 0, NULL)) goto fail; }\n    else if (!memcmp(h, "HFS0", 4)) { c->kind = 0; if (read_fs0(c, 0, 1, NULL)) goto fail; }\n"""),
 ]
 
+# The shader library is built with the AppImage's own Python, never the system's: ArmadaOS moved to Python 3.15, whose zstd made shader_python() take it, and the worker
+# processes (the launcher's DMSH_VK_WORKER, 3.14) were then given its sys.path: "SyntaxError: lazy import re" and no build (Age of Calamity; every game)
+EDITS += [
+    ('scripts/pack_android.py',
+     "    else: cands = ([sys.executable] if split else []) + [shutil.which('python3.14'), shutil.which('python3'), sys.executable]\n",
+     "    else: cands = [sys.executable, shutil.which('python3.14'), shutil.which('python3')]   # PNL: this one first\n"),
+    # a worker of another Python version keeps its own standard library
+    ('dm/gfx/tools/split_pool.py',
+     "path, tool, *script = pickle.load(r)\nsys.path[:] = path\n",
+     "path, tool, *script = pickle.load(r)\n"
+     "if path[:1] and isinstance(path[0], tuple) and path[0] != tuple(sys.version_info[:2]): sys.path[:] = [p for p in path[1:] if 'python3' not in p] + sys.path   # PNL\n"
+     "else: sys.path[:] = [p for p in path if not isinstance(p, tuple)]\n"),
+    ('dm/gfx/tools/split_pool.py',
+     "w.write(pickle.dumps((sys.path, tool) if argv is None else (sys.path, tool, list(argv), dict(init_globals or {}))))",
+     "path = [tuple(sys.version_info[:2]), *sys.path]; w.write(pickle.dumps((path, tool) if argv is None else (path, tool, list(argv), dict(init_globals or {}))))"),
+]
+
 # Try it anyway (the launcher's experimental build of a game Peanuts Native has no profile for): PNL_NEW_PROFILE=<profiles folder>. The profile check lets the
 # game through, and once the .nup is there pnl_tool.py new-profile writes a provisional profile into that folder (DM_GAMES_DIR), which the pack then uses.
 # A profile in DM_GAMES_DIR also counts for the check (a game tried before)
