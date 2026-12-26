@@ -74,6 +74,10 @@ public final class Droid {
 
     // ---------- called by native code ----------
     /** Starts the game process with a run's file (its environment, pack and log: pnl_droid.cpp). "" or why not */
+    /** Whether adb allowed a test's settings (setprop debug.peanuts.test 1): any app can send the launcher an intent, none can set this */
+    static boolean testing() {
+        try (java.io.InputStream i = new ProcessBuilder("/system/bin/getprop", "debug.peanuts.test").start().getInputStream()) { return i.read() == '1'; } catch (IOException e) { return false; }
+    }
     public static String startGame(String spec, String result) {
         Activity a = front; if (a == null) return "the launcher is not in front"; playing = result;
         final String[] err = {""}; final Object done = new Object(); final boolean[] ok = {false};

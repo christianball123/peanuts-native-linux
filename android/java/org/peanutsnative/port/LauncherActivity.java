@@ -13,7 +13,8 @@ public final class LauncherActivity extends SDLActivity {
     @Override protected String[] getArguments() { String a = getIntent().getStringExtra("args"); return a == null || a.isEmpty() ? new String[0] : a.split(" "); }
     @Override protected void onCreate(Bundle saved) {
         Droid.init(this); Droid.front = this; Droid.environment(this);
-        String env = getIntent().getStringExtra("env"); if (env != null) for (String l : env.split("\n")) { int k = l.indexOf('='); if (k > 0) Droid.set(l.substring(0, k), l.substring(k + 1)); }   // a test run
+        String env = getIntent().getStringExtra("env"); if (env != null && Droid.testing())   // (android/emulator_run.sh)
+            for (String l : env.split("\n")) { int k = l.indexOf('='); if (k > 0) Droid.set(l.substring(0, k), l.substring(k + 1)); }   // a test run
         super.onCreate(saved); if (mBrokenLibraries) return;
         nativeReady(Droid.class);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

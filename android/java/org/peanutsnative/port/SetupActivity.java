@@ -140,7 +140,7 @@ public final class SetupActivity extends Activity {
         // links (Python's names, SONAMEs) as "<name>\t<target>" lines: a zip has none
         File links = new File(next, "LINKS"); if (links.isFile()) for (String l : new String(java.nio.file.Files.readAllBytes(links.toPath()), "UTF-8").split("\n")) {
             String[] p = l.split("\t"); if (p.length != 2) continue; File f = new File(next, p[0]); if (!f.getCanonicalFile().getPath().startsWith(top)) continue; f.getParentFile().mkdirs(); f.delete();
-            try { android.system.Os.symlink(p[1], f.getPath()); } catch (android.system.ErrnoException ex) { throw new IOException(p[0] + ": " + ex.getMessage()); }
+            try { android.system.Os.symlink(p[1], f.getPath()); } catch (android.system.ErrnoException bad) { throw new IOException(p[0] + ": " + bad.getMessage()); }
         }
         try (OutputStream o = new FileOutputStream(new File(next, ".stamp"))) { o.write(stamp.getBytes("UTF-8")); }
         File old = new File(getFilesDir(), "app.old"); wipe(old); if (root.exists() && !root.renameTo(old)) throw new IOException("the old version is in use");

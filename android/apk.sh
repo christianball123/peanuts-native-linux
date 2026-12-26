@@ -41,7 +41,8 @@ ls "$P"/x/lib/arm64-v8a/libpn_mod_ctgp.so >/dev/null
 echo "--- resources and Java"
 "$BUILD_TOOLS/aapt2" compile --dir "$HERE/res" -o "$P/res.zip"
 "$BUILD_TOOLS/aapt2" link -o "$P/base.apk" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml" --java "$P/gen" --min-sdk-version 33 --target-sdk-version 28 --version-code "$CODE" --version-name "$VER" "$P/res.zip"
-javac --release 17 -nowarn -Xlint:-options -cp "$ANDROID_JAR" -d "$P/cls" $(find "$W/sdl/android-project/app/src/main/java" -name '*.java') "$P/gen/org/peanutsnative/port/R.java" "$HERE"/java/org/peanutsnative/port/*.java 2>&1 | grep -v "^Note" || true
+rm -rf "$P/cls"; mkdir -p "$P/cls"
+javac --release 17 -nowarn -Xlint:-options -cp "$ANDROID_JAR" -d "$P/cls" $(find "$W/sdl/android-project/app/src/main/java" -name '*.java') "$P/gen/org/peanutsnative/port/R.java" "$HERE"/java/org/peanutsnative/port/*.java > "$P/javac.log" 2>&1 || { cat "$P/javac.log"; exit 1; }
 [ -f "$P/cls/org/peanutsnative/port/Droid.class" ]
 java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 33 --lib "$ANDROID_JAR" --output "$P/dex" $(find "$P/cls" -name '*.class')
 

@@ -1,0 +1,30 @@
+"""android/emulator_run.sh: what the build engine needs of Python on the phone, tried with small things"""
+import concurrent.futures as cf, ctypes, multiprocessing as mp, os, ssl, sqlite3, subprocess, sys, traceback, urllib.request
+def sq(x): return x * x
+def try_(name, f):
+    try: print('ok  ', name, f())
+    except BaseException as e: print('FAIL', name, repr(e)); traceback.print_exc(limit=3)
+def pool(kind):
+    with mp.get_context(kind).Pool(3) as p: return sum(p.map(sq, range(100)))
+def execu():
+    with cf.ProcessPoolExecutor(3) as e: return sum(e.map(sq, range(100)))
+def inter():
+    with cf.InterpreterPoolExecutor(3) as e: return sum(e.map(abs, range(-9, 1)))
+def translator():
+    T = os.environ['APPDIR'] + '/usr/share/peanuts-native'; out = []
+    for r, d, f in os.walk(T):
+        if 'vk_android_build.py' in f:
+            code = f"import os,sys; os.chdir({r!r}); sys.path.insert(0,'.'); src=''.join(open('vk_android_build.py')).split(\"\\nif __name__ != '__main__'\")[0]; g={{'__name__':'m','__file__':os.path.abspath('vk_android_build.py')}}; exec(compile(src,'v','exec'),g); " + \
+                "x=g['XlateLib']('libdmsh_xlate.so') if 'cherry' in os.getcwd() else None; print(g['check_translator'](x) if x else g['check_translator']())"
+            q = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env={**os.environ, 'XLATE': 'libdmsh_xlate.so' if 'cherry' in r else os.environ['APPDIR'] + '/usr/bin/dotnet', 'WORK': os.environ['TMPDIR']}); out.append((r[len(T):], q.returncode, (q.stdout + q.stderr)[-500:]))
+    return out
+if __name__ == '__main__':
+    print(sys.version, sys.platform, os.cpu_count(), os.uname().machine)
+    for k in ('fork', 'spawn'): try_('Pool ' + k, lambda: pool(k))
+    try_('ProcessPoolExecutor', execu); try_('InterpreterPoolExecutor', inter); try_('sqlite', lambda: sqlite3.connect(':memory:').execute('select sqlite_version()').fetchone())
+    try_('https', lambda: urllib.request.urlopen('https://api.github.com/zen', timeout=20).status)
+    for l in ('libdmsh_xlate.so', 'libSPIRV-Tools-shared.so', 'libdmsh_spvn.so', 'libdmsh_rwspin.so', 'libcra.so', 'libunoodle.so', 'librewrite_scan.so'): try_(l, lambda: bool(ctypes.CDLL(l)))
+    for p in ('PIL', 'numpy', 'zstandard', 'capstone', 'lz4', 'Crypto', 'fontTools'): 
+        try: __import__(p); print('has ', p)
+        except ImportError: print('no  ', p)
+    try_('translator', translator)
