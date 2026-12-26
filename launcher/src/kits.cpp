@@ -79,10 +79,10 @@ std::string kit_drop(const std::string &tid) {
     if (kit_builtin(tid).empty()) { std::lock_guard<std::mutex> l(CAT.mu); auto it = CAT.by_tid.find(tid); if (it != CAT.by_tid.end()) it->second.provisional = true; }
     return kit_place(tid);
 }
-std::string kit_share(const Game &g, std::string &why, int &shaders) {
-    std::string out = home() + "/Downloads/kit-" + g.tid + "-" + now_stamp() + ".zip", o; shaders = 0;
+std::string kit_share(const Game &g, std::string &why, int &shaders, int &in_play) {
+    std::string out = home() + "/Downloads/kit-" + g.tid + "-" + now_stamp() + ".zip", o; shaders = in_play = 0;
     int rc = run_capture({P.python, P.engine + "/pnl_kits.py", "share", g.tid, provisional_dir() + "/" + g.tid, g.pack_dir.empty() ? "-" : g.pack_dir, out}, tool_env(), o);
-    for (auto &l : split(o, '\n')) { if (l.rfind("shaders=", 0) == 0) shaders = atoi(l.c_str() + 8); if (l.rfind("error: ", 0) == 0) why = trim(l.substr(7)); }
+    for (auto &l : split(o, '\n')) { if (l.rfind("shaders=", 0) == 0) shaders = atoi(l.c_str() + 8); if (l.rfind("in_play=", 0) == 0) in_play = atoi(l.c_str() + 8); if (l.rfind("error: ", 0) == 0) why = trim(l.substr(7)); }
     if (rc == 0 && is_file(out)) return out;
     if (why.empty()) why = trim(o).substr(0, 300); return "";
 }

@@ -98,7 +98,7 @@ and *Keep for good* holds on to one. Going back to one backs up the save you hav
 
 **Build kits:** Settings → *Build kits* shows newer setups for your games, and games this version does not have yet, from the [peanuts-kits](https://github.com/davdxpx/peanuts-kits) project's signed list, and gets them without a new AppImage. A kit is used from the game's next build; *Use the built-in one* goes back. Kits that need a newer engine are marked.
 
-**Make a kit to share:** on the page of a game built with *Try it anyway*: its settings and shader list as one small file in Downloads, for a friend who has the same game on Peanuts Native for Android (0.2.3 or newer). No part of the game is in it. The Android app asks before it uses a kit that is not signed, and fixes this port makes while a game runs are not part of it.
+**Make a kit to share:** on the page of a game built with *Try it anyway*: its settings and shader list as one small file in Downloads, for a friend who has the same game on Peanuts Native for Android (0.2.3 or newer). No part of the game is in it. The Android app asks before it uses a kit that is not signed, and fixes this port makes while a game runs are not part of it. When some of the game's shaders are in none of its files, a `.txt` beside the kit has the steps that let your friend's own app save them while they play; send both.
 
 **DRAGON BALL XENOVERSE 2** has a companion of this port's own (`companions/Xenoverse2`): your fighters with their skill sets, live health, ki and stamina in a
 fight, every Parallel Quest with its opponents, rewards and your rank, the roster, your masters and your items. Names and portraits are read from your own game files and the

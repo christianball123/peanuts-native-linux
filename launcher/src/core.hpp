@@ -260,7 +260,7 @@ std::string kit_drop(const std::string &tid);                      // back to th
 std::vector<KitVersion> kits_new_games();
 bool kits_catalog();                                               // (the UI thread's) false: the library is being read, ask again
 bool kit_shareable(const Game &g);                                 // a game with a profile made on this handheld, built
-std::string kit_share(const Game &g, std::string &why, int &shaders);   // that profile as a kit file in Downloads: its path, or "" with why (a thread's)
+std::string kit_share(const Game &g, std::string &why, int &shaders, int &in_play);   // that profile as a kit file in Downloads: its path, or "" with why (a thread's); in_play: shaders the friend's app must save itself (then the steps are beside the kit, .txt)
 // A .dsmod.zip from the Eden Duo companions releases: checked and unpacked into <data>/companions/<its title id>. Returns the title id, or "" with why
 // saves: from and to Eden (and yuzu, citron, sudachi, suyu, torzu), as a .zip, and the backups made before each import (builder/pnl_tool.py save-*)
 struct EmuSave { std::string kind, path, emu; long long mtime = 0; };   // kind: main or device

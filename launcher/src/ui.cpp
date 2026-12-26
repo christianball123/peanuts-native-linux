@@ -560,8 +560,8 @@ static void companions_open(const std::string &tid);   // (below)
 static void kits_open(const std::string &tid);
 static void mods_open(const Game &g);
 static std::string mods_nup(const Game &g);   // ui_mods.inc
-static std::atomic<int> g_kshare{0}; static std::string g_kshare_out, g_kshare_why; static int g_kshare_n = 0;   // 1: making it, 2: done
-static void kit_share_start(const Game &g) { if (g_kshare) return; g_kshare = 1; std::thread([g] { g_kshare_why.clear(); g_kshare_out = kit_share(g, g_kshare_why, g_kshare_n); g_kshare = 2; }).detach(); }
+static std::atomic<int> g_kshare{0}; static std::string g_kshare_out, g_kshare_why; static int g_kshare_n = 0, g_kshare_play = 0;   // 1: making it, 2: done
+static void kit_share_start(const Game &g) { if (g_kshare) return; g_kshare = 1; std::thread([g] { g_kshare_why.clear(); g_kshare_out = kit_share(g, g_kshare_why, g_kshare_n, g_kshare_play); g_kshare = 2; }).detach(); }
 static bool g_jo_read = true;   // screen_journal reads its files again
 // ---------- updates ----------
 static std::atomic<int> g_upd_state{0};   // 0 not checked, 1 checking, 2 a newer one, 3 up to date, 4 could not check
@@ -2764,7 +2764,8 @@ static void kits_poll() {
         g_kshare = 0;
         if (g_kshare_out.empty()) message("The kit was not made", g_kshare_why);
         else { g_snd = Snd::Done; message("Your kit is ready", basename_of(g_kshare_out) + " is in your Downloads folder, with the names of " + std::to_string(g_kshare_n) + " shaders and the game's settings. No part of the game is in it: your friend needs their own copy.\n\nOn Android (Peanuts Native 0.2.3 or newer) they open the file with Peanuts Native, say yes to changing the old file and to using a kit that is not signed, then build the game. "
-            "Fixes this app makes while a game runs are not part of a kit, so it can play differently there."); }
+            + (g_kshare_play ? "\n\n" + std::to_string(g_kshare_play) + " more shaders are in none of the game's files: their app has to save those while they play and build again, or parts of the picture stay black. The steps are in the .txt file beside the kit, so send both files."
+                : std::string("Fixes this app makes while a game runs are not part of a kit, so it can play differently there."))); }
     }
     if (g_kic == 2) { g_kic = 0; g_ki_read = true; g_focus_first |= cur() == Screen::Kits; } if (g_kic == 3 && !g_message_open) { g_kic = 0; message("The list of build kits could not be read", g_kic_why); }
     if (g_kig.state != 2 || g_message_open || !kits_catalog()) return;

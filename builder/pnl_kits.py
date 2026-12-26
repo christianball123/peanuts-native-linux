@@ -219,9 +219,34 @@ CODE_KEYS = set('fps_decouple variant variant_romfs fpslocker_plan fps_plan fps_
 SHARED = re.compile(r'(shader_map|shader_facts|shader_facts_manual|shader_pairs|shader_files|shader_optional|pso_pairs|pso_manifest|bf_want|geo_mesh|dual_want|vk_delta)\.tsv')
 
 
+# What a friend does on Android when some of the game's shaders are in none of its files (written beside the kit). Rebuild is not named: in Peanuts Native 0.2.3 it looks for a
+# downloaded kit when the game's only kit is an opened one and stops; with the game's data removed the build starts from nothing and reads the saved shaders
+HOW = '''How to use {kit}
+({name}, on Peanuts Native for Android 0.2.3 or newer)
+
+{n} of this game's shaders are in none of its files: the game puts them together while it runs. Your own
+app saves them as you play, and the next build adds them. Until then parts of the picture stay black.
+
+Once:
+1. Open the kit with Peanuts Native. Say yes to changing the old file and to using a kit that is not signed.
+2. Game settings > Advanced > Extra environment. Add this line exactly, then Save:
+
+DM_NVN_SHDUMP=/storage/emulated/0/Android/data/dev.nxnative.android.peanuts/files/nvn_shdump
+
+Then, each time something is black or missing:
+3. Play for a few minutes, through the parts that look wrong. Black is fine: that is when they are saved.
+4. Close the game. Settings > Storage > Remove {name} data. Your saves stay.
+5. Build the game again. If it says shaders are missing, choose Try anyway.
+
+Two or three rounds should cover most of the game. Keep the line from step 2.
+'''
+
+
 def kit_share(tid, prof, pack, out):
     """A game's own profile (Try it anyway) as a build kit file for another player: Peanuts Native on Android changes this older form of a kit into its own when it is opened there
-    (OldKit, crates/android-pack-jni/src/oldkit.rs). Settings and lists of shader names only: no game file, no code, none of the shaders saved in play (those are the game's)"""
+    (OldKit, crates/android-pack-jni/src/oldkit.rs). Settings and lists of shader names only: no game file and no code. The shaders saved in play are the game's, so only their names
+    go along: the Android app builds a shader only when the kit's list names it, and reads the ones it saved itself (DM_NVN_SHDUMP=<its files>/nvn_shdump, which PackService gives the split).
+    Without the names nothing the friend saves could ever be built, and those parts stay black (Xenoverse 2: about 640 vertex shaders, 87 % of the draws)"""
     tid, prof, out = tid.upper(), Path(prof), Path(out)
     if not (prof / 'game.tsv').is_file(): raise ValueError('this game has no profile of its own')
     lines = [l.rstrip() for l in (prof / 'game.tsv').read_text(encoding='utf-8').splitlines()]; rows = [l.split('\t') for l in lines if l.strip() and l[:1] != '#']
@@ -239,19 +264,22 @@ def kit_share(tid, prof, pack, out):
         if f.is_file() and SHARED.fullmatch(f.name): tabs[f.name] = f.read_text(encoding='utf-8', errors='replace').splitlines(True)
     m = [c for c in (l.rstrip('\n').split('\t') for l in tabs.get('shader_map.tsv', []) if l[:1] != '#') if len(c) > 4 and c[0].endswith('.bin')]
     here = {c[3] for c in m if c[4].startswith('/nvn_shdump')}; here -= {c[3] for c in m if not c[4].startswith('/nvn_shdump')}
-    total = len({c[3] for c in m} - here)
+    total = len({c[3] for c in m} - here)   # what the friend's own game files hold; here: what their app has to save in play
     if not total: raise ValueError('its shader list is not made yet: build the game first')
     files = {}
-    for n, ls in tabs.items(): files[n] = ''.join(l for l in ls if l[:1] == '#' or not ('/nvn_shdump' in l or here and here & set(re.split(r'[\s,;:=]+', l))))
+    for n, ls in tabs.items(): files[n] = ''.join(ls)
     files['game.tsv'] = '# Made on Peanuts Native for Linux from a profile guessed from the game\'s files, not checked by the project\n' + ''.join('\t'.join(r) + '\n' for r in keep)
     for n, t in files.items():
         if re.search(r'/(home|media|mnt|run)/', t): raise ValueError(f'{n} names a folder of this handheld')   # nothing of the player's goes along
     name = one_line(next((r[1] for r in keep if r[0] == 'name' and len(r) > 1), tid))
-    head = f'format\t1\ntitle_id\t{tid}\nversion\t1.0.0\nname\t{name}\nsource\tPeanuts Native for Linux\n'
+    t = time.gmtime(); ver = f'1.{time.strftime("%Y%m%d", t)}.{int(time.strftime("%H%M%S", t))}'   # each kit is newer than the one before: the app asks for a build when a kit's version changed
+    head = f'format\t1\ntitle_id\t{tid}\nversion\t{ver}\nname\t{name}\nsource\tPeanuts Native for Linux\n'
     out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_name(out.name + '.new')
     with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:
         for n, t in [('kit.tsv', head)] + [(f'dm/games/{tid}/{n}', t) for n, t in sorted(files.items())]: z.writestr(zipfile.ZipInfo(n, (2026, 1, 1, 0, 0, 0)), t.encode('utf-8'), zipfile.ZIP_DEFLATED)
-    os.replace(tmp, out); print(f'shared={out}\nshaders={total}\nleft={len(here)}\nsettings_left={",".join(left)}')
+    os.replace(tmp, out); how = out.with_suffix('.txt'); how.unlink(missing_ok=True)
+    if here: how.write_text(HOW.format(name=name, kit=out.name, n=len(here)), encoding='utf-8')
+    print(f'shared={out}\nshaders={total}\nin_play={len(here)}\nsettings_left={",".join(left)}')
 
 
 def main(a):
