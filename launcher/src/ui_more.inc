@@ -185,6 +185,13 @@ static void low_stop() {
     g_low.seq = 0; g_low.ready = 0; g_low.key.clear(); g_low.next = 0;
 }
 static bool low_start() {
+    #ifdef __ANDROID__
+    static bool once = false; if (!once) { once = true; for (auto *n = opendir(P.cache.c_str()); n;) { while (auto *e = readdir(n)) if (!strncmp(e->d_name, "peanuts-native-bottom-", 22)) unlink((P.cache + "/" + e->d_name).c_str()); closedir(n); break; } }
+    g_low.path = P.cache + "/peanuts-native-bottom-" + std::to_string(getpid()); int fd = open(g_low.path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); if (fd < 0) { g_low.off = true; return false; }
+    void *m = ftruncate(fd, (off_t)PNB_MAP_BYTES) == 0 ? mmap(nullptr, PNB_MAP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED; close(fd); if (m == MAP_FAILED) { unlink(g_low.path.c_str()); g_low.off = true; return false; }
+    g_low.map = m; auto *h = (pnb_header *)m; h->magic = PNB_MAGIC; h->version = PNB_VERSION; h->host_pid = (uint32_t)getpid(); g_low.tries++; mkdirs(P.logs); unlink((P.logs + "/launcher-bottom.log").c_str()); g_low.pid = -1; g_low.at = ImGui::GetTime();
+    const int r = droid::start_bottom(g_low.path, "", P.logs + "/launcher-bottom.log"); if (r) { low_stop(); if (r == 3) g_low.off = true; else g_low.next = ImGui::GetTime() + 4; return false; } return true;
+    #else
     static const char *run = "/usr/bin/armada-run-bottom"; const std::string exe = P.bin + "/peanuts-bottom"; const char *test = getenv("PNL_LOW_TEST"); if ((!test && access(run, X_OK)) || access(exe.c_str(), X_OK)) { g_low.off = true; return false; }
     std::string dir = access("/dev/shm", W_OK) == 0 ? "/dev/shm" : getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp"; g_low.path = dir + "/peanuts-native-bottom-" + std::to_string(getpid()); int fd = open(g_low.path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); if (fd < 0) { g_low.off = true; return false; }
     void *m = ftruncate(fd, (off_t)PNB_MAP_BYTES) == 0 ? mmap(nullptr, PNB_MAP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED; close(fd); if (m == MAP_FAILED) { unlink(g_low.path.c_str()); g_low.off = true; return false; }
@@ -193,6 +200,7 @@ static bool low_start() {
         setsid(); int l = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644); if (l >= 0) { dup2(l, 1); dup2(l, 2); if (l > 2) close(l); } unsetenv("LD_PRELOAD"); setenv("PNL_BOTTOM_VIDEO", video.c_str(), 1);
         if (!test) { setenv("PNL_BOTTOM_ARMADA", "1", 1); execl(run, run, "--", exe.c_str(), g_low.path.c_str(), (char *)nullptr); } else execl(exe.c_str(), exe.c_str(), g_low.path.c_str(), (char *)nullptr); _exit(127); }
     if (g_low.pid < 0) { low_stop(); g_low.off = true; return false; } return true;
+    #endif
 }
 static void low_shot_want(const std::string &p) {   // the picture is read on a thread: a full one takes a tenth of a second
     std::lock_guard<std::mutex> l(g_low_shot.mu); g_low_shot.want = p; if (g_low_shot.busy || g_low_shot.have == p || p.empty()) return; g_low_shot.busy = true;

@@ -26,6 +26,17 @@
 #include <unistd.h>
 
 #include "pnl_bottom.h"
+#ifdef __ANDROID__   // an activity on the second display (android/java BottomActivity)
+#include <SDL3/SDL_main.h>
+#undef main
+#include <jni.h>
+static void leave(int code) {
+    JNIEnv *e = (JNIEnv *)SDL_GetAndroidJNIEnv(); jobject a = (jobject)SDL_GetAndroidActivity();
+    if (e && a) { jclass c = (*e)->GetObjectClass(e, a); jmethodID m = (*e)->GetStaticMethodID(e, c, "over", "()V"); if (m) (*e)->CallStaticVoidMethod(e, c, m); if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e); usleep(300000); }
+    _exit(code);
+}
+#define main bottom_main
+#endif
 
 #define LOG(...) do { fprintf(stderr, "peanuts-bottom: " __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
 
@@ -191,6 +202,9 @@ static int env_int(const char *k, int def) {
 }
 
 static SDL_DisplayID pick_display(int armada) {
+#ifdef __ANDROID__
+    (void)armada; return SDL_GetPrimaryDisplay();   // the activity is on the second display already
+#endif
     int n = 0;
     SDL_DisplayID *ids = SDL_GetDisplays(&n);
     SDL_DisplayID pick = 0;
@@ -264,7 +278,9 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_APP_NAME, "Peanuts Native Companion");
     SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
+#ifndef __ANDROID__
     alarm(8);   // a connection to the bottom screen that hangs (14 s, then a crash: log edddc0d4): ended, and peanuts-run starts the window again
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { LOG("SDL_Init: %s", SDL_GetError()); return 1; }
     if (!armada && !strcmp(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "", "x11")) load_x11();
     { int nt = 0; SDL_TouchID *td = SDL_GetTouchDevices(&nt);   // for the log: whether this connection sees a touchscreen at all
@@ -435,3 +451,6 @@ int main(int argc, char **argv) {
     munmap(map, PNB_MAP_BYTES);
     return 0;
 }
+#ifdef __ANDROID__
+int SDL_main(int argc, char **argv) { SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0"); leave(bottom_main(argc, argv)); return 0; }
+#endif

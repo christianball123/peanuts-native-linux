@@ -1,0 +1,27 @@
+package org.peanutsnative.port;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.WindowManager;
+
+import org.libsdl.app.SDLActivity;
+
+/** The launcher (launcher/src): the Linux port's own program in an SDL window */
+public final class LauncherActivity extends SDLActivity {
+    @Override protected String[] getLibraries() { return new String[] {"SDL3", "pnl_launcher"}; }
+    @Override protected String getMainFunction() { return "SDL_main"; }
+    @Override protected String[] getArguments() { String a = getIntent().getStringExtra("args"); return a == null || a.isEmpty() ? new String[0] : a.split(" "); }
+    @Override protected void onCreate(Bundle saved) {
+        Droid.init(this); Droid.front = this; Droid.environment(this);
+        String env = getIntent().getStringExtra("env"); if (env != null) for (String l : env.split("\n")) { int k = l.indexOf('='); if (k > 0) Droid.set(l.substring(0, k), l.substring(k + 1)); }   // a test run
+        super.onCreate(saved); if (mBrokenLibraries) return;
+        nativeReady(Droid.class);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        link(getIntent());
+    }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); link(i); }
+    @Override protected void onResume() { super.onResume(); Droid.front = this; Droid.gameFront(this); }
+    static native void nativeReady(Class<?> droid);
+    @Override public void setOrientationBis(int w, int h, boolean resizable, String hint) { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); }
+    private void link(Intent i) { if (i != null && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) onNativeDropFile(i.getData().toString()); }
+}

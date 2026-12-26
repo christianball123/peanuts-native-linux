@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Peanuts Native (the Linux port) as an Android app. targetSdkVersion 28: the app starts its own tools (Python, the importer, the translator) from its data folder,
+     which Android allows to apps up to that level; it is installed by hand, not from a store. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.peanutsnative.port">
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="false" />
+
+    <application android:label="Peanuts Native" android:icon="@mipmap/icon" android:extractNativeLibs="true" android:allowNativeHeapPointerTagging="false"
+        android:largeHeap="true" android:hardwareAccelerated="true" android:appCategory="game" android:isGame="true" android:allowBackup="false"
+        android:requestLegacyExternalStorage="true" android:usesCleartextTraffic="true" android:theme="@style/App" android:resizeableActivity="true">
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
+        <activity android:name=".SetupActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".LauncherActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale|colorMode">
+            <!-- Rustendo's sign-in page comes back here -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="peanutsnative" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".GameActivity" android:exported="false" android:process=":game" android:launchMode="singleTask" android:taskAffinity="org.peanutsnative.port.game" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale|colorMode" />
+        <activity android:name=".BottomActivity" android:exported="false" android:process=":bottom" android:launchMode="singleInstance" android:taskAffinity="org.peanutsnative.port.bottom"
+            android:excludeFromRecents="true" android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale|colorMode" />
+        <service android:name=".HoldService" android:exported="false" />
+        <service android:name=".GameHold" android:exported="false" android:process=":game" />
+        <receiver android:name=".InstallResult" android:exported="false" />
+    </application>
+</manifest>

@@ -5,6 +5,7 @@
 //    dm/peanuts/net (scripts/patch_upstream.py).
 // Rustendo's guide for apps like this one: https://rustendo.network/docs/recomp
 #include "core.hpp"
+#include "droid.hpp"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -313,6 +314,9 @@ static void sign_say(int s, const std::string &t) { std::lock_guard<std::mutex> 
 void rustendo_sign_cancel() { g_sign_stop = true; }
 void rustendo_sign_paste(const std::string &address) { std::lock_guard<std::mutex> l(g_mu); g_sign_paste = trim(address); }   // the address the browser ended on, when it could not reach this device
 static void open_browser(const std::string &url) {   // Game Mode has no desktop browser: Steam's own opens the page there
+#ifdef __ANDROID__
+    droid::open_url(url); return;
+#endif
     std::string o;
     if (const char *t = getenv("PNL_RUSTENDO_BROWSER")) run_capture({t, url}, {}, o);   // the tests'
     else if (!(steam_game_mode() && run_capture({"timeout", "15", "steam", "steam://openurl/" + url}, {}, o) == 0)) run_capture({"timeout", "15", "xdg-open", url}, {}, o);

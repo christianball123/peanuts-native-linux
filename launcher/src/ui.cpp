@@ -1,5 +1,6 @@
 // Peanuts Native for Linux — the launcher: setup, the library, builds and play, made for the AYN Thor's top screen and its controller (touch and mouse work too).
 #include "core.hpp"
+#include "droid.hpp"
 #include <set>
 #include "extras.hpp"
 #include "mii_render.hpp"
@@ -9,6 +10,9 @@
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
 #include <SDL3/SDL.h>
+#ifdef __ANDROID__
+#include <SDL3/SDL_main.h>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -620,12 +624,13 @@ static void update_start() {
     g_job = update_job(u); g_job_tid.clear();
     std::string ver = u.version;
     g_steam_run = [ver] { confirm("Updated to " + ver, "Peanuts Native " + ver + " is installed. Restart now to use it? Your games, settings and Steam shortcuts stay as they are.", "Restart now", [] { restart_self(); }); };
+    if (kAndroid) g_steam_run = [] { message("Android installs it now", "Say yes when Android asks. Then open Peanuts Native again. Your games, saves and settings stay as they are.\n\nNothing asked? Allow Peanuts Native to install apps on the page that opened, then choose Update now again."); };
     go(Screen::Build); g_focus_first = true;
 }
 static void update_offer() {
     UpdateInfo u; { std::lock_guard<std::mutex> l(g_upd_mu); u = g_upd; }
     std::string notes = u.notes.size() > 700 ? u.notes.substr(0, 700) + "…" : u.notes;
-    confirm("Update available: " + u.version, "You have " + P.version + ". " + (notes.empty() ? std::string("") : "What's new:\n" + notes + "\n\n") + "The update downloads the new AppImage and puts it in place of this one.",
+    confirm("Update available: " + u.version, "You have " + P.version + ". " + (notes.empty() ? std::string("") : "What's new:\n" + notes + "\n\n") + "The update downloads the new " + (kAndroid ? "app, and Android asks you to install it. Your games and saves stay." : "AppImage and puts it in place of this one."),
             "Update now", [] { update_start(); });
 }
 
@@ -696,7 +701,7 @@ static void request_quit() {
         message("Build in progress", "Finish or cancel the current job before quitting.");
         return;
     }
-    confirm("Quit Peanuts Native?", "Return to Steam.", "Quit", [] {
+    confirm("Quit Peanuts Native?", kAndroid ? "Back to the home screen." : "Return to Steam.", "Quit", [] {
         SDL_Event e{}; e.type = SDL_EVENT_QUIT; SDL_PushEvent(&e);
     });
 }
@@ -1037,7 +1042,7 @@ static void screen_game() {
         else if (g.state == GameState::Ready) {
             if (big_button("Play", bw, true)) start_play(g);
             focus_here();
-            if (big_button(steam_has(g) ? "Update Steam shortcut" : "Add to Steam", bw)) add_to_steam({g});
+            if (!kAndroid && big_button(steam_has(g) ? "Update Steam shortcut" : "Add to Steam", bw)) add_to_steam({g});
             if (big_button("Game settings", bw)) { go(Screen::GameSettings); g_focus_first = true; }
             if (big_button("Build again", bw)) check_open(g, false);
             { std::string q = C.get("quit_combo", "1");
@@ -1188,6 +1193,17 @@ static void screen_log() {
 }
 
 // ---------- Browser ----------
+#ifdef __ANDROID__
+static std::vector<std::pair<std::string, std::string>> storage_places() { std::vector<std::pair<std::string, std::string>> v; for (auto &r : droid::storage()) v.push_back({v.empty() ? "Internal storage" : v.size() == 1 ? "SD card" : "SD card " + std::to_string(v.size()), r}); return v; }
+#else
+static std::vector<std::pair<std::string, std::string>> storage_places() { return {}; }
+#endif
+static void build_hold() {   // Android: a notification while a build or a download runs, so it goes on with the screen off or another app in front
+#ifdef __ANDROID__
+    static std::string said; std::string t = g_play_pid > 0 ? "?" : (g_job && g_job->running) ? g_job->title : g_queue_on ? "Building games" : ""; if (t == "?") { said.clear(); return; } if (t == said) return;
+    said = t; droid::hold(t);
+#endif
+}
 static void screen_browser() {
     topbar(B.title.c_str());
     ImVec2 ds = ImGui::GetIO().DisplaySize; float m = px(56), w = ds.x - 2 * m;
@@ -1196,12 +1212,12 @@ static void screen_browser() {
     // places
     std::vector<std::pair<std::string, std::string>> places = {{"Home", home()}};
     const char *user = getenv("USER");
-    for (std::string base : {std::string("/run/media/") + (user ? user : ""), std::string("/run/media"), std::string("/media/") + (user ? user : ""), std::string("/mnt")}) {
+    if (kAndroid) places = storage_places(); else for (std::string base : {std::string("/run/media/") + (user ? user : ""), std::string("/run/media"), std::string("/media/") + (user ? user : ""), std::string("/mnt")}) {
         DIR *d = opendir(base.c_str()); if (!d) continue;
         while (auto *e = readdir(d)) { if (e->d_name[0] == '.') continue; std::string p = base + "/" + e->d_name; if (is_dir(p) && base != "/run/media") places.push_back({e->d_name, p}); }
         closedir(d);
     }
-    for (auto &n : {"Downloads", "Emulation", "Games", "ROMs"}) if (is_dir(home() + "/" + n)) places.push_back({n, home() + "/" + n});
+    for (auto &n : {kAndroid ? "Download" : "Downloads", "Emulation", "Games", "ROMs"}) if (is_dir(home() + "/" + n)) places.push_back({n, home() + "/" + n});
     ImGui::SetCursorPosX(m);
     for (size_t i = 0; i < places.size() && i < 8; i++) { if (i) ImGui::SameLine(); ImGui::PushFont(F_REG, px(22)); if (ImGui::Button(places[i].first.c_str())) B.cwd = places[i].second; ImGui::PopFont(); }
     // entries
@@ -1392,40 +1408,40 @@ static void screen_settings() {
     { std::string v = C.get("quit_combo", "1");
       if (choice_row("Quit a game", "Hold these buttons for 1.5 seconds while playing to close the game", {{"1", "Select + Start"}, {"2", "L + R + Select + Start"}, {"3", "L3 + R3"}, {"0", "Off"}}, v, w)) C.set("quit_combo", v); }
     { std::string v = power_of("");
-      if (choice_row("Power", clocks_helper_installed() ? POWER_TEXT : "Full power needs a one-time setup with your password (below). Battery saver: 30 fps where the game can", {{"full", "Full power"}, {"balanced", "Balanced"}, {"saver", "Battery saver"}}, v, w)) power_set("", v); }
-    if (toggle_row("Keep graphics memory in place", gpu_memory_helper_installed() ? "While a game runs its graphics are not moved out to swap, which may break models and textures in long sessions. For every game" : "May stop models and textures breaking in long sessions, in every game. Needs a one-time setup with your password (below)",
+      if (choice_row("Power", kAndroid ? "Full power: as the Thor's own performance setting allows. Battery saver: 30 fps where the game can" : clocks_helper_installed() ? POWER_TEXT : "Full power needs a one-time setup with your password (below). Battery saver: 30 fps where the game can", {{"full", "Full power"}, {"balanced", "Balanced"}, {"saver", "Battery saver"}}, v, w)) power_set("", v); }
+    if (!kAndroid && toggle_row("Keep graphics memory in place", gpu_memory_helper_installed() ? "While a game runs its graphics are not moved out to swap, which may break models and textures in long sessions. For every game" : "May stop models and textures breaking in long sessions, in every game. Needs a one-time setup with your password (below)",
                    C.get("gpu_keep", "1") == "1", w)) C.set("gpu_keep", C.get("gpu_keep", "1") == "1" ? "0" : "1");
-    if (!clocks_helper_installed() || !gpu_memory_helper_installed()) link_row(clocks_helper_installed() ? "Set up graphics memory" : "Set up max clocks and graphics memory", "Installs small helpers so no password is asked each time", w, [] {
+    if (!kAndroid) if (!clocks_helper_installed() || !gpu_memory_helper_installed()) link_row(clocks_helper_installed() ? "Set up graphics memory" : "Set up max clocks and graphics memory", "Installs small helpers so no password is asked each time", w, [] {
         std::string inst = clocks_installer_path(); std::string out; const char *user = getenv("USER");
         int rc = run_capture({"pkexec", "env", std::string("PN_USER=") + (user ? user : ""), "sh", inst}, {}, out);
         helpers_ask_again(); if (rc == 0 && clocks_helper_installed() && gpu_memory_helper_installed()) message("All set up", "While a game runs, the CPU and GPU run at full speed and its graphics memory stays in place. Each has its own switch here.");
         else message("Set it up in a terminal", "Open a terminal (Konsole) in Desktop Mode and run:\n\n    sudo sh " + inst + "\n\nThen come back here." + (out.empty() ? "" : "\n\n" + trim(out))); });
-    if (toggle_row("Free memory for the game", "When memory runs low while you play, closes the web browser, Discord, Spotify, the performance overlay and a running build, so the game can go on", C.get("mem_rescue", "1") == "1", w))
+    if (toggle_row("Free memory for the game", kAndroid ? "When memory runs low while you play, a running build is stopped so the game can go on" : "When memory runs low while you play, closes the web browser, Discord, Spotify, the performance overlay and a running build, so the game can go on", C.get("mem_rescue", "1") == "1", w))
         C.set("mem_rescue", C.get("mem_rescue", "1") == "1" ? "0" : "1");
     if (toggle_row("Motion controls", "The controller's gyro, and the Thor's own motion sensor, for games that use it", C.on("gyro", true), w)) C.set("gyro", C.on("gyro", true) ? "0" : "1");
     if (toggle_row("Rumble", nullptr, C.on("rumble", true), w)) C.set("rumble", C.on("rumble", true) ? "0" : "1");
     if (toggle_row("Background shader builds", "Smoother start; a few effects may pop in late the first time", C.on("pso_async", true), w)) C.set("pso_async", C.on("pso_async", true) ? "0" : "1");
-    { std::vector<std::pair<std::string, std::string>> o = {{"system", "ArmadaOS's"}};
+    { std::vector<std::pair<std::string, std::string>> o = {{"system", kAndroid ? "The Thor's own" : "ArmadaOS's"}};
       for (const char *d : {"stable", "newest"}) { std::string ver = trim(read_file(P.share + "/turnip/" + d + "/VERSION")); if (!ver.empty()) o.push_back({d, std::string(d[0] == 's' ? "Stable " : "Newest ") + ver}); }
       std::string v = C.get("gpu_driver", "system");
       if (o.size() > 1 && choice_row("Graphics driver", "The Turnip GPU driver games use. Try another if models stretch or the picture flickers: Stable is Mesa's newest release, Newest its development version", o, v, w)) C.set("gpu_driver", v); }
     { std::string v = C.get("display", "0");
       if (choice_row("Screen", "Which display games open on (the Thor's top screen is the first)", {{"0", "First"}, {"1", "Second"}}, v, w)) C.set("display", v); }
-    if (toggle_row("Play in a window", "For Desktop Mode; F11 switches while playing", C.on("windowed", false), w)) C.set("windowed", C.on("windowed", false) ? "0" : "1");
+    if (!kAndroid && toggle_row("Play in a window", "For Desktop Mode; F11 switches while playing", C.on("windowed", false), w)) C.set("windowed", C.on("windowed", false) ? "0" : "1");
     { std::string v = C.get("crt", "0");
       if (choice_row("CRT filter", "How every game's picture is drawn: as an old TV, a handheld's dots or an LCD's stripes (each game can pick its own)", {{"0", "Off"}, {"1", "Scanlines"}, {"2", "CRT"}, {"3", "Curved CRT"}, {"4", "Dot matrix"}, {"5", "LCD3x"}}, v, w)) C.set("crt", v); }
     if (toggle_row("Bottom screen stats", "Games without a companion show frame rate, GPU, CPU, temperature, power and RAM on the bottom screen", C.on("bottom_stats", true), w)) C.set("bottom_stats", C.on("bottom_stats", true) ? "0" : "1");
     if (toggle_row("CRT filter on the bottom screen too", "The companion's page gets the game's CRT look as well", C.on("crt_bottom", false), w)) C.set("crt_bottom", C.on("crt_bottom", false) ? "0" : "1");
     { std::string v = C.get("bottom_video", "wayland");
-      if (choice_row("Bottom screen window", "How the companion's window joins ArmadaOS's bottom screen. Wayland: the way ArmadaOS's own apps join it (touch works). X11: the old way", {{"x11", "X11"}, {"wayland", "Wayland"}}, v, w)) C.set("bottom_video", v); }
+      if (!kAndroid && choice_row("Bottom screen window", "How the companion's window joins ArmadaOS's bottom screen. Wayland: the way ArmadaOS's own apps join it (touch works). X11: the old way", {{"x11", "X11"}, {"wayland", "Wayland"}}, v, w)) C.set("bottom_video", v); }
     rustendo_settings(w);
     section("Players");
     { auto v = players(); std::string n; for (auto &p : v) n += (n.empty() ? "" : ", ") + p.label();
       link_row("Players", v.size() > 1 ? n : "Share this handheld: each player gets saves of their own", w, [] { go(Screen::Players); g_focus_first = true; }); }
     section("Miis");
     link_row("Your Miis", "Make Miis that games list as the console's own (Mario Kart, Tomodachi Life, ...)", w, [] { g_miis_loaded = false; go(Screen::Miis); g_focus_first = true; });
-    section("Steam");
-    link_row("Add all built games to Steam", steam_users().empty() ? "Steam is not set up on this handheld" : "Shortcuts with artwork, so they can be played from Game Mode", w, [] {
+    if (!kAndroid) section("Steam");
+    if (!kAndroid) link_row("Add all built games to Steam", steam_users().empty() ? "Steam is not set up on this handheld" : "Shortcuts with artwork, so they can be played from Game Mode", w, [] {
         std::vector<Game> ready; for (auto &g : LIB.snapshot()) if (g.state == GameState::Ready) ready.push_back(g);
         if (ready.empty()) message("No games to add", "Build a game first; built games can then be added to Steam."); else add_to_steam(ready); });
     section("Look");
@@ -1436,9 +1452,9 @@ static void screen_settings() {
     if (toggle_row("Moving stars", "The sky behind every page drifts and twinkles. Off: it stands still", C.get("sky_motion", "1") == "1", w)) C.set("sky_motion", C.get("sky_motion", "1") == "1" ? "0" : "1");
     if (toggle_row("Colors from the cover", "The sky takes on the colors of the game you are on", C.get("sky_cover", "1") == "1", w)) C.set("sky_cover", C.get("sky_cover", "1") == "1" ? "0" : "1");
     if (toggle_row("Launch screen", "A game's cover on the stars while it starts, in place of a black screen", C.get("launch_screen", "1") == "1", w)) C.set("launch_screen", C.get("launch_screen", "1") == "1" ? "0" : "1");
-    if (toggle_row("Games on the bottom screen", "While you look through your games the bottom screen shows the one you are on: time played, your last picture and your note. For ArmadaOS", C.get("bottom_games", "1") == "1", w)) C.set("bottom_games", C.get("bottom_games", "1") == "1" ? "0" : "1");
+    if (toggle_row("Games on the bottom screen", "While you look through your games the bottom screen shows the one you are on: time played, your last picture and your note", C.get("bottom_games", "1") == "1", w)) C.set("bottom_games", C.get("bottom_games", "1") == "1" ? "0" : "1");
     section("Updates");
-    if (toggle_row("Check for updates when it starts", "Asks GitHub for a newer Peanuts Native for Linux; it never updates without asking you", C.get("update_check", "1") == "1", w))
+    if (toggle_row("Check for updates when it starts", kAndroid ? "Asks GitHub for a newer Android version; it never updates without asking you" : "Asks GitHub for a newer Peanuts Native for Linux; it never updates without asking you", C.get("update_check", "1") == "1", w))
         C.set("update_check", C.get("update_check", "1") == "1" ? "0" : "1");
     { int st = g_upd_state; std::string v; { std::lock_guard<std::mutex> l(g_upd_mu); v = st == 2 ? "Version " + g_upd.version + " is available (you have " + P.version + ")" : st == 3 ? "You have the newest version (" + P.version + ")" : st == 1 ? "Checking…" : st == 4 ? "Could not check: " + g_upd_why : "You have " + P.version; }
       if (st == 2) link_row("Update now", v, w, [] { update_offer(); });
@@ -1463,10 +1479,11 @@ static void screen_settings() {
     ImGui::TextColored(v4(C_ACCENT_SOFT), "About");
     ImGui::PopFont();
     { std::string why; bool t = tools_ok(&why);
-      detail_row("Build tools", t ? "Python 3.14, the importer, .NET 10 and spirv-val are bundled and ready" : why, w); }
+      detail_row("Build tools", t ? kAndroid ? "Python 3.14, the importer, the shader translator and spirv-val are bundled and ready" : "Python 3.14, the importer, .NET 10 and spirv-val are bundled and ready" : why, w); }
     detail_row("Logs", P.logs + "   (Report a problem on a game's page packs the ones to send)", w);
     ImGui::PushFont(F_REG, px(24)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::PushTextWrapPos(w);
-    ImGui::TextUnformatted("Peanuts Native for Linux, built on Peanuts Native by igawa6 (a fork of Banana Native by moceure, built on nxnative by seedds) and the Eden Duo companion runtime. "
+    ImGui::TextUnformatted(kAndroid ? "Peanuts Native, the Linux port as an Android app, built on Peanuts Native by igawa6 (a fork of Banana Native by moceure, built on nxnative by seedds) and the Eden Duo companion runtime. "
+                           "GPL-3.0-or-later. It contains no Nintendo code, keys or firmware, and plays only games you dumped from your own console." : "Peanuts Native for Linux, built on Peanuts Native by igawa6 (a fork of Banana Native by moceure, built on nxnative by seedds) and the Eden Duo companion runtime. "
                            "GPL-3.0-or-later. It contains no Nintendo code, keys or firmware, and plays only games you dumped from your own console.");
     ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); ImGui::PopFont();
     ImVec2 end(about.x + w, ImGui::GetCursorScreenPos().y);
@@ -1934,7 +1951,7 @@ static void screen_amiibo() {
     focus_here();
     link_row("Add an amiibo", "From the list of every amiibo (the ones that work in this game first)", w, [] { go(Screen::AmiiboAdd); g_focus_first = true; });
     link_row("Import amiibo dumps", "A .bin file or a folder of them (only the figure's ID and UID are read)", w, [] {
-        browse("Choose an amiibo .bin or a folder", home() + "/Downloads", false, {".bin", "/"}, [](const std::string &p) {
+        browse("Choose an amiibo .bin or a folder", downloads(), false, {".bin", "/"}, [](const std::string &p) {
             std::string why; int n = amiibo_import(p, why);
             if (n) message("amiibo added", std::to_string(n) + (n == 1 ? " amiibo is" : " amiibo are") + " now yours, for every game."); else message("Nothing added", why); }); });
     auto own = amiibo_own();
@@ -2041,7 +2058,7 @@ static void screen_game_settings() {
       if (!own && gv("bottom_screen", "1") == "1" && toggle_row("Companion can change the game", wdef[0] == '0' ? "This companion was made for another update of the game: what it writes may land in the wrong place. Off unless you turn it on" : "Lets the companion write into the game (some hide the game's HUD). Turn off if a game crashes only with the companion on", gv("companion_writes", wdef) == "1", w)) C.set(key("companion_writes"), gv("companion_writes", wdef) == "1" ? "0" : "1");
       std::string tid = g.tid;
       link_row("Import a companion package", "An Eden Duo .dsmod.zip (Android-only ones are converted). Tip: a .dsmod.zip put in your games folder imports itself", w, [tid] {
-          browse("Choose a .dsmod.zip", home() + "/Downloads", false, {".zip"}, [tid](const std::string &p) {
+          browse("Choose a .dsmod.zip", downloads(), false, {".zip"}, [tid](const std::string &p) {
               std::string why; std::string got = companion_import(p, why);
               if (got.empty()) message("Not imported", why);
               else if (got != tid) message("Imported for another game", "That package is for title " + got + ", not this game. It is kept and used when you play that game.");
@@ -2075,11 +2092,11 @@ static void screen_game_settings() {
           else message("Replaying the capture", "This takes a few minutes. When the game's log in the logs folder ends with \"replay ended\", send that log and the folder " + basename_of(cap) + ".out (zip it) from the captures folder."); }); } }
     if (toggle_row("Finish each frame first", "As on the Switch: a frame is fully drawn before the game reuses its memory. Prevents broken models and textures. Turn off only if this game got slower", gv("acquire_strict", strict_default(g.tid)) == "1", w)) C.set(key("acquire_strict"), gv("acquire_strict", strict_default(g.tid)) == "1" ? "0" : "1");
     if (toggle_row("Fix broken models", "For models that burst into spikes and scrambled textures: turns on every fix found so far. The game may run slower and needs more memory", gv("safe_gfx", "0") == "1", w)) C.set(key("safe_gfx"), gv("safe_gfx", "0") == "1" ? "0" : "1");
-    if (toggle_row("Android's way", "Runs the game with Peanuts Native's Android settings instead of this port's Linux fixes (for comparing)", gv("android_way", "0") == "1", w)) C.set(key("android_way"), gv("android_way", "0") == "1" ? "0" : "1");
+    if (toggle_row("Android's way", kAndroid ? "Runs the game with the official Android app's settings instead of this port's fixes (for comparing)" : "Runs the game with Peanuts Native's Android settings instead of this port's Linux fixes (for comparing)", gv("android_way", "0") == "1", w)) C.set(key("android_way"), gv("android_way", "0") == "1" ? "0" : "1");
     if (toggle_row("Motion controls", nullptr, gv("gyro", "1") == "1", w)) C.set(key("gyro"), gv("gyro", "1") == "1" ? "0" : "1");
     if (toggle_row("Rumble", nullptr, gv("rumble", "1") == "1", w)) C.set(key("rumble"), gv("rumble", "1") == "1" ? "0" : "1");
     { std::string v = gv("display", "0"); if (choice_row("Screen", nullptr, {{"0", "First"}, {"1", "Second"}}, v, w)) C.set(key("display"), v); }
-    if (toggle_row("Play in a window", nullptr, gv("windowed", "0") == "1", w)) C.set(key("windowed"), gv("windowed", "0") == "1" ? "0" : "1");
+    if (!kAndroid && toggle_row("Play in a window", nullptr, gv("windowed", "0") == "1", w)) C.set(key("windowed"), gv("windowed", "0") == "1" ? "0" : "1");
     // Online play on Rustendo (rustendo.cpp): by itself for each game its servers run
     { section("Online play (Rustendo)");
       std::string t; RustendoState os = rustendo_state(g, &t);
@@ -2151,14 +2168,14 @@ static void screen_game_settings() {
           if (have) link_row(("Export save to " + emu).c_str(), "Puts this save in " + emu + " (" + emu + "'s is kept beside it as a backup)", w, [tid, dst, emu] {
               confirm("Export to " + emu + "?", "Close " + emu + " first. Its save of this game is replaced by this one; the old one is kept beside it.", "Export", [tid, dst] {
                   std::string m; bool ok = save_export(tid, dst, m); message(ok ? "Save exported" : "Not exported", m); s_dirty++; }); });
-      } else detail_row("Import save from Eden", "No Eden save of this game found (Eden, yuzu, citron, sudachi, suyu, torzu). Play it once in Eden, or pick a .zip or folder below", w);
-      link_row("Import save from a .zip or folder", "An Eden save folder (right-click the game › Open Save Data Location), or a .zip exported here", w, [tid] {
+      } else detail_row("Import save from Eden", kAndroid ? "Android keeps other apps' saves closed. Export the save as a .zip in Eden, or in the official Peanuts Native, and pick it below" : "No Eden save of this game found (Eden, yuzu, citron, sudachi, suyu, torzu). Play it once in Eden, or pick a .zip or folder below", w);
+      link_row("Import save from a .zip or folder", kAndroid ? "A .zip another app exported (the official Peanuts Native and Eden can), an Eden save folder, or a .zip exported here" : "An Eden save folder (right-click the game › Open Save Data Location), or a .zip exported here", w, [tid] {
           browse("Choose a save .zip or folder", home(), false, {".zip", "/"}, [tid](const std::string &p) {
               confirm("Import this save?", p + "\n\nThis game's save here is replaced (yours is backed up first).", "Import", [tid, p] {
                   std::string m; bool ok = save_import(tid, p, "", m); message(ok ? "Save imported" : "Not imported", m); s_dirty++; }); }); });
       if (have) link_row("Export save as a .zip", "To your Downloads folder. Unzip it into Eden's save folder of this game to use it there", w, [tid, name] {
           char b[32]; time_t t = time(nullptr); strftime(b, sizeof b, "%Y%m%d-%H%M%S", localtime(&t));
-          std::string out = home() + "/Downloads/save-" + tid + "-" + b + ".zip";
+          std::string out = downloads() + "/save-" + tid + "-" + b + ".zip";
           std::string m; bool ok = save_export(tid, out, m); message(ok ? "Save exported" : "Not exported", m); });
       for (size_t i = 0; i < s_bk.size() && i < 5; i++) {
           std::string dir = s_bk[i].first, nm = s_bk[i].second;
@@ -2196,7 +2213,7 @@ static void screen_game_settings() {
       std::string gnup = mods_nup(g);
       if (!aw_mode(g) && !(g.cat && g.cat->s2)) link_row("Get mods", "Look through the mods other players made, and install one from here", w, [g] { mods_open(g); });
       link_row("Add a mod or cheats", "A mod folder, .zip, .7z or .rar (romfs / exefs / cheats / atmosphere/contents/" + g.tid + "/...), loose game files, or a cheat file (.txt). CTGP Deluxe: add the download as it is", w, [tid, gnup] {
-          browse("Choose a mod folder, .zip, .7z, .rar or cheat .txt", home() + "/Downloads", false, {".zip", ".7z", ".rar", ".txt", "/"}, [tid, gnup](const std::string &p) {
+          browse("Choose a mod folder, .zip, .7z, .rar or cheat .txt", downloads(), false, {".zip", ".7z", ".rar", ".txt", "/"}, [tid, gnup](const std::string &p) {
               std::string why, note; std::string got = mod_import(tid, p, why, gnup, &note);
               if (got.empty()) message("Not added", why);
               else { bool code = false, only = false; for (auto &m : mods_of(tid)) if (m.name == got) { code = m.code; only = m.cheats && !m.code && !m.romfs; }
@@ -2306,7 +2323,7 @@ static void screen_players() {
     if (n > 1) {
         ImGui::Dummy(ImVec2(0, px(6)));
         bool ask = C.get("player_ask", "1") == "1";
-        if (toggle_row("Ask who's playing", "Each time a game starts, from here or from Steam", ask, w)) C.set("player_ask", ask ? "0" : "1");
+        if (toggle_row("Ask who's playing", kAndroid ? "Each time a game starts" : "Each time a game starts, from here or from Steam", ask, w)) C.set("player_ask", ask ? "0" : "1");
         std::vector<std::pair<std::string, std::string>> opt; for (auto &p : v) opt.push_back({p.id, p.label()});
         std::string cur = now.id;
         if (choice_row("Playing as", ask ? "Who the question starts on, and whose saves Game settings shows" : "Every game starts with this player's saves", opt, cur, w)) player_pick(cur);
@@ -2331,7 +2348,7 @@ static void photo_open(const std::string &file) {
     g_cut_tex = texture_of(g_cut); g_cut_x = g_cut.w / 2.f; g_cut_y = g_cut.h > g_cut.w ? g_cut.h * 0.42f : g_cut.h / 2.f; g_cut_zoom = 1;   // faces sit above a tall photo's middle
     go(Screen::PhotoCut); g_focus_first = true;
 }
-static std::string photo_start() { std::string at = C.get("photo_dir"); for (auto &d : {at, home() + "/Pictures", home() + "/Downloads"}) if (!d.empty() && is_dir(d)) return d; return home(); }
+static std::string photo_start() { std::string at = C.get("photo_dir"); for (auto &d : {at, home() + "/Pictures", downloads()}) if (!d.empty() && is_dir(d)) return d; return home(); }
 static void screen_pictures() {
     topbar("Choose a picture");
     float w = page_begin("pictures"); ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -2428,7 +2445,7 @@ static void screen_player_edit() {
     head("Name");
     ImGui::PushStyleColor(ImGuiCol_FrameBg, v4(C_BG)); ImGui::PushFont(F_REG, px(28)); ImGui::SetNextItemWidth(iw); ImGui::InputTextWithHint("##plname", "Name", g_pl_name, sizeof g_pl_name); ImGui::PopFont(); ImGui::PopStyleColor();
     ImGui::SetCursorPosX(at.x + x); ImGui::PushFont(F_REG, px(20)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::PushTextWrapPos(at.x + x + iw);
-    ImGui::TextUnformatted("Shown in games that greet the console's user. In Game Mode, Steam + X opens the keyboard.");
+    ImGui::TextUnformatted("Shown in games that greet the console's user."); if (!kAndroid) ImGui::TextUnformatted("In Game Mode, Steam + X opens the keyboard.");
     ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); ImGui::PopFont(); ImGui::Dummy(ImVec2(0, px(8)));
     head("Colour");
     float cell = std::min(px(76), iw / PLAYERS_MAX);
@@ -2968,6 +2985,9 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_APP_NAME, "Peanuts Native");
     SDL_SetHint(SDL_HINT_APP_ID, "io.github.peanuts_native.linux");
     SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_SCALE_TO_DISPLAY, "1");
+#ifdef __ANDROID__   // it goes on behind a game or another app (builds, the memory guard, missing shaders); Back is a key
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0"); SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1"); SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"); SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+#endif
     if (steam_game_mode() && low_wanted()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   // the window on the bottom screen may hold the focus
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     int nd = 0; SDL_DisplayID *ds = SDL_GetDisplays(&nd); SDL_Rect db = {0, 0, 1920, 1080}; if (ds && nd) SDL_GetDisplayBounds(ds[0], &db); SDL_free(ds);
@@ -2990,7 +3010,7 @@ int main(int argc, char **argv) {
     else { go(Screen::Library); LIB.rescan(); }
     if (!g_launch_mode && C.get("update_check", "1") == "1" && !getenv("PNL_DEMO")) update_check_async();
     if (!g_launch_mode && !getenv("PNL_DEMO")) { rustendo_watch(); game_updates_watch(); companions_watch(); kits_watch(); logs_shrink_async(); }
-    std::string why; if (!g_launch_mode && !tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + "\n\nDownload the AppImage again.");
+    std::string why; if (!g_launch_mode && !tools_ok(&why) && !getenv("PNL_DEMO")) message("Peanuts Native is incomplete", why + (kAndroid ? "\n\nInstall the app again; your games and saves stay." : "\n\nDownload the AppImage again."));
     // ---- screenshot hooks for the build machine's checks: PNL_SHOT=<file.bmp> after PNL_SHOT_FRAMES frames; PNL_DEMO=1 fills the library with sample games ----
     const char *shot = getenv("PNL_SHOT"); int shot_frames = getenv("PNL_SHOT_FRAMES") ? atoi(getenv("PNL_SHOT_FRAMES")) : 30, frame = 0;
     if (getenv("PNL_DEMO")) {
@@ -3054,7 +3074,7 @@ int main(int argc, char **argv) {
     while (!quit) {
         SDL_Event e;
         bool playing = g_play_pid > 0 && !g_lp_n;
-        if (playing) {   // the game has the screen: wait for it quietly
+        if (playing) { if (kAndroid && g_low.map) low_stop();   // the game has the screen: wait for it quietly
             int rc;
             if (play_poll(g_play_pid, rc)) {
                 double secs = ImGui::GetTime() - g_play_start; g_play_pid = -1;
@@ -3078,12 +3098,14 @@ int main(int argc, char **argv) {
             if (g_play_pid > 0) { SDL_Delay(100); continue; }
         }
         while (SDL_PollEvent(&e)) {
+            if (kAndroid && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.key == SDLK_AC_BACK) { e.key.key = SDLK_ESCAPE; e.key.scancode = SDL_SCANCODE_ESCAPE; }   // Android's Back
             ImGui_ImplSDL3_ProcessEvent(&e);
             if (e.type == SDL_EVENT_QUIT) quit = true;
             if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(W)) quit = true;
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F11) SDL_SetWindowFullscreen(W, !(SDL_GetWindowFlags(W) & SDL_WINDOW_FULLSCREEN));
         }
-        if (SDL_GetWindowFlags(W) & SDL_WINDOW_MINIMIZED) { SDL_Delay(50); continue; }
+        if (SDL_GetWindowFlags(W) & SDL_WINDOW_MINIMIZED) { if (kAndroid && g_low.map) low_stop(); if (kAndroid) { take_finished_build(); queue_tick(); } SDL_Delay(50); continue; }   // (Android: another app in front; a row of builds goes on)
+        if (kAndroid) build_hold();
         int ww, wh; SDL_GetRenderOutputSize(R, &ww, &wh);
         if (wh != last_h && wh > 0) {
             last_h = wh; S = std::max(0.6f, wh / 1080.f);

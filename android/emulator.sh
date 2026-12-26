@@ -1,0 +1,22 @@
+#!/bin/bash
+# Installs the app on an Android 13 emulator (x86-64, which runs its arm64 programs translated), opens it and takes pictures: android/emulator.sh <apk> <folder>
+#   env: ANDROID_HOME (emulator, platform-tools, system-images;android-33;google_apis;x86_64), BUILD_TOOLS
+set -uo pipefail
+APK=$1; O=$(mkdir -p "$2" && cd "$2" && pwd); export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH; P=org.peanutsnative.port; T=$(mktemp -d)
+keytool -genkeypair -keystore "$T/k" -storepass android -alias t -keyalg RSA -keysize 2048 -validity 100 -dname CN=test 2>/dev/null
+"$BUILD_TOOLS/apksigner" sign --ks "$T/k" --ks-pass pass:android --out "$T/a.apk" "$APK"
+echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -f -n t -k 'system-images;android-33;google_apis;x86_64' >/dev/null
+AVD=$(find "$HOME" -path '*avd/t.avd/config.ini' | head -1); sed -i '/^hw.lcd\|^hw.ramSize\|^disk.dataPartition\|^hw.gpu/d' "$AVD"
+printf 'hw.lcd.width=1920\nhw.lcd.height=1080\nhw.lcd.density=320\nhw.ramSize=6144\ndisk.dataPartition.size=12G\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.cpu.ncore=4\n' >> "$AVD"
+emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$O/emulator.log" 2>&1 & 
+adb wait-for-device; for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+adb root >/dev/null; sleep 3; adb wait-for-device; adb shell getprop ro.product.cpu.abilist; adb shell wm size
+adb logcat -G 16M; ( adb logcat -v time > "$O/logcat.txt" ) & 
+shot() { adb exec-out screencap -p > "$O/$1.png"; }
+adb install -g "$T/a.apk" || exit 1; adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+adb shell settings put secure immersive_mode_confirmations confirmed
+[ ! -f "$(dirname "$0")/emulator_run.sh" ] || . "$(dirname "$0")/emulator_run.sh"
+adb shell "cd /data/data/$P/files && ls -la . app/usr app/usr/bin home 2>&1; find home -name '*.log' | head" > "$O/files.txt"
+mkdir -p "$O/logs"; for f in $(adb shell "find /data/data/$P/files/home /data/data/$P/cache -name '*.log' -size -4000k" | tr -d '\r'); do adb pull -q "$f" "$O/logs/$(echo "$f" | tr / _)" >/dev/null 2>&1; done
+grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|PeanutsNative|SDL/|avc: denied.*peanutsnative" "$O/logcat.txt" | head -150 | cut -c1-240
+adb emu kill >/dev/null 2>&1; exit 0

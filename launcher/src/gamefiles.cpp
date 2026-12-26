@@ -2,6 +2,7 @@
 // to another, and the shelves of the games list. Drawing is ui.cpp's.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core.hpp"
+#include "droid.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
@@ -152,8 +153,12 @@ static bool place_set(const std::string &tid, const std::string &root, const std
 std::vector<std::string> build_roots() { std::vector<std::string> v = {builds_root()}; std::lock_guard<std::mutex> l(g_place_mu); place_load(); for (auto &p : g_place) if (std::find(v.begin(), v.end(), p.second) == v.end()) v.push_back(p.second); return v; }
 std::vector<BuildPlace> build_places() {   // where a build could go: the folders in use, the handheld's own storage, the cards and drives plugged in
     std::vector<BuildPlace> v; auto add = [&](std::string n, const std::string &p) { for (auto &x : v) if (x.path == p) return; BuildPlace b; b.name = n; b.path = p; b.free = free_at(p, &b.total); v.push_back(b); };
-    auto removable = [](const std::string &p) { return p.rfind("/run/media/", 0) == 0 || p.rfind("/var/media/", 0) == 0 || p.rfind("/media/", 0) == 0 || p.rfind("/mnt/", 0) == 0; };
+    auto removable = [](const std::string &p) { return p.rfind("/run/media/", 0) == 0 || p.rfind("/var/media/", 0) == 0 || p.rfind("/media/", 0) == 0 || p.rfind("/mnt/", 0) == 0 || (kAndroid && p.rfind("/storage/", 0) == 0 && p.rfind("/storage/emulated/", 0) != 0); };
     std::string own = P.data + "/builds"; add("This handheld's storage", own); for (auto &r : build_roots()) if (r != own) add(removable(r) ? "SD card or drive" : "Your build folder", r);
+#ifdef __ANDROID__   // the internal storage too: the app's own folder is on the same one, but goes with the app when it is removed
+    { auto st = droid::storage(); for (size_t i = 0; i < st.size(); i++) { std::string p = st[i] + "/Peanuts Native/builds"; bool have = false; for (auto &x : v) if (x.path.rfind(st[i] + "/", 0) == 0) have = true; if (!have && access(st[i].c_str(), W_OK) == 0) add(i ? "SD card" : "Internal storage (kept when the app is removed)", p); } }
+    return v;
+#endif
     for (auto &l : split(read_file("/proc/self/mounts"), '\n')) { auto c = split(l, ' '); if (c.size() < 4 || !removable(c[1])) continue; std::string m; for (size_t i = 0; i < c[1].size(); i++) if (c[1][i] == '\\' && i + 3 < c[1].size()) { m += (char)strtol(c[1].substr(i + 1, 3).c_str(), nullptr, 8); i += 3; } else m += c[1][i];
         struct stat a, b; bool have = false; if (stat(m.c_str(), &a)) continue; for (auto &x : v) { std::string at = x.path; while (at.size() > 1 && !is_dir(at)) at = dirname_of(at); if (stat(at.c_str(), &b) == 0 && a.st_dev == b.st_dev && x.path.rfind(m, 0) == 0) have = true; } if (!have && access(m.c_str(), W_OK) == 0) add("SD card or drive", m + "/Peanuts Native/builds"); }
     return v;

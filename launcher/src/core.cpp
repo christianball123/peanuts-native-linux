@@ -1,5 +1,6 @@
 // Peanuts Native for Linux — the launcher's model (core.hpp).
 #include "core.hpp"
+#include "droid.hpp"
 #include "extras.hpp"
 #include <functional>
 #include <sys/stat.h>
@@ -31,7 +32,13 @@ Paths P; Config C; Catalog CAT; Library LIB;
 static double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ---------- helpers ----------
+#ifdef __ANDROID__
+std::string home() { return droid::storage()[0]; }   // the player's own files: the internal storage (the app's folders come from XDG_*, set by Droid.java)
+std::string downloads() { return home() + "/Download"; }
+#else
 std::string home() { const char *h = getenv("HOME"); return h && *h ? h : "/tmp"; }
+std::string downloads() { return home() + "/Downloads"; }
+#endif
 bool is_file(const std::string &p) { struct stat st; return !p.empty() && stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode); }
 bool is_dir(const std::string &p) { struct stat st; return !p.empty() && stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); }
 bool mkdirs(const std::string &p) {
@@ -110,7 +117,9 @@ static std::vector<std::string> merged_env(const std::vector<std::string> &extra
 }
 pid_t spawn(const std::vector<std::string> &argv, const std::vector<std::string> &env, int out_fd, bool own_group, bool errors) {
     std::vector<std::string> envs = merged_env(env);
-    std::vector<char *> a, e; for (auto &s : argv) a.push_back((char *)s.c_str()); a.push_back(nullptr);
+    std::vector<char *> a, e; for (auto &s : argv) {
+        if (kAndroid && (s == "--one-file-system" || s.rfind("--reflink", 0) == 0)) continue;   // Android's rm and cp do not know them
+        a.push_back((char *)s.c_str()); } a.push_back(nullptr);
     for (auto &s : envs) e.push_back((char *)s.c_str()); e.push_back(nullptr);
     std::string path; for (auto &s : envs) if (s.rfind("PATH=", 0) == 0) path = s.substr(5);
     pid_t pid = fork();
@@ -237,7 +246,7 @@ bool mem_gone(long avail, long swap) { return avail < 250 && avail + swap < 350;
 // Whether the system may move the GPU's own memory out to swap (the msm driver's enable_eviction): Asterwake's notes suspect it of pictures that come back broken once memory is short
 static std::string gpu_memory_status();   // (below)
 static std::string log_env_line(const std::string &e);
-static std::string gpu_swap() { std::string v = gpu_memory_status(); return "; the GPU's memory can go to swap: " + (!v.empty() ? v : !is_file("/etc/peanuts-native/pn-gpu-memory") ? "not known, the setup for it was not done" : gpu_memory_helper_installed() ? "this driver does not say" : "not known, its helper may not be run without a password"); }
+static std::string gpu_swap() { if (kAndroid) return ""; std::string v = gpu_memory_status(); return "; the GPU's memory can go to swap: " + (!v.empty() ? v : !is_file("/etc/peanuts-native/pn-gpu-memory") ? "not known, the setup for it was not done" : gpu_memory_helper_installed() ? "this driver does not say" : "not known, its helper may not be run without a password"); }
 std::string notice_path() { return P.cache + "/game-notice"; }   // PNL_NOTICE: a line written here shows over the game (runtime/src/pnl_menu.c)
 static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8) + gpu_swap(); }
 // ---- when memory runs short in a game ----
@@ -270,6 +279,14 @@ static bool stop_build() {
     if (C.get("mem_rescue", "1") != "1") return false; std::shared_ptr<Job> j; { std::lock_guard<std::mutex> l(g_mem_job_mu); j = g_mem_job.lock(); }
     if (!j || !j->running || j->cancelled) return false; j->cancel(); return true;
 }
+// A signal to the game: on Linux it is this launcher's child, with a group of its own; on Android it is a process the system started (pnl-wait is the child)
+static void game_kill(pid_t pid, int sig) {
+#ifdef __ANDROID__
+    (void)pid; droid::game_signal(sig);
+#else
+    kill(-pid, sig); if (sig == SIGKILL) kill(pid, sig);
+#endif
+}
 static void notice(const std::string &t) { std::string p = notice_path(); write_file(p + ".new", t + "\n"); rename((p + ".new").c_str(), p.c_str()); }
 static void gpu_memory_give();   // (below)
 static void mem_guard(pid_t pid, const std::string &log) {
@@ -296,18 +313,18 @@ static void mem_guard(pid_t pid, const std::string &log) {
             low = mem_gone(a, s) ? low + 1 : 0;
             if (low < 2 || g_mem_pid != pid) continue;
             if (now - paused > 60) {   // gone all at once: the game stands still while room is made
-                paused = now; kill(-pid, SIGSTOP); std::string who = close_beside(); const bool b = stop_build();
+                paused = now; game_kill(pid, SIGSTOP); std::string who = close_beside(); const bool b = stop_build();
                 if (!who.empty() || b) {
                     mem_log(log, "the memory is nearly gone (" + left() + "): the game waits while " + (who.empty() ? "" : who + (b ? " and " : "")) + (b ? "the build" : "") + " closes");
                     while (g_mem_pid == pid && now_s() - now < 8 && (!mem_free(a, s) || a + s < 900 || a < 350)) usleep(200000);
                 }
-                kill(-pid, SIGCONT);
+                game_kill(pid, SIGCONT);
                 if (!mem_gone(a, s)) { char t[16]; snprintf(t, sizeof t, "%.1f", now_s() - now); mem_log(log, std::string("the game goes on after ") + t + " s: " + left()); notice("Memory ran out for a moment: closed " + (who.empty() ? "the build" : who) + ". Save your game soon"); low = 0; continue; }
             }
             if (g_mem_pid != pid) continue;
             std::string who = mem_users(6);   // read before the game ends, which is quick: a few hundred small files that are not on the disk
             { std::lock_guard<std::mutex> l(g_mem_mu); g_mem_note = who.empty() ? "?" : who; }
-            kill(-pid, SIGKILL); kill(pid, SIGKILL);   // still this game: only play_poll, on another thread, reaps it, after which g_mem_pid is -1
+            game_kill(pid, SIGKILL);   // still this game: only play_poll, on another thread, reaps it, after which g_mem_pid is -1
             mem_log(log, "[RED] the game was ended before the system froze: " + std::to_string(a) + " MiB of memory available, " + std::to_string(s) + " MiB of swap free; the most was held by " + who + " (PNL_MEMORY_GUARD=0: off)");
             return;
         }
@@ -400,12 +417,14 @@ std::string Game::supported_versions() const {
 // ---------- tools ----------
 std::vector<std::string> tool_env() {
     std::string path = P.bin + ":" + P.dotnet + ":" + (getenv("PATH") ? getenv("PATH") : "/usr/bin:/bin");
-    return {"PATH=" + path, "NX_IMPORTER=" + P.bin + "/nximport_cli", "NX_KEYS=" + C.get("keys"), "DOTNET_ROOT=" + P.dotnet,
+    std::vector<std::string> env = {"PATH=" + path, "NX_IMPORTER=" + P.bin + "/nximport_cli", "NX_KEYS=" + C.get("keys"), "DOTNET_ROOT=" + P.dotnet,
             "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1", "DOTNET_gcServer=0",
             "PYTHONUNBUFFERED=1", "PYTHONUTF8=1", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1",
             "DM_PACKER_COMMIT=" + trim(read_file(P.engine + "/PNL_UPSTREAM_COMMIT")),
             "DM_GAMES_DIR=" + provisional_dir(),   // experimental profiles (Try it anyway), searched after the engine's dm/games   // pack.tsv's packer row (no git in the engine copy)
             "PNL_JAVA=" + dirname_of(P.bin) + "/lib/jre/bin/java", "PNL_MODPORT_JAR=" + P.share + "/modport.jar"};   // mod ports (pnl_tool.py import-mod)   // pack.tsv's packer row (no git in the engine copy)
+    if (kAndroid) env.push_back("DM_SPLIT_WORKER=" + P.python);   // Android's Python has no worker processes of its own (no semaphores): the shader split's are started as programs
+    return env;
 }
 // Game settings > 60 fps patch, turned on: the patch of FPSLocker's collection for this build, fetched. "ok"; "own": the game's profile has a 60 fps unlock already;
 // "none": no patch for this version; "error" (why)
@@ -418,8 +437,12 @@ std::string fps_patch_get(const Game &g, std::string &why) {
 }
 bool keys_ok() { std::string k = C.get("keys"); return is_file(k) && read_file(k, 1 << 16).find("header_key") != std::string::npos; }
 bool tools_ok(std::string *why) {
+#ifdef __ANDROID__   // the player is in the app itself; "dotnet" is a stand-in for the translator, a native program there (android/tools/dotnet.c)
+    struct { const char *what; std::string path; } need[] = {{"the importer", P.bin + "/nximport_cli"}, {"Python", P.python}, {"the shader translator", P.dotnet + "/dmsh_xlate"}, {"the translator's starter", P.dotnet + "/dotnet"}, {"spirv-val", P.bin + "/spirv-val"}, {"pnl-wait", P.bin + "/pnl-wait"}};
+#else
     struct { const char *what; std::string path; } need[] = {{"the game player", P.bin + "/peanuts-run"}, {"the importer", P.bin + "/nximport_cli"},
         {"Python", P.python}, {".NET", P.dotnet + "/dotnet"}, {"spirv-val", P.bin + "/spirv-val"}};
+#endif
     for (auto &n : need) if (!is_file(n.path)) { if (why) *why = std::string(n.what) + " is missing (" + n.path + ")"; return false; }
     return true;
 }
@@ -484,6 +507,9 @@ std::vector<std::string> detect_keys() {
         h + "/.config/Ryujinx/system/prod.keys", h + "/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx/system/prod.keys",
         h + "/Emulation/bios/switch/prod.keys", h + "/Emulation/bios/yuzu/prod.keys", h + "/Emulation/bios/eden/keys/prod.keys",
         h + "/.var/app/dev.eden_emu.eden/data/eden/keys/prod.keys", h + "/Documents/prod.keys", h + "/Downloads/prod.keys"};
+#ifdef __ANDROID__
+    c.clear(); for (auto &r : droid::storage()) for (const char *d : {"/", "/Download/", "/Documents/", "/Switch/", "/switch/", "/Emulation/bios/switch/", "/Emulation/", "/ROMs/switch/", "/ROMs/", "/Android/data/dev.eden.eden_emulator/files/keys/", "/Android/data/org.citron.citron_emu/files/keys/", "/Android/data/org.yuzu.yuzu_emu/files/keys/", "/Android/data/org.sudachi.sudachi_emu/files/keys/"}) c.push_back(r + d + "prod.keys");
+#endif
     std::vector<std::string> out; for (auto &p : c) if (is_file(p)) out.push_back(p); return out;
 }
 
@@ -1097,7 +1123,7 @@ static const char *CLOCKS_HELPER = "/etc/peanuts-native/pn-clocks";
 // Whether a helper is there and may be run without a password: asked of the helper itself. (Its rule in /etc/sudoers.d cannot be looked for: on Fedora's kin, ArmadaOS too, only
 // root may look into that folder, so both helpers always counted as missing.) A yes stays; a no is asked again after 5 seconds, as the pages ask on every frame
 static bool helper_ok(const char *helper, std::atomic<int> &known, std::atomic<double> &at) {
-    if (known == 1) return true; if (!is_file(helper)) return false; const double now = now_s(); if (known == 2 && now - at < 5) return false;
+    if (kAndroid) return false; if (known == 1) return true; if (!is_file(helper)) return false; const double now = now_s(); if (known == 2 && now - at < 5) return false;
     std::string out; const bool ok = run_capture({"sudo", "-n", helper, "status"}, {}, out) == 0; at = now; known = ok ? 1 : 2; return ok;
 }
 static std::atomic<int> g_clocks_known{0}, g_gpumem_known{0}; static std::atomic<double> g_clocks_at{0}, g_gpumem_at{0};
@@ -1116,7 +1142,7 @@ void clocks(bool on) {
 // The GPU's memory kept in RAM while a game runs, not moved out to swap: Xenoverse 2's models burst for good in long runs, with stalls in the driver; the first long run without it moved was clean (not proven yet)
 static const char *GPU_HELPER = "/etc/peanuts-native/pn-gpu-memory";
 bool gpu_memory_helper_installed() { return helper_ok(GPU_HELPER, g_gpumem_known, g_gpumem_at); }
-bool gpu_memory_unset() { return C.get("gpu_keep", "1") == "1" && is_dir("/sys/module/msm") && !gpu_memory_helper_installed(); }
+bool gpu_memory_unset() { return !kAndroid && C.get("gpu_keep", "1") == "1" && is_dir("/sys/module/msm") && !gpu_memory_helper_installed(); }
 static std::string gpu_memory(const char *what) { std::string out; if (gpu_memory_helper_installed()) run_capture({"sudo", "-n", GPU_HELPER, what}, {}, out); return trim(out); }
 static std::string gpu_memory_status() {
     std::string v = trim(read_file("/sys/module/msm/parameters/enable_eviction")); if (!v.empty()) return v;   // (root's alone on ArmadaOS: the helper reads it)
@@ -1397,6 +1423,8 @@ static std::string log_env_line(const std::string &e) {
     if (e.rfind("DM_COOP=join:", 0) == 0) return "DM_COOP=join:(hidden)";
     return e;
 }
+static std::string g_play_log;   // (Android: where the reason of a game that vanished goes)
+static void play_hold(const Game &g);
 pid_t play_start(const Game &g, std::string &log_path, std::string &error, const std::string &replay) {
     if (aw_mode(g)) return play_start_s2(g, log_path, error);
     const auto &source = g.direct_manifest.empty() ? g.nup : g.direct_manifest;
@@ -1563,7 +1591,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // A game's own choice wins over Settings'. The loader reads only the bundled manifest, whose library path is relative to it
     { std::string drv = C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system"));
       std::string icd = P.share + "/turnip/" + drv + "/freedreno_icd.json";
-      if (drv != "system" && is_file(icd)) { env.push_back("VK_DRIVER_FILES=" + icd); env.push_back("VK_ICD_FILENAMES=" + icd); } }
+      if (kAndroid) { if (std::string dd = P.share + "/turnip/" + drv; drv != "system" && is_file(dd + "/meta.json")) env.push_back("DM_VK_DRIVER=" + dd); }   // loaded in place of the system's (libadrenotools)
+      else if (drv != "system" && is_file(icd)) { env.push_back("VK_DRIVER_FILES=" + icd); env.push_back("VK_ICD_FILENAMES=" + icd); } }
     // Per game, found on the Thor (ArmadaOS, Mesa 26.3 Turnip); a game's extra environment comes later and wins
     // Mario Golf: Super Rush draws parts of a course once, while it loads, and only reads them from then on: with the background builds 6,000 draws of a load were skipped and
     // what they held stayed missing for the round. Its pipelines are made at once unless the game's own setting says otherwise (1.5 s in all at a load).
@@ -1653,19 +1682,34 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (replay.empty() && power_of(g.tid) == "full") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
-    pid_t pid = spawn({P.bin + "/peanuts-run", g.pack_dir}, e2, fd, true);
+#ifdef __ANDROID__
+    close(fd); std::string gone; pid_t pid = droid::game_spawn(g.pack_dir, e2, log_path, gone); g_play_log = log_path;
+#else
+    std::string gone; pid_t pid = spawn({P.bin + "/peanuts-run", g.pack_dir}, e2, fd, true);
     close(fd);
-    if (pid < 0) { error = "The game player did not start."; clocks(false); gpu_memory("free"); online_host_end(); rustendo_play_end(); return -1; }
+#endif
+    if (pid < 0) { error = "The game player did not start." + (gone.empty() ? gone : " " + gone + "."); clocks(false); gpu_memory("free"); online_host_end(); rustendo_play_end(); return -1; }
     mem_guard(pid, log_path);
+    play_hold(g);
     if (replay.empty()) shelf_play_begin(g);
     if (live_sh) { std::string dump = live_dump_dir(g); for (auto &e : env) if (e.rfind("DM_NVN_SHDUMP=", 0) == 0) dump = e.substr(14); live_shaders_start(pid, g, dump); }
     return pid;
+}
+static void play_hold(const Game &g) {
+#ifdef __ANDROID__
+    droid::hold(g.name + " is running");   // this process stays too: it watches the memory, translates missing shaders and keeps the play time
+#else
+    (void)g;
+#endif
 }
 bool play_poll(pid_t pid, int &rc) {
     int st = 0; pid_t r = waitpid(pid, &st, WNOHANG);
     if (r == 0) { rustendo_play_tick(); shelf_play_tick(); return false; }
     rc = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     g_mem_pid = -1;
+#ifdef __ANDROID__
+    droid::game_ended(g_play_log); droid::hold("");
+#endif
     shelf_play_end();
     clocks(false); gpu_memory("free");
     online_host_end();   // the router's port, when this game was an online host
@@ -2016,10 +2060,17 @@ static std::string json_value(const std::string &j, const std::string &key, size
 }
 bool update_check(UpdateInfo &out, std::string &why) {
     std::string body;
+    const std::string FILE_NAME = kAndroid ? "PeanutsNative-android.apk" : "PeanutsNative-aarch64.AppImage";
     int rc = run_capture({"curl", "-fsSL", "--max-time", "12", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: peanuts-native-linux/" + P.version,
-                          "https://api.github.com/repos/" + update_repo() + "/releases/latest"}, {}, body, false);   // stdout alone: started from Steam, ld.so's complaint about the overlay comes before the answer
+                          "https://api.github.com/repos/" + update_repo() + (kAndroid ? "/releases?per_page=40" : "/releases/latest")}, {}, body, false);   // stdout alone: started from Steam, ld.so's complaint about the overlay comes before the answer
     if (rc != 0) { why = rc == 127 || rc == -1 ? "curl is not installed" : "GitHub could not be reached (offline, or no release yet)"; return false; }
-    size_t p = 0; out.version = json_value(body, "tag_name", p);
+    if (kAndroid) {   // Android's releases are among the others, tagged android-<version>: the newest of them, cut out of the list
+        std::string best; size_t at = 0;
+        for (size_t q = 0; (q = body.find("\"tag_name\"", q)) != std::string::npos;) { size_t here = q; std::string t = json_value(body, "tag_name", q); if (q <= here) q = here + 10; if (t.rfind("android-", 0) == 0 && (best.empty() || version_newer(t.substr(8), best))) { best = t.substr(8); at = here; } }
+        if (best.empty()) { why = "GitHub has no Android release"; return false; }
+        size_t end = body.find("\"tag_name\"", at + 10); body = body.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    }
+    size_t p = 0; out.version = json_value(body, "tag_name", p); if (kAndroid && out.version.rfind("android-", 0) == 0) out.version = out.version.substr(8);
     if (out.version.empty()) { why = "GitHub's answer had no release in it"; return false; }
     if (!out.version.empty() && (out.version[0] == 'v' || out.version[0] == 'V')) out.version = out.version.substr(1);
     p = 0; out.notes = json_value(body, "body", p);
@@ -2029,14 +2080,15 @@ bool update_check(UpdateInfo &out, std::string &why) {
         size_t before = q; std::string name = json_value(body, "name", q); if (name.empty() || q <= before) break;
         size_t q2 = q; std::string url = json_value(body, "browser_download_url", q2);
         size_t q3 = q; std::string size = json_value(body, "size", q3);
-        if (name == "PeanutsNative-aarch64.AppImage") { out.url = url; if (q3 < q2 + 2000) out.size = strtoull(size.c_str(), nullptr, 10); }
-        else if (name == "PeanutsNative-aarch64.AppImage.sha256") out.sha_url = url;
+        if (name == FILE_NAME) { out.url = url; if (q3 < q2 + 2000) out.size = strtoull(size.c_str(), nullptr, 10); }
+        else if (name == FILE_NAME + ".sha256") out.sha_url = url;
         q = std::max(q, q2);
     }
-    if (out.url.empty()) { why = "the newest release (" + out.version + ") has no PeanutsNative-aarch64.AppImage"; return false; }
+    if (out.url.empty()) { why = "the newest release (" + out.version + ") has no " + FILE_NAME; return false; }
     return true;
 }
 bool update_possible(std::string &why) {
+    if (kAndroid) return true;   // Android installs it and asks the player
     const char *ai = getenv("APPIMAGE");
     if (!ai || !*ai || !is_file(ai)) { why = "this copy is not running from an AppImage file"; return false; }
     if (access(dirname_of(ai).c_str(), W_OK) != 0) { why = "the folder of " + std::string(ai) + " is read-only for you"; return false; }
@@ -2045,7 +2097,7 @@ bool update_possible(std::string &why) {
 std::shared_ptr<Job> update_job(const UpdateInfo &u) {
     return start_job("Updating Peanuts Native to " + u.version, P.logs + "/update-" + now_stamp() + ".log", {[u](Job &j) {
         std::string why; if (!update_possible(why)) { j.add_line("[RED] " + why); return 1; }
-        std::string ai = getenv("APPIMAGE"), tmp = ai + ".download";
+        std::string ai = kAndroid ? P.cache + "/update.apk" : std::string(getenv("APPIMAGE")), tmp = ai + ".download";
         unlink(tmp.c_str());
         j.set_phase("Downloading " + u.version);
         int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
@@ -2097,7 +2149,13 @@ std::shared_ptr<Job> update_job(const UpdateInfo &u) {
             if (want.size() != 64 || want != got) { unlink(tmp.c_str()); j.add_line("[RED] the download is damaged (SHA-256 " + got + ", expected " + want + "): nothing was changed"); return 1; }
             j.add_line("SHA-256 " + got + ": correct");
         }
-        struct stat sb; if (stat(tmp.c_str(), &sb) != 0 || sb.st_size < (1 << 20)) { unlink(tmp.c_str()); j.add_line("[RED] the download is too small to be the AppImage"); return 1; }
+        struct stat sb; if (stat(tmp.c_str(), &sb) != 0 || sb.st_size < (1 << 20)) { unlink(tmp.c_str()); j.add_line("[RED] the download is too small to be the app"); return 1; }
+#ifdef __ANDROID__
+        if (rename(tmp.c_str(), ai.c_str()) != 0) { j.add_line("[RED] " + ai + ": " + strerror(errno)); return 1; }
+        j.set_phase("Android asks you to install it"); j.progress = 1.f;
+        if (std::string bad = droid::install_apk(ai); !bad.empty()) { j.add_line("[RED] " + bad); return 1; }
+        j.add_line("Peanuts Native " + u.version + " is handed to Android"); return 0;
+#endif
         chmod(tmp.c_str(), 0755);
         std::string old = ai + ".old"; unlink(old.c_str());
         if (link(ai.c_str(), old.c_str()) != 0) j.add_line("(could not keep the old version as " + old + ")");

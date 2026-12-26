@@ -60,11 +60,19 @@ static ssize_t log_write(void *u, const char *buf, size_t size) {
     if (from < end) put(from, (size_t)(end - from));
     return (ssize_t)size;
 }
+#ifdef __ANDROID__
+static int log_write_bsd(void *u, const char *buf, int n) { return (int)log_write(u, buf, (size_t)n); }
+#endif
 void pnl_log_limit(void) {
     const char *e = getenv("PNL_LOG_MB"); long all = e && *e ? atol(e) : 48; e = getenv("PNL_LOG_KIND_MB"); long one = e && *e ? atol(e) : 6;
     if (all <= 0 || one <= 0) return;
     g_all_max = (uint64_t)all << 20; g_kind_max = (uint64_t)one << 20;
-    FILE *f = fopencookie(NULL, "w", (cookie_io_functions_t){.write = log_write}); if (!f) return;
+#ifdef __ANDROID__   // Bionic has BSD's form
+    FILE *f = funopen(NULL, NULL, log_write_bsd, NULL, NULL);
+#else
+    FILE *f = fopencookie(NULL, "w", (cookie_io_functions_t){.write = log_write});
+#endif
+    if (!f) return;
     static char buf[1 << 14]; setvbuf(f, buf, _IOLBF, sizeof buf);
     fflush(stderr); stderr = f;
 }

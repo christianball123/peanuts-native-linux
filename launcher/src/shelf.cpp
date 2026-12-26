@@ -2,6 +2,7 @@
 // how much room builds take, screenshots, cheats, power and button maps. Drawing is ui.cpp's.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core.hpp"
+#include "droid.hpp"
 #include <algorithm>
 #include <set>
 #include <cstring>
@@ -258,10 +259,10 @@ std::string report_make(const std::string &tid, const std::string &name, const s
       if (!best.empty()) in.push_back({P.logs + "/" + best, "build.log"}); }
     if (in.empty()) { why = "There is no log for this game yet. Play or build it once, then send a report."; return ""; }
     char dir[4096]; mkdirs(P.cache); snprintf(dir, sizeof dir, "%s/report-XXXXXX", P.cache.c_str()); if (!mkdtemp(dir)) { why = std::string("The report's folder could not be made: ") + strerror(errno); return ""; }
-    std::string d = dir, about = "Peanuts Native for Linux " + P.version + " (engine " + P.engine_version + ")\nGame: " + name + " [" + tid + "]\nMade: " + now_stamp() + "\n\nSettings:\n" + settings + "\nLogs:\n";
+    std::string d = dir, about = std::string(kAndroid ? "Peanuts Native for Android (the Linux port) " : "Peanuts Native for Linux ") + P.version + " (engine " + P.engine_version + ")\nGame: " + name + " [" + tid + "]\nMade: " + now_stamp() + "\n\nSettings:\n" + settings + "\nLogs:\n";
     std::vector<std::string> py = {P.python, "-I", "-c", "import sys, zipfile\nz = zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED, compresslevel=9)\nfor f in sys.argv[3:]: z.write(sys.argv[2] + '/' + f, f)\nz.close()\n"};
     std::string safe; for (char c : name) safe += isalnum((unsigned char)c) ? c : '-'; while (safe.find("--") != std::string::npos) put_all(safe, "--", "-"); safe = safe.substr(0, 40);
-    std::string dl = home() + "/Downloads", out = dl + "/report-" + safe + "-" + now_stamp() + ".zip"; mkdirs(dl); py.push_back(out); py.push_back(d); py.push_back("about.txt");
+    std::string dl = downloads(), out = dl + "/report-" + safe + "-" + now_stamp() + ".zip"; mkdirs(dl); py.push_back(out); py.push_back(d); py.push_back("about.txt");
     for (auto &[p, as] : in) { struct stat st = {}; stat(p.c_str(), &st); about += "  " + as + ": " + basename_of(p) + ", " + human_size((uint64_t)st.st_size) + "\n"; write_file(d + "/" + as, report_scrub(log_cut(p, 2 << 20, 4 << 20), home(), player)); py.push_back(as); }
     write_file(d + "/about.txt", report_scrub(about, home(), player));
     std::string o; int rc = run_capture(py, {}, o); std::string x; run_capture({"rm", "-rf", "--", d}, {}, x);
@@ -316,6 +317,9 @@ bool storage_drop_captures() { std::string o; bool ok = true; for (auto &n : nam
 // ---------- several builds one after another: the handheld stays awake meanwhile ----------
 static pid_t g_awake = -1;
 void keep_awake(bool on) {   // (it ends with this launcher whatever happens: the command watches it)
+#ifdef __ANDROID__
+    (void)g_awake; droid::hold(on ? "Building games" : ""); return;
+#endif
     if (g_awake > 0 && waitpid(g_awake, nullptr, WNOHANG) == g_awake) g_awake = -1;
     if (on && g_awake < 0) g_awake = spawn({"systemd-inhibit", "--what=idle:sleep", "--who=Peanuts Native", "--why=Building games", "--mode=block", "sh", "-c", "while kill -0 " + std::to_string(getpid()) + " 2>/dev/null; do sleep 5; done"}, {}, -1, true);
     if (!on && g_awake > 0) { kill(-g_awake, SIGTERM); waitpid(g_awake, nullptr, 0); g_awake = -1; }

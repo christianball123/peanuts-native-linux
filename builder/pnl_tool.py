@@ -991,7 +991,9 @@ def import_dsmod(zpath, dest_root, want=None):
         need = max(int(x.get('min_runtime') or 0) for x in (pj, man))
         if need > COMPANION_RUNTIME: fail(f'needs-newer-app: this companion needs a newer Peanuts Native (companion runtime {need}, this one has {COMPANION_RUNTIME})')
         libs = (man.get('module') or {}).get('libraries', {})
-        convert = bool(man.get('module')) and 'linux-aarch64' not in libs
+        convert = bool(man.get('module')) and 'linux-aarch64' not in libs and sys.platform != 'android'   # (the Android app takes Android's module as it is)
+        if man.get('module') and sys.platform == 'android' and 'android-arm64-v8a' not in libs:
+            fail('this package needs a native reader module and has none for Android (android-arm64-v8a)')
         if convert and 'android-arm64-v8a' not in libs:
             fail('this package needs a native reader module and has none for Linux on ARM (linux-aarch64) or Android (android-arm64-v8a) to convert')
         dest_root.mkdir(parents=True, exist_ok=True)
@@ -1022,6 +1024,12 @@ def _emu_roots():
         out.append((e, home / '.local/share' / e))
         for v in (home / '.var/app').glob(f'*{e}*') if (home / '.var/app').is_dir() else []:
             out.append((e + ' (Flatpak)', v / 'data' / e))
+    if sys.platform == 'android':   # where Android lets an app look: the emulators' own folders, and a folder of that name in the storage
+        for st in [Path('/storage/emulated/0')] + [d for d in (Path('/storage').glob('*') if os.access('/storage', os.R_OK) else []) if d.name not in ('emulated', 'self')]:
+            for e in SAVE_EMUS:
+                for pk in {'eden': ('dev.eden.eden_emulator', 'dev.legacy.eden_emulator', 'dev.eden.eden_nightly'), 'yuzu': ('org.yuzu.yuzu_emu', 'org.yuzu.yuzu_emu.ea'), 'citron': ('org.citron.citron_emu',),
+                           'sudachi': ('org.sudachi.sudachi_emu',), 'suyu': ('org.suyu.suyu_emu', 'dev.suyu.suyu_emu'), 'torzu': ('org.torzu.torzu_emu',)}.get(e, ()): out.append((e, st / 'Android/data' / pk / 'files'))
+                for n in (e, e.capitalize()): out.append((e, st / n))
     extra = os.environ.get('PNL_EDEN_DIRS', '')
     for d in extra.split(':'):
         if d: out.append(('custom', Path(d)))
@@ -1065,6 +1073,8 @@ def _unpacked(src, tmp):
         src = Path(tmp)
     while True:
         kids = [k for k in src.iterdir() if k.name not in ('__MACOSX', '.DS_Store')]
+        # the official Peanuts Native's backup: <name>/ with <name>.manifest.tsv beside it (its SaveZip.java), which is not part of the save
+        kids = [k for k in kids if not (k.name.endswith('.manifest.tsv') and k.is_file() and (src / k.name[:-len('.manifest.tsv')]).is_dir())]
         dirs = [k for k in kids if k.is_dir()]
         if len(kids) == 1 and dirs and dirs[0].name == 'main': return src   # a backup made here (_layout): its save may be a single folder itself
         if len(kids) == 1 and dirs and not dirs[0].name.endswith('_device'): src = dirs[0]; continue

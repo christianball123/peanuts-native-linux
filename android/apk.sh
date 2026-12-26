@@ -1,0 +1,55 @@
+#!/bin/bash
+# The app's package from its built parts: android/apk.sh <version> <work folder> <out.apk>       (android/build.sh runs it last)
+#   <work>/AppDir   the app's tree (scripts/build_appimage.sh with PNL_ANDROID=1)      <work>/native   the libraries (android/native)      <work>/sdl   SDL's source
+#   env: ANDROID_NDK_HOME, BUILD_TOOLS (aapt2, zipalign, apksigner, lib/d8.jar), ANDROID_JAR (android-35's)
+#        KEYSTORE, KEYSTORE_PASS (its key: "peanuts"): sign with it; without them the package stays unsigned
+set -euo pipefail
+VER=$1; W=$(cd "$2" && pwd); OUT=$3; HERE=$(cd "$(dirname "$0")" && pwd); NB=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | head -1)
+P=$W/apk; rm -rf "$P"; mkdir -p "$P/gen" "$P/cls" "$P/dex" "$P/x/assets" "$P/x/lib/arm64-v8a"; unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS
+# versionCode: 1.3.311.2 -> 10331102 (each part after the second has room: 3 digits, 2 digits)
+CODE=$(echo "$VER" | awk -F. '{ printf "%d%d%03d%02d", $1, $2, $3, $4 }')
+
+echo "--- the app's tree"
+A=$W/AppDir; mkdir -p "$A/usr/bin"; cp "$W/native/pnl-wait" "$A/usr/bin/"; "$NB/llvm-strip" "$A/usr/bin/pnl-wait"; rm -f "$A/LINKS" "$A/EXEC"
+python3 - "$A" "$P/x/assets/app.zip" "$P/x/assets/app.stamp" "$VER" <<'PY'
+import os, sys, zipfile, hashlib
+a, out, stamp, ver = sys.argv[1:]; links, ex, files, total = [], [], [], 0; h = hashlib.sha256()
+for r, ds, fs in os.walk(a):
+    ds.sort()
+    for d in list(ds):
+        if os.path.islink(os.path.join(r, d)): links.append((os.path.relpath(os.path.join(r, d), a), os.readlink(os.path.join(r, d)))); ds.remove(d)
+    for f in sorted(fs):
+        p = os.path.join(r, f); n = os.path.relpath(p, a)
+        if os.path.islink(p): links.append((n, os.readlink(p))); continue
+        files.append((n, p)); total += os.path.getsize(p)
+        if os.access(p, os.X_OK): ex.append(n)
+    if r != a and not ds and not fs: files.append((os.path.relpath(r, a) + '/', None))
+T = (2026, 1, 1, 0, 0, 0)
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    def put(n, b):
+        i = zipfile.ZipInfo(n, T); i.compress_type = zipfile.ZIP_DEFLATED; i.external_attr = 0o644 << 16; z.writestr(i, b); h.update(n.encode() + b'\0' + hashlib.sha256(b).digest())
+    put('EXEC', '\n'.join(ex).encode()); put('LINKS', ''.join(f'{n}\t{t}\n' for n, t in links).encode())
+    for n, p in files: put(n, open(p, 'rb').read() if p else b'')
+open(stamp, 'w').write(f'{ver}-{h.hexdigest()[:12]} {total}\n')
+print(f'{len(files)} files, {len(links)} links, {len(ex)} programs, {total / 1e6:.0f} MB, packed {os.path.getsize(out) / 1e6:.0f} MB')
+PY
+
+echo "--- the libraries"
+for f in "$W"/native/lib{pnl_launcher,pnl_game,pnl_bottom,nxadreno,hook_impl,main_hook}.so "$W"/native/libpn_mod_*.so "$W/native/sdl/libSDL3.so"; do "$NB/llvm-strip" -o "$P/x/lib/arm64-v8a/$(basename "$f")" "$f"; done
+ls "$P"/x/lib/arm64-v8a/libpn_mod_ctgp.so >/dev/null
+
+echo "--- resources and Java"
+"$BUILD_TOOLS/aapt2" compile --dir "$HERE/res" -o "$P/res.zip"
+"$BUILD_TOOLS/aapt2" link -o "$P/base.apk" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml" --java "$P/gen" --min-sdk-version 33 --target-sdk-version 28 --version-code "$CODE" --version-name "$VER" "$P/res.zip"
+javac --release 17 -nowarn -Xlint:-options -cp "$ANDROID_JAR" -d "$P/cls" $(find "$W/sdl/android-project/app/src/main/java" -name '*.java') "$P/gen/org/peanutsnative/port/R.java" "$HERE"/java/org/peanutsnative/port/*.java 2>&1 | grep -v "^Note" || true
+[ -f "$P/cls/org/peanutsnative/port/Droid.class" ]
+java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 33 --lib "$ANDROID_JAR" --output "$P/dex" $(find "$P/cls" -name '*.class')
+
+echo "--- the package"
+cp "$P/base.apk" "$P/all.apk"; ( cd "$P/dex" && zip -q -X ../all.apk classes*.dex ); ( cd "$P/x" && zip -q -X -0 ../all.apk assets/app.zip assets/app.stamp && zip -q -X -6 ../all.apk lib/arm64-v8a/*.so )
+"$BUILD_TOOLS/zipalign" -f 4 "$P/all.apk" "$P/aligned.apk"
+if [ -n "${KEYSTORE:-}" ]; then
+  "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias peanuts --ks-pass env:KEYSTORE_PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out "$OUT" "$P/aligned.apk"
+  "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | grep SHA-256; rm -f "$OUT.idsig"
+else cp "$P/aligned.apk" "$OUT"; echo "(not signed)"; fi
+( cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT")" | tee "$(basename "$OUT").sha256" ); ls -la "$OUT"

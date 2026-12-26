@@ -29,6 +29,9 @@
 #include <unistd.h>
 
 #include "pnl_bottom.h"
+#ifdef __ANDROID__
+#include "pnl_android.h"
+#endif
 
 void nxhost_peanuts_frame_size(int *w, int *h);
 int nxhost_peanuts_frame(void *out_rgba, int w, int h);
@@ -70,6 +73,9 @@ static int env_on(const char *k, int def) {
 
 static int make_map(void) {
     const char *dir = "/dev/shm";
+#ifdef __ANDROID__
+    dir = getenv("TMPDIR"); if (!dir || !*dir) return 0;
+#endif
     if (access(dir, W_OK) != 0) { dir = getenv("XDG_RUNTIME_DIR"); if (!dir || access(dir, W_OK) != 0) dir = "/tmp"; }
     snprintf(g_map_path, sizeof g_map_path, "%s/peanuts-native-bottom-%d", dir, (int)getpid());
     int fd = open(g_map_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -96,6 +102,11 @@ static int self_dir(char *out, size_t n) {
 }
 
 static pid_t spawn_helper(int *via_armada) {
+#ifdef __ANDROID__   // an activity on the second display (android/java BottomActivity), which says who it is through the map
+    { const char *l = getenv("PNL_BOTTOM_LOG"); *via_armada = 1; int r = pnl_android_bottom(g_map_path, l ? l : "");
+      if (r) { NOTE("%s", r == 3 ? "no second screen here" : "the bottom screen's window could not be opened"); return -1; }
+      NOTE("bottom screen window started, log: %s", l && *l ? l : "none"); return -2; }
+#endif
     char dir[1024], exe[1200], log[1200];
     if (!self_dir(dir, sizeof dir)) return -1;
     snprintf(exe, sizeof exe, "%s/peanuts-bottom", dir);
@@ -172,8 +183,10 @@ static void *companion_thread(void *arg) {
             tries++;
             PNB_STORE32(&h->helper_pid, 0);
             g_helper = spawn_helper(&via_armada);
+            if (g_helper == -2) adopt_until = now + 15000;   // (Android) not a child: it says who it is
+            else {
             if (g_helper <= 0) break;
-            child = g_helper;
+            child = g_helper; }
         }
         if (child > 0) {   /* our own child: peanuts-bottom, or armada-run-bottom starting it */
             int ws = 0;

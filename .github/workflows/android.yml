@@ -1,0 +1,63 @@
+# The Android app (android/build.sh) and a run of it on an emulator (android/emulator.sh). It publishes nothing: the package is an artifact, without the port's signature
+name: android
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/admiring-cori-mrm3p5']
+    paths: ['android/**', 'launcher/**', 'runtime/**', 'builder/**', 'scripts/**', 'ci/**', 'companions/**', '.github/workflows/android.yml']
+permissions:
+  contents: read
+concurrency:
+  group: android
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: tools
+        run: |
+          sudo apt-get update -q; sudo apt-get install -y -q --no-install-recommends zsh ninja-build bison flex glslang-tools patch patchelf unzip zip python3-fonttools python3-venv >/dev/null
+          mkdir -p tc && cd tc
+          curl -sSfLO https://dl.google.com/android/repository/android-ndk-r28c-linux.zip && unzip -q android-ndk-r28c-linux.zip && rm android-ndk-r28c-linux.zip
+          curl -sSfLo dotnet-install.sh https://dot.net/v1/dotnet-install.sh && bash dotnet-install.sh --channel 10.0 --install-dir "$PWD/dotnet" --no-path >/dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.1' >/dev/null
+          { echo "ANDROID_NDK_HOME=$PWD/android-ndk-r28c"; echo "DOTNET_ROOT=$PWD/dotnet"; echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.1"; echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-35/android.jar"; echo "W=$GITHUB_WORKSPACE/work-android"; } >> "$GITHUB_ENV"
+          sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup; df -h . | tail -1
+      - uses: actions/cache@v4
+        with:
+          path: work-android/turnip
+          key: android-turnip-${{ hashFiles('android/turnip.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: work-android/companions
+          key: android-companions-${{ hashFiles('android/companions.sh', 'ci/edc/**', 'companions/**', 'scripts/build_companions.py') }}
+      - name: build
+        run: |
+          v="$(cat VERSION).0.${{ github.run_number }}"; s="tree tools native"
+          [ -d work-android/companions ] || s="$s companions"
+          [ -d work-android/turnip ] || s="$s turnip"
+          mkdir -p out; STEPS="$s appdir apk" bash android/build.sh "$v" "$PWD/out/PeanutsNative-android-unsigned.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: out/
+          compression-level: 0
+          retention-days: 14
+  emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - name: a run on Android 13
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64' 'build-tools;35.0.1' >/dev/null
+          BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.1 bash android/emulator.sh out/PeanutsNative-android-unsigned.apk shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots, retention-days: 14 }

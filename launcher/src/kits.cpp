@@ -80,7 +80,7 @@ std::string kit_drop(const std::string &tid) {
     return kit_place(tid);
 }
 std::string kit_share(const Game &g, std::string &why, int &shaders, int &in_play) {
-    std::string out = home() + "/Downloads/kit-" + g.tid + "-" + now_stamp() + ".zip", o; shaders = in_play = 0;
+    std::string out = downloads() + "/kit-" + g.tid + "-" + now_stamp() + ".zip", o; shaders = in_play = 0;
     int rc = run_capture({P.python, P.engine + "/pnl_kits.py", "share", g.tid, provisional_dir() + "/" + g.tid, g.pack_dir.empty() ? "-" : g.pack_dir, out}, tool_env(), o);
     for (auto &l : split(o, '\n')) { if (l.rfind("shaders=", 0) == 0) shaders = atoi(l.c_str() + 8); if (l.rfind("in_play=", 0) == 0) in_play = atoi(l.c_str() + 8); if (l.rfind("error: ", 0) == 0) why = trim(l.substr(7)); }
     if (rc == 0 && is_file(out)) return out;

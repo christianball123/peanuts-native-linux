@@ -7,6 +7,7 @@
 #   $B/companions/<title id>  the Eden Duo companion packages (scripts/build_companions.py)  $B/rt/peanuts-bottom  the bottom-screen window
 #   $B/fonts                 standard.ttf, nintendo_ext.ttf (dm/tools/make_ext_font.py)  $INTER                 Inter-*.ttf
 # Usage: build_appimage.sh <version> <out.AppImage>
+# PNL_ANDROID=1 (android/build.sh): the same folder for the Android app instead, left in $B/AppDir: its programs come from $B/tools (android/tools.sh)
 set -eu
 VER=${1:?version}; OUT=${2:?output}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,6 +16,7 @@ A=$B/AppDir
 STRIP=${STRIP:-aarch64-linux-gnu-strip}
 rm -rf "$A"; mkdir -p "$A/usr/bin" "$A/usr/lib" "$A/usr/share/peanuts-native/fonts" "$A/usr/share/applications" "$A/usr/share/icons/hicolor/256x256/apps" "$A/usr/share/metainfo"
 
+if [ -n "${PNL_ANDROID:-}" ]; then cp -a "$B/tools/usr/." "$A/usr/"; else
 # programs
 cp "$B/imp/libnximport.so" "$A/usr/lib/"
 cp "$B/la/peanuts-native" "$B/rt/peanuts-run" "$B/rt/peanuts-bottom" "$B/imp/nximport_cli" "$A/usr/bin/"
@@ -24,8 +26,6 @@ cp "$SYSROOT/lib/libSDL3.so.0" "$A/usr/lib/"; $STRIP "$A/usr/lib/libSDL3.so.0"
 cp "$B/rt/libpnl_bionic.so" "$A/usr/lib/"; $STRIP "$A/usr/lib/libpnl_bionic.so"   # Android-only companion modules (pnl_bionic.c)
 for f in "$B"/rt/libpn_mod_*.so; do cp "$f" "$A/usr/lib/"; $STRIP "$A/usr/lib/$(basename "$f")"; done   # mod libraries (dm/mods: Mario Kart 8 Deluxe's CTGP gates, DBFZ), opened by name by hle_mod.c
 ls "$A"/usr/lib/libpn_mod_ctgp.so >/dev/null   # Mario Kart 8 Deluxe crashes without it (issue #11)
-cp "$B/pn/android/app/src/peanuts/res/raw/amiibo_db.tsv" "$A/usr/share/peanuts-native/"   # AmiiboAPI (MIT): the amiibo list and what each does in which game
-cp "$HERE/launcher/data/best.tsv" "$A/usr/share/peanuts-native/"   # Best settings per game
 # spirv-val and its library (conda-forge spirv-tools; RPATH $ORIGIN/../lib)
 SP=${SPIRV_DIR:-$CONDA/spirv-tools-2026.4-hde6636f_2}
 cp "$SP/bin/spirv-val" "$A/usr/bin/"; cp "$SP/lib/libSPIRV-Tools.so" "$A/usr/lib/"
@@ -33,6 +33,9 @@ cp "$SP/bin/spirv-val" "$A/usr/bin/"; cp "$SP/lib/libSPIRV-Tools.so" "$A/usr/lib
 cp -a "${DOTNET_DIR:-$CONDA/dotnet-runtime-10.0.15-h4dd03ba_1/lib/dotnet}" "$A/usr/lib/dotnet"
 # Python 3.14 with the packer's packages
 cp -a "${PYTHON_DIR:-$B/py-a64/python}" "$A/usr/python"
+fi
+cp "$B/pn/android/app/src/peanuts/res/raw/amiibo_db.tsv" "$A/usr/share/peanuts-native/"   # AmiiboAPI (MIT): the amiibo list and what each does in which game
+cp "$HERE/launcher/data/best.tsv" "$A/usr/share/peanuts-native/"   # Best settings per game
 rm -rf "$A/usr/python/lib/python3.14/test" "$A/usr/python/lib/python3.14/idlelib" "$A/usr/python/lib/python3.14/tkinter" "$A/usr/python/lib/python3.14/turtledemo" \
        "$A/usr/python/lib/python3.14/ensurepip" "$A/usr/python/share"
 find "$A/usr/python" -name __pycache__ -type d -prune -exec rm -rf {} +
@@ -49,7 +52,7 @@ cp "$HERE/builder/pnl_tool.py" "$E/pnl_tool.py"
 cp "$HERE/builder/pnl_fps.py" "$E/pnl_fps.py"   # Game settings > 60 fps patch
 cp "$HERE/builder/pnl_kits.py" "$E/pnl_kits.py"   # Settings > Build kits
 cp "$HERE/builder/pnl_mods.py" "$E/pnl_mods.py"   # a game's page > Get mods
-cp "$B/7z/7zzs" "$A/usr/bin/7zz"; chmod 755 "$A/usr/bin/7zz"; mkdir -p "$A/usr/share/doc/7zip"; cp "$B/7z/License.txt" "$A/usr/share/doc/7zip/"   # opens mods packed as .7z and .rar (pnl_tool.py unpack)
+[ -n "${PNL_ANDROID:-}" ] || { cp "$B/7z/7zzs" "$A/usr/bin/7zz"; chmod 755 "$A/usr/bin/7zz"; mkdir -p "$A/usr/share/doc/7zip"; cp "$B/7z/License.txt" "$A/usr/share/doc/7zip/"; }   # opens mods packed as .7z and .rar (pnl_tool.py unpack)
 # The build engine's identity: builds made by another identity are offered a rebuild. A release whose build tools did not change keeps the
 # previous identity (ENGINE_VERSION=<that release's PNL_ENGINE_VERSION>), so games built with it stay ready to play.
 # Without ENGINE_VERSION: ci/engine-compat.tsv's identity for this Peanuts Native version (a release of upstream), else "pn-<version>"
@@ -108,8 +111,10 @@ fi
 JS=$B/pn/android/app/src/main/java/dev/peanuts/mods; MP=$B/modport; rm -rf "$MP"; mkdir -p "$MP/src/dev/peanuts/mods" "$MP/cls"
 cp "$JS/ModPort.java" "$JS/Sarc.java" "$JS/Msbt.java" "$JS/Bntx.java" "$JS/Bflyt.java" "$JS/Bflan.java" "$HERE/builder/modport/PnlModPort.java" "$MP/src/dev/peanuts/mods/"
 javac --release 17 -nowarn -d "$MP/cls" "$MP"/src/dev/peanuts/mods/*.java
+if [ -n "${PNL_ANDROID:-}" ]; then ( cd "$MP" && $D8 --release --min-api 33 --lib "$ANDROID_JAR" --output "$S/modport.jar.zip" $(find cls -name '*.class') && mv "$S/modport.jar.zip" "$S/modport.jar" ); else
 jar --create --file "$S/modport.jar" -C "$MP/cls" .
 jlink --add-modules java.base --strip-debug --no-man-pages --no-header-files --compress=2 --output "$A/usr/lib/jre"
+fi
 echo "$VER" > "$S/VERSION"
 # bundled Turnip drivers (ci/build_turnip.sh), picked in Settings › Graphics driver (core.cpp sets VK_DRIVER_FILES)
 [ -d "$B/turnip" ] && [ -n "$(ls -A "$B/turnip" 2>/dev/null)" ] && cp -a "$B/turnip" "$S/turnip" || true
@@ -138,6 +143,7 @@ cp "$HERE/appimage/peanuts-native.desktop" "$A/usr/share/applications/"
 cp "$HERE/appimage/io.github.peanuts_native.linux.appdata.xml" "$A/usr/share/metainfo/" 2>/dev/null || true
 cp "$HERE/appimage/AppRun" "$A/AppRun"; chmod 755 "$A/AppRun"
 
+[ -z "${PNL_ANDROID:-}" ] || { rm -rf "$A/AppRun" "$A/.DirIcon" "$A"/*.png "$A"/*.desktop "$A/usr/share/applications" "$A/usr/share/icons" "$A/usr/share/metainfo" "$S/install-max-clocks.sh"; echo "AppDir for the Android app: $(du -sh "$A" | cut -f1)"; exit 0; }
 # the AppImage: the type 2 runtime for aarch64 (AppImage/type2-runtime) followed by the AppDir as a zstd squashfs, which is all an AppImage is
 RUNTIME=${RUNTIME:-$B/runtime-aarch64}
 SQ=$B/AppDir.squashfs; rm -f "$SQ"

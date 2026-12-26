@@ -13,7 +13,7 @@ import json, os, re, shlex, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 RUNTIME_VERSION = 25   # dm/peanuts/rt/mods/mod_runtime.h DualScreenRuntimeVersion
-PLATFORM = 'linux-aarch64'
+PLATFORM = os.environ.get('PNL_PLATFORM', 'linux-aarch64')   # android-arm64-v8a: android/companions.sh
 
 
 def release_lines(script: Path):

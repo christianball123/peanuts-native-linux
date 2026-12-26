@@ -12,6 +12,10 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #define _GNU_SOURCE
+#ifdef __ANDROID__
+#include "pnl_android.h"
+#include <unistd.h>
+#endif
 #include <ctype.h>
 #include <dirent.h>
 #include <math.h>
@@ -78,10 +82,14 @@ static int read_line(const char *path, char *out, size_t n) {
 
 int pnl_stats_init(void) {
     if (S.ok) return 1;
+#ifdef __ANDROID__   // the program is Android's own there: the app's files are where the launcher says
+    const char *app = getenv("APPDIR"); char dir[1100]; snprintf(dir, sizeof dir, "%s/usr/share/peanuts-native/fonts", app ? app : "");
+#else
     char exe[1024]; ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n <= 0) return 0;
     exe[n] = 0; char *sl = strrchr(exe, '/'); if (sl) *sl = 0;
     char dir[1100]; snprintf(dir, sizeof dir, "%s/../share/peanuts-native/fonts", exe);
+#endif
     static const char *const bold[] = {"Inter-SemiBold.ttf", "InterDisplay-Bold.ttf", "Inter-Regular.ttf", "standard.ttf", NULL};
     static const char *const reg[] = {"Inter-Regular.ttf", "Inter-SemiBold.ttf", "standard.ttf", NULL};
     if (!load_font(&S.bold, &S.bold_data, dir, bold) || !load_font(&S.reg, &S.reg_data, dir, reg)) {
@@ -92,6 +100,9 @@ int pnl_stats_init(void) {
     // the GPU driver: the launcher's choice is a Vulkan ICD file (…/turnip-<name>/freedreno_icd.json or <name>.json); none: the system's
     const char *icd = getenv("VK_DRIVER_FILES"); if (!icd || !*icd) icd = getenv("VK_ICD_FILENAMES");
     snprintf(S.driver, sizeof S.driver, "SYSTEM DRIVER");
+#ifdef __ANDROID__   // the launcher's choice is the driver's folder: .../turnip/<name>
+    static char vd[600]; const char *dd = getenv("DM_VK_DRIVER"); icd = NULL; if (dd && *dd) { snprintf(vd, sizeof vd, "%s/freedreno_icd.json", dd); icd = vd; }
+#endif
     if (icd && *icd) {
         char p[512]; snprintf(p, sizeof p, "%s", icd); char *c = strchr(p, ':'); if (c) *c = 0;
         char *b = strrchr(p, '/'); const char *name = b ? b + 1 : p;
@@ -175,6 +186,7 @@ static void sample_gpu(double t) {
     if (!looked) {   // devfreq: the GPU's clock in Hz
         looked = 1; DIR *dv = opendir("/sys/class/devfreq"); struct dirent *e;
         if (dv) { while ((e = readdir(dv))) if (strstr(e->d_name, "gpu")) snprintf(clk, sizeof clk, "/sys/class/devfreq/%s/cur_freq", e->d_name); closedir(dv); }
+        if (!*clk && access("/sys/class/kgsl/kgsl-3d0/gpuclk", R_OK) == 0) snprintf(clk, sizeof clk, "/sys/class/kgsl/kgsl-3d0/gpuclk");   // Android's driver
     }
     if (*clk) { double v = read_num(clk); if (v > 0) S.gpu_mhz = (float)(v / 1e6); }
 }
@@ -222,6 +234,9 @@ static void sample_devices(void) {
             S.watts = (float)w; S.have_power = 1; break;
         }
         closedir(d); }
+#ifdef __ANDROID__   // the files above are closed to apps: Android tells the battery itself, and its temperature stands in for the chip's
+    if (!S.have_power || S.temp_c <= 0) { int pct = -1, ch = 0, tc = 0; float w = 0; if (pnl_android_battery(&pct, &ch, &w, &tc)) { if (!S.have_power) { S.batt = pct; S.charging = ch; S.watts = w; S.have_power = pct >= 0; } if (S.temp_c <= 0) { S.temp_c = (float)tc; if (S.temp_c > S.temp_peak) S.temp_peak = S.temp_c; } } }
+#endif
     // RAM: the game's (resident) and the system's in use / total
     FILE *f = fopen("/proc/self/status", "r"); char line[256];
     if (f) { while (fgets(line, sizeof line, f)) if (!strncmp(line, "VmRSS:", 6)) S.rss_mb = (float)(strtod(line + 6, NULL) / 1024); fclose(f); }

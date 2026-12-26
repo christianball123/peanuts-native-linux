@@ -55,6 +55,7 @@ int ui_accent();
 
 // ---------- Small helpers ----------
 std::string home();
+std::string downloads();   // where the player's downloads are
 bool is_file(const std::string &p);
 bool is_dir(const std::string &p);
 bool mkdirs(const std::string &p);

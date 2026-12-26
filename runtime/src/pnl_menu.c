@@ -174,10 +174,14 @@ static int load_font(stbtt_fontinfo *fi, unsigned char **data, const char *dir, 
 }
 
 void pnl_menu_init(int w, int h, const char *title) {
+#ifdef __ANDROID__   // the program is Android's own there: the app's files are where the launcher says
+    const char *app = getenv("APPDIR"); char dir[1100]; snprintf(dir, sizeof dir, "%s/usr/share/peanuts-native/fonts", app ? app : "");
+#else
     char exe[1024]; ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n <= 0) return;
     exe[n] = 0; char *sl = strrchr(exe, '/'); if (sl) *sl = 0;
     char dir[1100]; snprintf(dir, sizeof dir, "%s/../share/peanuts-native/fonts", exe);
+#endif
     static const char *const bold[] = {"Inter-SemiBold.ttf", "InterDisplay-Bold.ttf", "Inter-Regular.ttf", "standard.ttf", NULL};
     static const char *const reg[] = {"Inter-Regular.ttf", "Inter-SemiBold.ttf", "standard.ttf", NULL};
     if (!load_font(&M.bold, &M.bold_data, dir, bold) || !load_font(&M.reg, &M.reg_data, dir, reg)) {
@@ -678,7 +682,8 @@ int pnl_menu_input(int what) {
             break; }
         if (M.sel == IT_CAPTURE) {   // the frame after the menu closes is captured (the game waits about 20 s while it is written)
             const char *h = getenv("HOME"), *t = getenv("PNL_TITLE_ID"); char path[1024]; time_t now = time(NULL); struct tm tmv; localtime_r(&now, &tmv); char st[32]; strftime(st, sizeof st, "%Y%m%d-%H%M%S", &tmv);
-            snprintf(path, sizeof path, "%s/.local/share/peanuts-native/captures/%s-%s.nvncap", h ? h : ".", t ? t : "game", st);
+            const char *xd = getenv("XDG_DATA_HOME");
+            snprintf(path, sizeof path, xd && *xd ? "%s/peanuts-native/captures/%s-%s.nvncap" : "%s/.local/share/peanuts-native/captures/%s-%s.nvncap", xd && *xd ? xd : h ? h : ".", t ? t : "game", st);
             if (pnl_capture_request(path)) { g_capture_said = 1; fprintf(stderr, "[peanuts-run] debug capture asked: %s\n", path); }
             pnl_menu_close(); return PNL_MENU_NONE; }
         change(1); break;

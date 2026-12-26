@@ -31,6 +31,11 @@
 #include "input_map.h"   // Android's key, axis and touch numbers (dm/host/android)
 #include "pnl_menu.h"
 #include "pnl_turbo.h"
+#ifdef __ANDROID__   // the Android app (android/native): an activity's native half; SDL calls main as SDL_main
+#include <SDL3/SDL_main.h>
+#include "pnl_android.h"
+#define _exit pnl_android_exit
+#endif
 
 // ---- The host's launcher interface (dm/host/android/input_android.h, dm/gfx/vk_android/vk_android.h, dm/peanuts) ----
 int nxhost_main(int argc, char **argv);
@@ -145,7 +150,12 @@ static void pad_add(SDL_JoystickID id) {
     }
     SDL_PropertiesID pr = SDL_GetGamepadProperties(gp);
     g_pads[s].rumble = env_int("PNL_RUMBLE", 1) && SDL_GetBooleanProperty(pr, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
-    if (player >= 0) nxhost_rumble_route(player, g_pads[s].rumble);
+#ifdef __ANDROID__
+    // the handheld's own controls: the first pad without motion of its own. Without a motor of its own the handheld's vibrates for it
+    int none = -1; if (!g_pads[s].has_gyro) atomic_compare_exchange_strong(&g_builtin, &none, (int)id);
+    if (!g_pads[s].rumble && atomic_load(&g_builtin) == (int)id && env_int("PNL_RUMBLE", 1) && pnl_android_has_vibrator()) g_pads[s].rumble = 2;
+#endif
+    if (player >= 0) nxhost_rumble_route(player, g_pads[s].rumble != 0);
     int expected = -1;   // the handheld's own controls: the first Valve pad without motion of its own (Steam Input's pad, or InputPlumber's 28de:11ff), driven by the Thor's IMU (deck_imu_thread)
     if (SDL_GetGamepadVendor(gp) == 0x28de && !g_pads[s].has_gyro) atomic_compare_exchange_strong(&g_builtin, &expected, (int)id);
     note("controller: %s → player %d%s%s%s%s", name ? name : "?", player + 1, g_pads[s].has_gyro ? ", motion" : "", g_pads[s].rumble ? ", rumble" : "", pad_labelled(gp) ? ", by labels" : "",
@@ -230,6 +240,19 @@ static void level_apply(level_state *l, float acc[3], float gyro[3], float dt) {
     float gy = gyro[1] * c - gyro[2] * s, gz = gyro[1] * s + gyro[2] * c; gyro[1] = gy; gyro[2] = gz;
 }
 static int level_wanted(void) { return env_int("PNL_MOTION_LEVEL", 1) && dm_opmode && dm_opmode() != 0; }
+#ifdef __ANDROID__
+static int imu_sample(float acc[3], float gyro[3]) {   // Android's own sensors, as deck_imu_thread's
+    static int first, lv_mode = -1; static level_state lv; static uint64_t last_ns;
+    int dev = atomic_load(&g_builtin); if (dev < 0) return 1;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    int lw = level_wanted(); if (lw != lv_mode) { lv_mode = lw; lv.on = 0; note("the handheld's motion %s", lw ? "as a controller held flat (docked: its tilt taken off)" : "in its own frame"); }
+    if (lw) level_apply(&lv, acc, gyro, last_ns ? (float)((double)(now - last_ns) / 1e9) : 0);
+    last_ns = now;
+    if (!first++) note("the handheld's motion drives controller %d (player %d)", dev, nxhost_input_device_player(dev) + 1);
+    if (!nxhost_input_motion(dev, acc, gyro)) { note("motion is off in the host: the handheld's sensor is not read"); return 0; }
+    return 1;
+}
+#endif
 static void *deck_imu_thread(void *arg) {
     (void)arg;
     const char *e = getenv("PNL_DECK_IMU"); char path[64]; int logged_none = 0;
@@ -266,12 +289,18 @@ static void *deck_imu_thread(void *arg) {
 }
 static void deck_imu_start(void) {
     const char *e = getenv("PNL_DECK_IMU"); if (!env_int("PNL_GYRO", 1) || (e && !strcmp(e, "0"))) return;
+#ifdef __ANDROID__
+    pnl_android_imu(imu_sample); (void)deck_imu_thread; return;
+#endif
     pthread_t t; if (!pthread_create(&t, NULL, deck_imu_thread, NULL)) pthread_detach(t);
 }
 
 static void rumble(void *ctx, int player, float intensity, float sharpness) {
     (void)ctx;
     for (int i = 0; i < MAXPAD; i++) if (g_pads[i].gp && g_pads[i].rumble && nxhost_input_device_player((int)g_pads[i].id) == player) {
+#ifdef __ANDROID__
+        if (g_pads[i].rumble == 2) { pnl_android_vibrate(intensity, 5000); continue; }
+#endif
         float lo = intensity * (1.f - 0.6f * sharpness), hi = intensity * (0.4f + 0.6f * sharpness);
         SDL_RumbleGamepad(g_pads[i].gp, (Uint16)(lo * 65535.f), (Uint16)(hi * 65535.f), intensity > 0 ? 5000 : 0);   // renewed by the next change
     }
@@ -325,7 +354,7 @@ static void touch_layout(int w, int h) {
 static int run_capture(const char *const argv[], char *out, int cap) {
     int p[2]; if (pipe(p)) return -1;
     pid_t pid = fork();
-    if (pid == 0) { dup2(p[1], 1); close(p[0]); close(p[1]); execvp(argv[0], (char *const *)argv); _exit(127); }
+    if (pid == 0) { dup2(p[1], 1); close(p[0]); close(p[1]); execvp(argv[0], (char *const *)argv); _Exit(127); }
     close(p[1]); if (pid < 0) { close(p[0]); return -1; }
     int n = 0; ssize_t k; while (n < cap - 1 && (k = read(p[0], out + n, (size_t)(cap - 1 - n))) > 0) n += (int)k;
     close(p[0]); out[n] = 0; int st = 0; waitpid(pid, &st, 0);
@@ -336,6 +365,9 @@ static int text_input(void *ctx, const char *title, const char *sub, const char 
     (void)ctx; (void)max_chars;
     char prompt[512]; snprintf(prompt, sizeof prompt, "%s%s%s", sub && *sub ? sub : (guide && *guide ? guide : "Enter text"), "", "");
     const char *t = title && *title ? title : "Peanuts Native";
+#ifdef __ANDROID__
+    { int r = pnl_android_ask(title, sub, guide, initial, max_chars, min_chars, out, out_cap); if (r >= 0) return r; }
+#endif
     const char *zen[] = {"zenity", "--entry", "--title", t, "--text", prompt, "--entry-text", initial ? initial : "", NULL};
     const char *kd[] = {"kdialog", "--title", t, "--inputbox", prompt, initial ? initial : "", NULL};
     char buf[1024]; int r = run_capture(zen, buf, sizeof buf);
@@ -352,6 +384,9 @@ void pnl_pad_pulse(float amplitude, int ms) {
     if (amplitude <= 0 || ms <= 0) return;
     if (amplitude > 1) amplitude = 1;
     if (ms > 1000) ms = 1000;
+#ifdef __ANDROID__
+    pnl_android_vibrate(amplitude, ms); return;   // the page's own pulses: the handheld under the finger
+#endif
     for (int i = 0; i < MAXPAD; i++) if (g_pads[i].gp && g_pads[i].rumble) SDL_RumbleGamepad(g_pads[i].gp, (Uint16)(amplitude * 65535.f), (Uint16)(amplitude * 65535.f), (Uint32)ms);
 }
 void pnl_companion_start(void);
@@ -396,6 +431,10 @@ void pnl_log_limit(void);   // pnl_log.c
 int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IOLBF, 0);
     pnl_log_limit();
+#ifdef __ANDROID__
+    pnl_android_begin();
+    if (argc < 2) pnl_android_exit(2);
+#endif
     int tls = pnl_tls_check();
     if (tls) { note("[RED] this build's thread slot is at tpidr_el0 %+d, not +16: games would crash. Please report this with your system details.", tls); return 3; }
     if (argc < 2) { fprintf(stderr, "usage: peanuts-run <pack folder>   (normally started by Peanuts Native)\n"); extern unsigned pnl_tables_check(void); fprintf(stderr, "takeovers: %u, ok\n", pnl_tables_check()); return 2; }
@@ -420,6 +459,11 @@ int main(int argc, char **argv) {
     }
 
     SDL_SetHint(SDL_HINT_APP_NAME, "Peanuts Native");
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");   // the engine suspends itself (GameActivity's lifecycle calls)
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");   // controllers through Android itself, which has them paired
+#endif
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "256");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
@@ -545,7 +589,7 @@ int main(int argc, char **argv) {
             case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
                 if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F11) { SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)); break; }
                 if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && (e.key.mod & SDL_KMOD_SHIFT)) { atomic_store(&g_quit, 1); break; }
-                if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F1) { pnl_menu_toggle(); break; }
+                if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_F1 || e.key.key == SDLK_AC_BACK)) { pnl_menu_toggle(); break; }   // (Android's Back)
                 if (pnl_menu_is_open()) {
                     if (e.type != SDL_EVENT_KEY_DOWN) break;
                     int m = e.key.key == SDLK_UP ? PNL_IN_UP : e.key.key == SDLK_DOWN ? PNL_IN_DOWN : e.key.key == SDLK_LEFT ? PNL_IN_LEFT : e.key.key == SDLK_RIGHT ? PNL_IN_RIGHT
