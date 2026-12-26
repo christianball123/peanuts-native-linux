@@ -4,8 +4,8 @@ for _l in sorted(glob.glob(os.environ['APPDIR'] + '/usr/lib/lib*_python.so'), ke
 import concurrent.futures as cf, ctypes, multiprocessing as mp, os, ssl, sqlite3, subprocess, sys, traceback, urllib.request
 def sq(x): return x * x
 def try_(name, f):
-    try: print('ok  ', name, f())
-    except BaseException as e: print('FAIL', name, repr(e)); traceback.print_exc(limit=3)
+    try: print('ok  ', name, f(), flush=True)
+    except BaseException as e: print('FAIL', name, repr(e), flush=True); traceback.print_exc(limit=3)
 def pool(kind):
     with mp.get_context(kind).Pool(3) as p: return sum(p.map(sq, range(100)))
 def execu():
@@ -57,7 +57,8 @@ def hosts():   # unpacked from one stream (android/apk.sh, SetupActivity): each 
 def many(n):   # the main engine's translator, a program of its own there: started over and over, as a build does
     d = os.environ['APPDIR']; x = d + '/usr/lib/dotnet/'; e = {**os.environ, 'PATH': x + ':' + os.environ['PATH']}
     def one(i):
-        q = subprocess.run([x + 'dotnet', d + '/usr/share/peanuts-native/engine/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate.dll', '--source-sha'], capture_output=True, text=True, env=e); return q.returncode, q.stdout.strip()[:24], q.stderr.strip()[-200:]
+        try: q = subprocess.run([x + 'dotnet', d + '/usr/share/peanuts-native/engine/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate.dll', '--source-sha'], capture_output=True, text=True, env=e, timeout=30); return q.returncode, q.stdout.strip()[:24], q.stderr.strip()[-200:]
+        except subprocess.TimeoutExpired: return 'hung', '', ''   # (seen where arm64 code is translated; must not happen on an ARM machine)
     import collections, time; t = time.time()
     with cf.ThreadPoolExecutor(6) as ex: c = collections.Counter(ex.map(one, range(n)))
     return round(time.time() - t, 1), c.most_common(4)
