@@ -3,8 +3,9 @@
 #   env: ANDROID_HOME (emulator, platform-tools, system-images;android-34;google_apis;x86_64), BUILD_TOOLS; or apksigner, adb and docker
 set -uo pipefail
 APK=$1; O=$(mkdir -p "$2" && cd "$2" && pwd); export PATH=${ANDROID_HOME:-}/platform-tools:${ANDROID_HOME:-}/emulator:$PATH; P=org.peanutsnative.port; T=$(mktemp -d)
+if [ -n "${SIGNED:-}" ]; then "${BUILD_TOOLS:+$BUILD_TOOLS/}apksigner" verify --print-certs "$APK" || exit 1; cp "$APK" "$T/a.apk"; else   # SIGNED: a released package, installed as it is
 keytool -genkeypair -keystore "$T/k" -storepass android -alias t -keyalg RSA -keysize 2048 -validity 100 -dname CN=test 2>/dev/null
-"${BUILD_TOOLS:+$BUILD_TOOLS/}apksigner" sign --ks "$T/k" --ks-pass pass:android --out "$T/a.apk" "$APK"
+"${BUILD_TOOLS:+$BUILD_TOOLS/}apksigner" sign --ks "$T/k" --ks-pass pass:android --out "$T/a.apk" "$APK"; fi
 if [ "$(uname -m)" = aarch64 ]; then   # Android 13 in a container, which runs the app's arm64 code as it is
   sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; export ANDROID_SERIAL=localhost:5600
   docker run -d --name droid --privileged -p 5600:5555 redroid/redroid:13.0.0_64only-latest androidboot.redroid_width=1920 androidboot.redroid_height=1080 androidboot.redroid_dpi=320 androidboot.redroid_gpu_mode=guest || exit 1

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   s2:   # the Switch 2 engine's hosts, one library per game, in parts
-    if: ${{ !contains(github.event.head_commit.message, '[test run ') }}
+    if: ${{ !contains(github.event.head_commit.message, '[test r') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
@@ -66,9 +66,9 @@ jobs:
           path: out/
           compression-level: 0
           retention-days: 14
-  emulator:   # "[test run <id>]" in a commit's message: only this job, with the package that run built
+  emulator:   # "[test run <id>]" in a commit's message: only this job, with the package that run built; "[test release <tag>]": with the released one, as it is
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || contains(github.event.head_commit.message, '[test run ')) }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || contains(github.event.head_commit.message, '[test r')) }}
     strategy:   # Android 13 on arm64 without its rules (a container), Android 14 translated with them (an emulator)
       fail-fast: false
       matrix: { on: [ubuntu-24.04-arm, ubuntu-24.04] }
@@ -78,8 +78,13 @@ jobs:
       - uses: actions/checkout@v4
       - id: run
         env: { MSG: '${{ github.event.head_commit.message }}' }
-        run: r=$(printf %s "$MSG" | grep -oE '\[test run [0-9]+\]' | grep -oE '[0-9]+' | head -1); echo "id=${r:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+        run: r=$(printf %s "$MSG" | grep -oE '\[test run [0-9]+\]' | grep -oE '[0-9]+' | head -1); t=$(printf %s "$MSG" | grep -oE '\[test release android-[0-9.]+\]' | grep -oE 'android-[0-9.]+' | head -1); { echo "id=${r:-$GITHUB_RUN_ID}"; echo "tag=$t"; } >> "$GITHUB_OUTPUT"
+      - if: steps.run.outputs.tag != ''
+        run: |
+          mkdir -p out; cd out; u=https://github.com/$GITHUB_REPOSITORY/releases/download/${{ steps.run.outputs.tag }}
+          curl -fsSLO "$u/PeanutsNative-android.apk"; curl -fsSLO "$u/PeanutsNative-android.apk.sha256"; sha256sum -c PeanutsNative-android.apk.sha256
+      - if: steps.run.outputs.tag == ''
+        uses: actions/download-artifact@v4
         with: { name: apk, path: out, run-id: '${{ steps.run.outputs.id }}', github-token: '${{ github.token }}' }
       - name: a run on Android 13
         timeout-minutes: 55
@@ -90,7 +95,7 @@ jobs:
             yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" platform-tools emulator 'system-images;android-34;google_apis;x86_64' 'build-tools;35.0.1' >/dev/null || true
             export BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.1
           fi
-          bash android/emulator.sh out/PeanutsNative-android-unsigned.apk shots
+          if [ -f out/PeanutsNative-android.apk ]; then SIGNED=1 bash android/emulator.sh out/PeanutsNative-android.apk shots; else bash android/emulator.sh out/PeanutsNative-android-unsigned.apk shots; fi
       - name: the pictures and logs, in this log too
         if: always()
         run: python3 -m pip install -q --break-system-packages pillow; python3 android/shots_log.py shots

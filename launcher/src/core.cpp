@@ -2081,7 +2081,7 @@ bool update_check(UpdateInfo &out, std::string &why) {
     std::string body;
     const std::string FILE_NAME = kAndroid ? "PeanutsNative-android.apk" : "PeanutsNative-aarch64.AppImage";
     int rc = run_capture({"curl", "-fsSL", "--max-time", "12", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: peanuts-native-linux/" + P.version,
-                          "https://api.github.com/repos/" + update_repo() + (kAndroid ? "/releases?per_page=40" : "/releases/latest")}, {}, body, false);   // stdout alone: started from Steam, ld.so's complaint about the overlay comes before the answer
+                          "https://api.github.com/repos/" + update_repo() + (kAndroid ? "/releases?per_page=100" : "/releases/latest")}, {}, body, false);   // stdout alone: started from Steam, ld.so's complaint about the overlay comes before the answer
     if (rc != 0) { why = rc == 127 || rc == -1 ? "curl is not installed" : "GitHub could not be reached (offline, or no release yet)"; return false; }
     if (kAndroid) {   // Android's releases are among the others, tagged android-<version>: the newest of them, cut out of the list
         std::string best; size_t at = 0;
