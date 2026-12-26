@@ -60,6 +60,7 @@ jobs:
           [ -d work-android/companions ] || s="$s companions"
           [ -d work-android/turnip ] || s="$s turnip"
           mkdir -p out; STEPS="$s appdir apk" bash android/build.sh "$v" "$PWD/out/PeanutsNative-android-unsigned.apk"
+          mkdir -p list; python3 android/listing.py out/PeanutsNative-android-unsigned.apk > list/listing.tsv; python3 android/shots_log.py list
       - uses: actions/upload-artifact@v4
         with:
           name: apk
