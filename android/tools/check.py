@@ -40,6 +40,15 @@ print('rc', rc, 'extensions', n.value, 'mapped', any(d in l for l in open('/proc
     for d in sorted(glob.glob(os.environ['APPDIR'] + '/usr/share/peanuts-native/turnip/*') + glob.glob(os.environ['XDG_DATA_HOME'] + '/peanuts-native/drivers/*')):
         q = subprocess.run([sys.executable, '-c', code, d], capture_output=True, text=True); r[os.path.basename(d)] = (q.returncode, (q.stdout + q.stderr[-300:]).strip())
     return r
+def live():   # what the launcher runs while a game is played (core.cpp live_shaders_start), on two shaders written here as the host saves them (<key>.ctl, <key>.code): both must come out
+    import hashlib, struct, shutil, time; d = os.environ['TMPDIR'] + '/live'; shutil.rmtree(d, ignore_errors=True); os.makedirs(d + '/dump'); e = os.environ['APPDIR'] + '/usr/share/peanuts-native/engine'
+    for sph in (0x0461, 0x1462):   # a vertex and a pixel shader that end at once: header, then a scheduling word, EXIT, a branch to itself and NOPs
+        code = bytes.fromhex('78563412') + bytes(0x2c) + struct.pack('<I', sph) + bytes(0x4c) + struct.pack('<8Q', 0x001F8000FC0007E0, 0xE30000000007000F, 0xE2400FFFFF87000F, 0x50B0000000070F00, 0x001F8000FC0007E0, *[0x50B0000000070F00] * 3)
+        ctl = bytearray(0x880); ctl[:4] = bytes.fromhex('34127698'); struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code)); k = hashlib.sha256(bytes(ctl) + code).hexdigest()[:16]
+        open(f'{d}/dump/{k}.ctl', 'wb').write(ctl); open(f'{d}/dump/{k}.code', 'wb').write(code)
+    env = {**os.environ, 'DM_GAME': e + '/dm/games/010013C00E930000', 'J': '2', 'DM_SPLIT_WORKER': sys.executable}; t = time.time()
+    q = subprocess.run(['nice', '-n', '19', sys.executable, e + '/pnl_tool.py', 'live-shaders', d + '/dump', '-', d + '/live'], capture_output=True, text=True, env=env); o = q.stdout + q.stderr
+    assert q.returncode == 0 and 'modules 2, every one valid' in o and [f for f in os.listdir(d + '/live') if f.endswith('.lib')], o[-1500:]; return round(time.time() - t, 1), 's for 2'
 def hosts():   # unpacked from one stream (android/apk.sh, SetupActivity): each an ELF, marked as a program
     import hashlib; d = os.environ['APPDIR'] + '/usr/lib/cherry/'; r = []
     for f in sorted(os.listdir(d)):
@@ -68,6 +77,7 @@ if __name__ == '__main__':
     try_('switch 2 programs', lambda: hosts())
     try_('own driver, imported', lambda: driver())
     try_('drivers load', lambda: drivers_load())
+    try_('shaders made while playing', lambda: live())
     try_('translator', translator)
     try_('translator, many times', lambda: many(600 if os.uname().release.endswith('azure') else 150))
     junk = os.environ['TMPDIR'] + '/junk.nup'; open(junk, 'wb').write(b'x' * 5000)
