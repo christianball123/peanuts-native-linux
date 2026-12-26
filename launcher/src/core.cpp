@@ -929,7 +929,7 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                     });
                 }
                 if (rc && ue_missing) {   // the shaders, not the profile: a profile made from the game files would stop at the same place, after rewriting the code again
-                    j.add_line("[RED] This Unreal game's shaders are compressed, and Asterwake on Linux reads them only once decoded. Build the game once with Peanuts Native "
+                    j.add_line("[RED] This Unreal game's shaders are compressed, and Asterwake reads them only once decoded. Build the game once with Peanuts Native "
                                "(Game settings > Engine: Peanuts Native, then Build), then switch back to Asterwake and build again: it reuses the shaders Peanuts decoded, and the code it already rewrote");
                     return rc;
                 }
@@ -2252,7 +2252,7 @@ std::string local_join_error(const std::string &input) {
     }
     std::string s;
     if (!local_normalize(t, s)) return "That code has a letter codes don't use. Check it with the host.";
-    if (s.size() == 16) return "That code is for the room server of Peanuts Native on Android, which this version can't use. Ask for a code made on Linux.";
+    if (s.size() == 16) return kAndroid ? "That code is for the room server of the official Peanuts Native app, which this version can't use. Ask for a code made with this version." : "That code is for the room server of Peanuts Native on Android, which this version can't use. Ask for a code made on Linux.";
     { std::string h, k; if (online_join_parse(t, h, port, k)) return ""; }
     if (s.size() > 16) return "That online code isn't right. It has 24 letters and digits (or 28). Check it with the host.";
     if (s.size() < 5 || s.size() > 12) return "Room codes have 5 to 12 characters.";
