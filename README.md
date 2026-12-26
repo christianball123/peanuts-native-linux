@@ -6,6 +6,8 @@ replayed on Vulkan (Mesa Turnip), and its shaders are translated ahead of time. 
 
 Bring your own `prod.keys`, firmware (optional) and game dumps. Nothing from Nintendo is included or downloaded.
 
+**3DS games** have an app of their own, Pocket Armada, made from Pocket Native: see [pocket/README.md](pocket/README.md).
+
 ## Using it
 
 1. Copy `PeanutsNative-1.2.5-aarch64.AppImage` to the Thor (e.g. `/var/home/armada/AppImages/`), make it executable

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pocket Armada
+Comment=3DS games as native programs, on both screens
+Exec=AppRun
+Icon=pocket-armada
+Terminal=false
+Categories=Game;

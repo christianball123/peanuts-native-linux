@@ -1,0 +1,13 @@
+#!/bin/sh
+# engine/power saver|balanced|performance|normal: the Power setting. ArmadaOS
+# has its own power profiles, so only performance changes anything, through the
+# helper Peanuts Native's Settings > Max clocks installs, where that is.
+helper=/etc/peanuts-native/pn-clocks
+held="${XDG_RUNTIME_DIR:-/tmp}/pocket-armada-clocks"
+[ -x "$helper" ] || exit 0
+case "$1" in
+    # held by a game of Peanuts Native's already, they are its to let go of
+    performance) [ "$("$helper" status 2>/dev/null)" = on ] || { sudo -n "$helper" on 2>/dev/null && : > "$held"; } ;;
+    *) [ ! -f "$held" ] || { sudo -n "$helper" off 2>/dev/null; rm -f "$held"; } ;;
+esac
+exit 0

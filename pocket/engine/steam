@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""engine/steam <title id> <name> [picture]: adds a game to Steam, to start from
+Game Mode, by asking the running Steam as SteamOS's own "Add to Steam" does.
+Its list of shortcuts is only read here.
+
+exits with 0 once Steam's list has the game, 2 where it had it before, 3 where
+Steam has not been set up, 4 where it was asked but its list does not show the
+game yet, and 1 on an error.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+FLAG = Path("/tmp/addnonsteamgamefile")
+HOME = Path.home()
+STEAMS = [".local/share/Steam", ".steam/steam", ".steam/root", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
+
+
+def lists():
+    """every user's shortcuts.vdf, there or not."""
+    users = {user.resolve() for steam in STEAMS for user in (HOME / steam / "userdata").glob("[0-9]*") if user.name != "0"}
+    return [user / "config/shortcuts.vdf" for user in users]
+
+
+def entry(value):
+    """a string of a .desktop file."""
+    return re.sub(r"[\r\n\t]", " ", value.replace("\\", "\\\\"))
+
+
+def argument(value):
+    """an argument of its Exec line, in quotes."""
+    return '"' + entry(re.sub(r'(["`$\\])', r"\\\1", value).replace("%", "%%")) + '"'
+
+
+def main(title, name, picture=None):
+    if not re.fullmatch(r"[0-9A-F]{16}", title):
+        return 1
+    # its path in ours, and in the desktop file Steam may keep instead
+    marks = (f"pocket-armada/{title}.desktop".encode(), f"--pocket-armada {title}".encode())
+    shortcuts = lists()
+    has = lambda: any(mark in path.read_bytes() for path in shortcuts if path.is_file() for mark in marks)
+    if not shortcuts:
+        return 3
+    if has():
+        return 2
+    appimage = (Path(__file__).resolve().parent.parent / "config/appimage").read_text().strip()
+    desktop = HOME / ".local/share/applications/pocket-armada" / f"{title}.desktop"
+    desktop.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["[Desktop Entry]", "Type=Application", f"Name={entry(name)}", f"Exec={argument(appimage)} --pocket-armada {title}", f"Path={entry(str(Path(appimage).parent))}"]
+    if picture and Path(picture).is_file():
+        lines.append(f"Icon={entry(picture)}")
+    desktop.write_text("\n".join([*lines, "Terminal=false", "NoDisplay=true", "Categories=Game;", ""]))
+    desktop.chmod(0o755)
+    steam = shutil.which("steam")
+    if not steam:
+        return 1
+    # Steam takes a path only while this is there, and removes it
+    os.close(os.open(FLAG, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644))
+    try:
+        try:
+            subprocess.run([steam, "steam://addnonsteamgame/" + quote(str(desktop), safe="")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
+        for _ in range(40):
+            if has():
+                return 0
+            time.sleep(0.5)
+        return 4
+    finally:
+        FLAG.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(*sys.argv[1:4]))
+    except (OSError, TypeError) as error:
+        print(f"engine/steam: {error}", file=sys.stderr)
+        sys.exit(1)

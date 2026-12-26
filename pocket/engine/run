@@ -1,0 +1,95 @@
+#!/bin/bash
+# engine/run [manage | <title id> | download-play]: Pocket Armada's app, which
+# each game it starts comes back to, or one game by itself. In place of Pocket
+# Native's own script, which takes a console's screen from EmulationStation:
+# here the screens go to windows, ArmadaOS's Game Mode's or a desktop's.
+#
+#   POCKET_ARMADA_BOTTOM=0       both screens on the top one
+#   POCKET_ARMADA_ROMS=<folder>  where new games are looked for at first
+#   ZAKURO_WINDOW=1280x720       a window of this size, not the whole screen
+dir="$(cd "$(dirname "$0")" && pwd)"
+root="$(dirname "$dir")"
+wanted="${1:-manage}"
+
+# what plays, with the folders as recompiler/abi/src/folders.rs has them
+choose() {
+    game="$root/games/$1" rom="$root/roms/$1.3ds" data="$root/saves/$1"
+    case "$1" in
+        manage) game="$dir" rom=--manage data="$root/config/manage" ;;
+        # its folder has no game of its own, its children are in it
+        download-play) rom="$game"; mkdir -p "$game" ;;
+        00040001*) game="$root/games/download-play/$1" ;;
+    esac
+    mkdir -p "$data" "$root/config"
+    # an update the power went out on as it put the new build in place
+    [ -f "$game/title.so" ] || [ ! -f "$game/title.so.old" ] || mv "$game/title.so.old" "$game/title.so"
+    export ZAKURO_DATA="$data" ZAKURO_RECOMPILED="$game/title.so" ZAKURO_SHADER_MANIFEST="$data/shaders.txt" ZAKURO_VERTEX_LIST="$game/vertex/vertex.txt"
+    # draws to leave out besides the game's options, as ZAKURO_DROP_DRAWS takes them
+    unset ZAKURO_DROP_DRAWS
+    [ ! -f "$data/drops.txt" ] || export ZAKURO_DROP_DRAWS="$(cat "$data/drops.txt")"
+    cd "$game" 2>/dev/null
+}
+
+case "$wanted" in
+    manage|download-play) ;;
+    *) [[ "$wanted" =~ ^[0-9A-Fa-f]{16}$ ]] || { echo "usage: engine/run [manage | download-play | <title id>]" >&2; exit 2; }
+       wanted="${wanted^^}"
+       # one removed since its shortcut was made: the app, to add it again
+       [ -d "$root/games/$wanted" ] || [ -d "$root/games/download-play/$wanted" ] || wanted=manage ;;
+esac
+
+export ZAKURO_FAST=1 ZAKURO_SDL=1 ZAKURO_ROOT="$root"
+export POCKET_NATIVE_TITLES="$dir/titles" POCKET_NATIVE_POWER="$dir/power" POCKET_NATIVE_CONFIG="$root/config"
+[ "${POCKET_ARMADA_BOTTOM:-1}" = 0 ] || export ZAKURO_BOTTOM="$dir/peanuts-bottom" ZAKURO_BOTTOM_LOG="$root/config/bottom.txt"
+# the AppImage's path, for Steam to start games by
+[ ! -f "$root/config/appimage" ] || export POCKET_NATIVE_STEAM="$dir/steam"
+for roms in "$POCKET_ARMADA_ROMS" "$HOME"/ROMs/{3ds,n3ds} "$HOME"/roms/{3ds,n3ds} "$HOME"/Emulation/roms/{3ds,n3ds} /run/media/*/{ROMs,roms}/{3ds,n3ds} /run/media/*/*/{ROMs,roms}/{3ds,n3ds} /run/media/*/{,*/}Emulation/roms/{3ds,n3ds} "$root/roms"; do
+    [ -n "$roms" ] && [ -d "$roms" ] && { export POCKET_NATIVE_ROMS="$roms"; break; }
+done
+
+# one at a time: two would write one game's saves
+mkdir -p "$root/config" "$root/roms"
+exec 9> "$root/config/running"
+if command -v flock >/dev/null && ! flock -w 5 9; then
+    echo "Pocket Armada is running already" >&2
+    exit 1
+fi
+
+# Steam and the desktop end the script: the game is to save and go
+child="" ended=""
+end() {
+    ended=1
+    [ -z "$child" ] || kill -TERM "$child" 2>/dev/null
+    # one that hangs is not to keep Steam waiting
+    [ -z "$child" ] || ( for _ in {1..12}; do sleep 1; kill -0 "$child" 2>/dev/null || exit; done; kill -KILL "$child" 2>/dev/null ) 9>&- >/dev/null 2>&1 &
+}
+trap end TERM INT HUP
+
+choose "$wanted"
+while true; do
+    # the run before's kept, a crash's log is asked for after the next start
+    [ ! -s "$data/log.txt" ] || mv -f "$data/log.txt" "$data/log.prev.txt"
+    "$dir/pocket-native" "$rom" > "$data/log.txt" 2>&1 9>&- &
+    child=$!
+    wait "$child"; status=$?
+    # a signal ends the wait, not the program
+    while kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
+    child=""
+    [ -z "$ended" ] || break
+    # the game picked in the app, or the child Download Play started
+    if [ $status -eq 4 ] && [ -f "$game/next" ]; then
+        next="$(cat "$game/next")"
+        rm -f "$game/next"
+        choose "$next"
+        continue
+    fi
+    # the menu's Reset
+    [ $status -ne 3 ] || continue
+    [ $status -eq 0 ] || echo "exit status $status" >> "$data/log.txt"
+    # and back to the app it was started from
+    [ "$wanted" = manage ] && [ "$game" != "$dir" ] || break
+    "$dir/power" normal
+    choose manage
+done
+"$dir/power" normal
+[ -n "$ended" ] || exit "$status"

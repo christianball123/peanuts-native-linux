@@ -1,0 +1,45 @@
+#!/bin/bash
+# Pocket Armada: puts the engine into the folder the games are in, once per
+# version, and starts it from there. The games built keep working by its files,
+# so it is not run from the AppImage.
+#
+#   PocketArmada-aarch64.AppImage                          the app
+#   PocketArmada-aarch64.AppImage --launch <title id>      a game by itself
+#   POCKET_ARMADA_HOME=<folder>                            in place of ~/Pocket Armada
+here="$(dirname "$(readlink -f "$0")")"
+root="${POCKET_ARMADA_HOME:-$HOME/Pocket Armada}"
+play=manage
+
+tell() {
+    echo "Pocket Armada: $1" >&2
+    if command -v kdialog >/dev/null; then kdialog --title "Pocket Armada" --error "$1"
+    elif command -v zenity >/dev/null; then zenity --error --title "Pocket Armada" --text "$1"
+    fi 2>/dev/null
+    exit 1
+}
+
+case "$1" in
+    --version) cat "$here/engine/VERSION"; exit 0 ;;
+    # Steam's shortcuts have the second, which engine/steam finds them by
+    --launch|--pocket-armada) play="$2" ;;
+    "") ;;
+    *) echo "usage: $(basename "${APPIMAGE:-$0}") [--launch <title id> | --version]" >&2; exit 2 ;;
+esac
+
+mkdir -p "$root/config" || tell "$root cannot be written to."
+if ! cmp -s "$here/engine/STAMP" "$root/engine/STAMP"; then
+    # not under a game being played, whose lock engine/run has
+    exec 8> "$root/config/running"
+    if ! command -v flock >/dev/null || flock -n 8; then
+        rm -rf "$root/engine.new"
+        cp -r "$here/engine" "$root/engine.new" || { rm -rf "$root/engine.new"; tell "The engine could not be copied to $root. Is there space left?"; }
+        chmod -R u+w "$root/engine.new"
+        rm -rf "$root/engine.old"
+        [ ! -d "$root/engine" ] || mv "$root/engine" "$root/engine.old"
+        mv "$root/engine.new" "$root/engine" || tell "The engine could not be put into $root."
+        rm -rf "$root/engine.old"
+    fi
+    exec 8>&-
+fi
+[ -z "$APPIMAGE" ] || echo "$APPIMAGE" > "$root/config/appimage"
+exec "$root/engine/run" "$play"

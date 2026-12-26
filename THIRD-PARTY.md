@@ -39,4 +39,6 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | Inter (launcher font) | rsms.me/inter | SIL OFL 1.1 |
 | Noto Sans subset (stand-in game font) | dm/third_party/fonts | SIL OFL 1.1 |
 
+Pocket Armada (`pocket/`) is a separate program with a list of its own: [pocket/NOTICE.md](pocket/NOTICE.md).
+
 It contains no Nintendo code, keys or firmware, never downloads any, and plays only games you dumped from your own console.

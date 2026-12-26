@@ -14,7 +14,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'LICENSE']
+    paths-ignore: ['**.md', 'LICENSE', 'pocket/**', '.github/workflows/pocket.yml']   # Pocket Armada has a workflow of its own
 permissions:
   contents: write
 concurrency:

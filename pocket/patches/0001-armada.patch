@@ -1,0 +1,2019 @@
+diff --git a/engine/gpu/src/bottom.rs b/engine/gpu/src/bottom.rs
+new file mode 100644
+index 0000000..b1e377e
+--- /dev/null
++++ b/engine/gpu/src/bottom.rs
+@@ -0,0 +1,407 @@
++//! a handheld's second panel under ArmadaOS: in its Game Mode the bottom
++//! screen is a display of its own that a window here can not go to, so a small
++//! program, the one ZAKURO_BOTTOM names, has the window there. It shows the
++//! pictures the GL thread leaves in a file both have in memory and gives back
++//! the fingers on it. The file is laid out as pnl_bottom.h has it, of Peanuts
++//! Native for Linux, whose program it is.
++
++use std::ffi::CString;
++use std::os::fd::AsRawFd;
++use std::os::unix::process::{CommandExt, ExitStatusExt};
++use std::path::{Path, PathBuf};
++use std::process::{Child, Command, Stdio};
++use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
++use std::sync::Mutex;
++use std::time::{Duration, Instant};
++
++const MAGIC: u32 = 0x3142_4E50;
++const VERSION: u32 = 1;
++const SIDE: usize = 2048;
++const RING: u32 = 128;
++const PIXELS: usize = 8192;
++const PICTURE: usize = SIDE * SIDE * 4;
++const LENGTH: usize = PIXELS + 2 * PICTURE;
++/// what the program exits with where there is no second panel.
++const NO_SCREEN: i32 = 3;
++/// the file's name, before the number of the process that made it.
++const NAME: &str = "pocket-armada-bottom-";
++/// ArmadaOS's way to start a program on the bottom screen in Game Mode.
++const RUN_BOTTOM: &str = "/usr/bin/armada-run-bottom";
++
++#[repr(C)]
++struct Finger {
++    id: AtomicI32,
++    x: AtomicU32,
++    y: AtomicU32,
++    down: AtomicI32,
++}
++
++#[repr(C)]
++struct Header {
++    magic: AtomicU32,
++    version: AtomicU32,
++    host: AtomicU32,
++    helper: AtomicU32,
++    width: AtomicU32,
++    height: AtomicU32,
++    ready: AtomicU32,
++    quit: AtomicU32,
++    sequence: AtomicU64,
++    frame_width: AtomicU32,
++    frame_height: AtomicU32,
++    fingers: AtomicU32,
++    shown: AtomicU32,
++    place: [AtomicU8; 64],
++    finger: [Finger; RING as usize],
++}
++
++/// the file in memory, null until there is one; it stays for good.
++static MAP: AtomicPtr<Header> = AtomicPtr::new(std::ptr::null_mut());
++static UP: AtomicBool = AtomicBool::new(false);
++static STOPPING: AtomicBool = AtomicBool::new(false);
++static CHILD: AtomicI32 = AtomicI32::new(0);
++static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
++/// where the screen was last drawn on the panel: left, top, width, height.
++static AREA: Mutex<[f32; 4]> = Mutex::new([0.0; 4]);
++static TOUCH: Mutex<Touch> = Mutex::new(Touch { finger: None, at: (0.0, 0.0), until: None });
++
++/// the place in the list of displays of the one the main window is on.
++static TAKEN: AtomicI32 = AtomicI32::new(0);
++
++/// says which display the main window is on, for the second one to leave it.
++pub fn avoid(place: usize) {
++    TAKEN.store(place as i32, Ordering::Relaxed);
++}
++
++fn header() -> Option<&'static Header> {
++    // SAFETY: null or the map, whose fields are all atomics and which is
++    // never unmapped
++    unsafe { MAP.load(Ordering::Acquire).as_ref() }
++}
++
++/// the finger that touches the screen, the first down, held for a moment once
++/// lifted so that a tap shorter than a frame is not missed.
++struct Touch {
++    finger: Option<i32>,
++    at: (f32, f32),
++    until: Option<Instant>,
++}
++
++/// how long a touch lasts at least, two of a 30 frames a second game's.
++const TAP: Duration = Duration::from_millis(66);
++
++impl Touch {
++    /// a finger down or moved, or lifted, at a point of the panel.
++    fn take(&mut self, id: i32, (x, y): (f32, f32), down: bool, [left, top, width, height]: [f32; 4], now: Instant) {
++        if width <= 0.0 || height <= 0.0 {
++            return;
++        }
++        let (across, along) = ((x - left) / width, (y - top) / height);
++        let at = (across.clamp(0.0, 1.0), along.clamp(0.0, 1.0));
++        match self.finger {
++            // one starting on the bars beside the screen touches nothing, one
++            // that went there from the screen stays on its edge
++            None if down && (0.0..=1.0).contains(&across) && (0.0..=1.0).contains(&along) => (self.finger, self.at, self.until) = (Some(id), at, Some(now + TAP)),
++            Some(held) if held == id && down => self.at = at,
++            Some(held) if held == id => self.finger = None,
++            _ => {}
++        }
++    }
++
++    fn now(&self, now: Instant) -> Option<(f32, f32)> {
++        (self.finger.is_some() || self.until.is_some_and(|until| now < until)).then_some(self.at)
++    }
++}
++
++/// a finger on the second panel's screen, across and down it from 0 to 1.
++pub fn touch() -> Option<(f32, f32)> {
++    TOUCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner).now(Instant::now())
++}
++
++/// the second panel's size while its window is up.
++pub fn panel() -> Option<(i32, i32)> {
++    if !UP.load(Ordering::Acquire) {
++        return None;
++    }
++    let header = header()?;
++    let (width, height) = (header.width.load(Ordering::Acquire), header.height.load(Ordering::Acquire));
++    (width > 0 && height > 0).then(|| (width.min(SIDE as u32) as i32, height.min(SIDE as u32) as i32))
++}
++
++/// where a picture of this size, its rows bottom first as GL reads them, is
++/// shown on the second panel, the screen in it over this area.
++pub fn publish(rows: &[u8], (width, height): (usize, usize), area: [f32; 4]) {
++    let Some(header) = header() else { return };
++    if width == 0 || height == 0 || width > SIDE || height > SIDE || rows.len() < width * height * 4 {
++        return;
++    }
++    let sequence = header.sequence.load(Ordering::Relaxed) + 1;
++    // SAFETY: the map is LENGTH long, and this picture's half of it is the one
++    // the window does not show, as only the GL thread publishes
++    let to = unsafe { std::slice::from_raw_parts_mut((header as *const Header as *mut u8).add(PIXELS + (sequence as usize & 1) * PICTURE), width * height * 4) };
++    for (to, row) in to.chunks_exact_mut(width * 4).zip(rows[..width * height * 4].chunks_exact(width * 4).rev()) {
++        to.copy_from_slice(row);
++    }
++    header.frame_width.store(width as u32, Ordering::Release);
++    header.frame_height.store(height as u32, Ordering::Release);
++    header.sequence.store(sequence, Ordering::Release);
++    // the window stretches the picture over all of the panel
++    let across = header.width.load(Ordering::Acquire) as f32 / width as f32;
++    let down = header.height.load(Ordering::Acquire) as f32 / height as f32;
++    *AREA.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = [area[0] * across, area[1] * down, area[2] * across, area[3] * down];
++}
++
++/// a window there for a test, of this size: its map's bytes from the last
++/// picture published on, and the picture's size.
++#[cfg(test)]
++pub(crate) fn pretend((width, height): (u32, u32)) -> impl Fn() -> (u64, (u32, u32), &'static [u8]) {
++    let path = make().unwrap();
++    std::fs::remove_file(path).unwrap();
++    let header = header().unwrap();
++    header.width.store(width, Ordering::Release);
++    header.height.store(height, Ordering::Release);
++    move || {
++        let sequence = header.sequence.load(Ordering::Acquire);
++        // SAFETY: the half of the map the last picture is in
++        let rows = unsafe { std::slice::from_raw_parts((header as *const Header as *const u8).add(PIXELS + (sequence as usize & 1) * PICTURE), PICTURE) };
++        (sequence, (header.frame_width.load(Ordering::Acquire), header.frame_height.load(Ordering::Acquire)), rows)
++    }
++}
++
++/// removes the files of runs that were killed, 32 MB each.
++fn sweep(dir: &Path) {
++    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
++        let of = entry.file_name().to_str().and_then(|name| name.strip_prefix(NAME)?.parse().ok());
++        if of.is_some_and(|process: u32| !alive(process)) {
++            let _ = std::fs::remove_file(entry.path());
++        }
++    }
++}
++
++/// the file, made in memory where that can be.
++fn make() -> std::io::Result<PathBuf> {
++    sweep(Path::new("/dev/shm"));
++    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
++    let mut last = std::io::Error::from(std::io::ErrorKind::NotFound);
++    for dir in [Some(PathBuf::from("/dev/shm")), runtime, Some(std::env::temp_dir())].into_iter().flatten() {
++        let path = dir.join(format!("{NAME}{}", std::process::id()));
++        let _ = std::fs::remove_file(&path);
++        match open(&path) {
++            Ok(()) => return Ok(path),
++            Err(error) => last = error,
++        }
++    }
++    Err(last)
++}
++
++fn open(path: &Path) -> std::io::Result<()> {
++    use std::os::unix::fs::OpenOptionsExt;
++    let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)?;
++    file.set_len(LENGTH as u64)?;
++    // SAFETY: a map of the whole file, which stays its length
++    let map = unsafe { libc::mmap(std::ptr::null_mut(), LENGTH, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
++    if map == libc::MAP_FAILED {
++        let error = std::io::Error::last_os_error();
++        let _ = std::fs::remove_file(path);
++        return Err(error);
++    }
++    MAP.store(map.cast(), Ordering::Release);
++    let header = header().unwrap();
++    header.host.store(std::process::id(), Ordering::Release);
++    header.version.store(VERSION, Ordering::Release);
++    header.magic.store(MAGIC, Ordering::Release);
++    Ok(())
++}
++
++fn spawn(program: &Path, map: &Path, again: bool) -> std::io::Result<(Child, bool)> {
++    let armada = std::env::var_os("PNL_BOTTOM_DIRECT").is_none_or(|direct| direct == "0") && Path::new(RUN_BOTTOM).exists();
++    let mut command = if armada {
++        let mut command = Command::new(RUN_BOTTOM);
++        command.arg("--").arg(program).env("PNL_BOTTOM_ARMADA", "1");
++        command
++    } else {
++        Command::new(program)
++    };
++    command.arg(map).env_remove("LD_PRELOAD").env("PNL_GAME_DISPLAY", TAKEN.load(Ordering::Relaxed).to_string()).stdin(Stdio::null());
++    if let Some(path) = std::env::var_os("ZAKURO_BOTTOM_LOG") {
++        let log = std::fs::OpenOptions::new().create(true).write(true).append(again).truncate(!again).open(path);
++        if let Some((out, error)) = log.ok().and_then(|log| Some((log.try_clone().ok()?, log))) {
++            command.stdout(out).stderr(error);
++        }
++    }
++    // SAFETY: setsid is safe between fork and exec
++    unsafe {
++        command.pre_exec(|| {
++            libc::setsid();
++            Ok(())
++        })
++    };
++    command.spawn().map(|child| (child, armada))
++}
++
++/// brings the second panel's window up, once, where ZAKURO_BOTTOM names the
++/// program for it, and keeps it up.
++pub fn start() {
++    static STARTED: AtomicBool = AtomicBool::new(false);
++    let Some(program) = std::env::var_os("ZAKURO_BOTTOM").filter(|program| !program.is_empty() && program != "0").map(PathBuf::from) else { return };
++    if STARTED.swap(true, Ordering::AcqRel) {
++        return;
++    }
++    let map = match make() {
++        Ok(map) => map,
++        Err(error) => {
++            log::warn!("no memory to share with the bottom screen's window, {error}");
++            return;
++        }
++    };
++    *FILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(map.clone());
++    // SAFETY: a function that takes nothing, for the process's end
++    unsafe { libc::atexit(at_exit) };
++    if let Err(error) = std::thread::Builder::new().name("bottom screen".into()).spawn(move || keep(&program, &map)) {
++        log::warn!("no thread for the bottom screen, {error}");
++    }
++}
++
++/// closes the second panel's window, as the process's end does by itself.
++pub fn stop() {
++    at_exit();
++}
++
++extern "C" fn at_exit() {
++    STOPPING.store(true, Ordering::Release);
++    let Some(header) = header() else { return };
++    header.quit.store(1, Ordering::Release);
++    let (helper, child) = (header.helper.load(Ordering::Acquire) as i32, CHILD.load(Ordering::Acquire));
++    for process in [helper, if child == helper { 0 } else { child }] {
++        if process > 1 {
++            // SAFETY: a signal to the window's program, or what started it
++            unsafe { libc::kill(process, libc::SIGTERM) };
++        }
++    }
++    if let Some(path) = FILE.try_lock().ok().and_then(|mut file| file.take()).and_then(|path| CString::new(path.into_os_string().into_encoded_bytes()).ok()) {
++        // SAFETY: the path ends in 0
++        unsafe { libc::unlink(path.as_ptr()) };
++    }
++}
++
++fn alive(process: u32) -> bool {
++    // SAFETY: signal 0 only asks
++    process > 1 && (unsafe { libc::kill(process as i32, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH))
++}
++
++/// starts the window, again a few times when it closes, and takes its fingers.
++fn keep(program: &Path, map: &Path) {
++    let Some(header) = header() else { return };
++    let (mut tries, mut seen, mut starts) = (0, 0, 0);
++    while tries < 4 && !STOPPING.load(Ordering::Acquire) {
++        tries += 1;
++        starts += 1;
++        header.helper.store(0, Ordering::Release);
++        let (mut child, armada) = match spawn(program, map, starts > 1) {
++            Ok(started) => started,
++            Err(error) => {
++                log::warn!("could not start {} for the bottom screen, {error}", program.display());
++                return;
++            }
++        };
++        CHILD.store(child.id() as i32, Ordering::Release);
++        log::info!("the bottom screen's window starts{}", if armada { " through armada-run-bottom" } else { "" });
++        // armada-run-bottom may hand the window on and return
++        let mut handed: Option<Instant> = None;
++        loop {
++            if STOPPING.load(Ordering::Acquire) {
++                return;
++            }
++            match child.try_wait() {
++                Ok(Some(status)) if handed.is_none() => {
++                    CHILD.store(0, Ordering::Release);
++                    if status.code() == Some(NO_SCREEN) {
++                        log::info!("no second screen here, both go to the one window");
++                        UP.store(false, Ordering::Release);
++                        return;
++                    }
++                    if !(armada && status.success()) {
++                        log::warn!("the bottom screen's window closed, {}", status.signal().map_or_else(|| format!("exit code {}", status.code().unwrap_or(-1)), |signal| format!("signal {signal}")));
++                        break;
++                    }
++                    handed = Some(Instant::now() + Duration::from_secs(8));
++                }
++                Err(_) => break,
++                _ => {}
++            }
++            let helper = header.helper.load(Ordering::Acquire);
++            if handed.is_some_and(|until| if helper == 0 { Instant::now() > until } else { !alive(helper) }) {
++                log::warn!("the bottom screen's window closed");
++                break;
++            }
++            let ready = header.ready.load(Ordering::Acquire);
++            if ready != seen {
++                (seen, tries) = (ready, 1);
++                let place: Vec<u8> = header.place.iter().map(|byte| byte.load(Ordering::Relaxed)).take_while(|&byte| byte != 0).collect();
++                log::info!("the bottom screen is {}x{}, on {}", header.width.load(Ordering::Acquire), header.height.load(Ordering::Acquire), String::from_utf8_lossy(&place));
++                UP.store(true, Ordering::Release);
++            }
++            fingers(header);
++            std::thread::sleep(Duration::from_millis(if UP.load(Ordering::Relaxed) { 4 } else { 20 }));
++        }
++        UP.store(false, Ordering::Release);
++        TOUCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finger = None;
++        std::thread::sleep(Duration::from_secs(tries));
++    }
++    if !STOPPING.load(Ordering::Acquire) {
++        log::warn!("the bottom screen's window keeps closing, both screens go to the one window");
++    }
++}
++
++fn fingers(header: &Header) {
++    static READ: AtomicU32 = AtomicU32::new(0);
++    let head = header.fingers.load(Ordering::Acquire);
++    let mut next = READ.load(Ordering::Relaxed);
++    if next == head {
++        return;
++    }
++    if head.wrapping_sub(next) > RING {
++        next = head.wrapping_sub(RING);
++    }
++    let area = *AREA.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    let mut touch = TOUCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    while next != head {
++        let finger = &header.finger[(next % RING) as usize];
++        let at = (f32::from_bits(finger.x.load(Ordering::Relaxed)), f32::from_bits(finger.y.load(Ordering::Relaxed)));
++        touch.take(finger.id.load(Ordering::Relaxed), at, finger.down.load(Ordering::Relaxed) != 0, area, Instant::now());
++        next = next.wrapping_add(1);
++    }
++    READ.store(head, Ordering::Relaxed);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_header_is_laid_out_as_the_windows_program_has_it() {
++        use std::mem::offset_of;
++        assert_eq!([offset_of!(Header, sequence), offset_of!(Header, frame_width), offset_of!(Header, fingers), offset_of!(Header, place), offset_of!(Header, finger)], [32, 40, 48, 56, 120]);
++        assert_eq!(std::mem::size_of::<Header>(), 120 + 128 * 16);
++        assert!(std::mem::size_of::<Header>() <= PIXELS);
++    }
++
++    #[test]
++    fn fingers_touch_the_screen_and_not_the_bars_beside_it() {
++        // a 4:3 screen across the Thor's 1240x1080 panel
++        let (area, now) = ([0.0, 75.0, 1240.0, 930.0], Instant::now());
++        let mut touch = Touch { finger: None, at: (0.0, 0.0), until: None };
++        touch.take(1, (620.0, 40.0), true, area, now);
++        assert_eq!(touch.now(now), None);
++        touch.take(2, (620.0, 540.0), true, area, now);
++        assert_eq!(touch.now(now), Some((0.5, 0.5)));
++        // another finger changes nothing, and one off the edge stays on it
++        touch.take(3, (0.0, 100.0), true, area, now);
++        touch.take(2, (1240.0, 1079.0), true, area, now);
++        assert_eq!(touch.now(now), Some((1.0, 1.0)));
++        // a tap is held long enough for a frame to see it
++        touch.take(2, (1240.0, 1079.0), false, area, now);
++        assert_eq!(touch.now(now), Some((1.0, 1.0)));
++        assert_eq!(touch.now(now + TAP), None);
++    }
++}
+diff --git a/engine/gpu/src/lib.rs b/engine/gpu/src/lib.rs
+index 28001f9..ed25a9a 100644
+--- a/engine/gpu/src/lib.rs
++++ b/engine/gpu/src/lib.rs
+@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
+ 
+ mod overlay;
+ pub mod blend;
++#[cfg(feature = "gles")]
++pub mod bottom;
+ pub mod fog;
+ pub mod proctex;
+ pub mod format;
+@@ -15,6 +17,8 @@ mod mid;
+ pub mod raster;
+ pub mod registers;
+ pub mod renderer;
++#[cfg(feature = "gles")]
++pub mod sdl;
+ pub mod shader;
+ pub mod tev;
+ pub mod texture;
+@@ -127,7 +131,7 @@ pub(crate) fn top_shaped(width: f32, height: f32) -> Option<bool> {
+ }
+ 
+ #[cfg(feature = "gles")]
+-pub use raster::gles::{set_filter, set_filter_failed, filter_failed, set_look, Look, clipboard, compiling, compiling_stand_ins, preparing, skip_preparing, start_playing, waited_draws, laid_out, layout_scale, layout_size, note_compiler_crash, PanelClock, paste, second_window, set_drops, set_second_shows_top, set_second_stretched, set_second_window, set_stacked, set_top_crop, set_typing, set_window, stacked, stay_off_screen, typed, vulkan_note, vulkan_usable, adreno, choose_vulkan, shown, Typed, VULKAN_BUILT, ask_frame_rate, asked_frame_rate, refresh_rate, set_refresh_rate};
++pub use raster::gles::{set_filter, set_filter_failed, filter_failed, set_look, Look, clipboard, compiling, compiling_stand_ins, preparing, skip_preparing, start_playing, waited_draws, laid_out, layout_scale, layout_size, note_compiler_crash, PanelClock, paste, second_window, set_drops, set_second_shows_top, set_second_stretched, set_second_window, set_stacked, set_top_crop, set_typing, set_window, stacked, stay_off_screen, typed, vulkan_note, vulkan_usable, adreno, choose_vulkan, shown, Typed, VULKAN_BUILT, ask_frame_rate, asked_frame_rate, refresh_rate, set_refresh_rate, window_closed, window_fingers, window_keys};
+ 
+ /// when a present goes up, for the top screen's pictures between its last
+ /// two: the game's frame it goes up in, with the fraction of that frame
+diff --git a/engine/gpu/src/raster/gles.rs b/engine/gpu/src/raster/gles.rs
+index 4ff9bbe..e9ac565 100644
+--- a/engine/gpu/src/raster/gles.rs
++++ b/engine/gpu/src/raster/gles.rs
+@@ -33,6 +33,7 @@ mod lists;
+ mod packed;
+ mod prepare;
+ mod programs;
++mod sdl_window;
+ mod sources;
+ #[cfg(feature = "vulkan")]
+ #[cfg_attr(not(test), allow(dead_code))]
+@@ -96,6 +97,7 @@ use display::*;
+ use prepare::Precache;
+ use programs::*;
+ use sources::*;
++pub use sdl_window::{window_closed, window_fingers, window_keys};
+ pub use display::{set_filter, set_filter_failed, filter_failed, set_look, Look, ask_frame_rate, asked_frame_rate, clipboard, laid_out, layout_scale, layout_size, PanelClock, paste, refresh_rate, second_window, set_second_shows_top, set_second_stretched, set_refresh_rate, set_second_window, set_stacked, set_top_crop, set_typing, set_window, stacked, stay_off_screen, typed, Typed};
+ pub use programs::{compiling, compiling_stand_ins, note_compiler_crash, preparing, skip_preparing, start_playing, waited_draws};
+ pub(crate) use programs::{COMPILING, WAITED};
+@@ -2439,6 +2441,13 @@ fn next_job(receiver: &std::sync::mpsc::Receiver<(bool, Job)>, gl: GlRef) -> Opt
+             }
+         }
+     }
++    // a paused game draws nothing new, and its window has events all the same
++    while crate::sdl::wanted() {
++        match receiver.recv_timeout(std::time::Duration::from_millis(8)) {
++            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => sdl_window::idle(&gl),
++            job => return job.ok(),
++        }
++    }
+     let _ = gl;
+     receiver.recv().ok()
+ }
+@@ -3245,7 +3254,7 @@ impl Worker {
+                     if let Some(output) = output {
+                         let ((width, height), turn) = panel_shape(&output);
+                         set_layout(if turn.is_some_and(|turn| turn != 2) { (height, width) } else { (width, height) });
+-                        PANEL.with(|screen| *screen.borrow_mut() = Some(Panel { egl, output, program: None, fast_program: None, shrink_program: None, textures: [None, None], empty: None, linear: None, overlay: None, overlay_textures: HashMap::new(), between: Between::default(), canvas: None, second: None, filter: None, pictures: Default::default() }));
++                        PANEL.with(|screen| *screen.borrow_mut() = Some(Panel { egl, output, program: None, fast_program: None, shrink_program: None, textures: [None, None], empty: None, linear: None, overlay: None, overlay_textures: HashMap::new(), between: Between::default(), canvas: None, second: None, away: None, filter: None, pictures: Default::default() }));
+                     }
+                     // SAFETY: on the GL thread, its context current
+                     let _ = programs::RENDERER.set(unsafe { format!("{} ({})", gl.get_parameter_string(glow::RENDERER), gl.get_parameter_string(glow::VERSION)) });
+diff --git a/engine/gpu/src/raster/gles/display.rs b/engine/gpu/src/raster/gles/display.rs
+index 369f9fb..5afed29 100644
+--- a/engine/gpu/src/raster/gles/display.rs
++++ b/engine/gpu/src/raster/gles/display.rs
+@@ -3,6 +3,7 @@
+ 
+ use super::*;
+ use super::filter;
++use super::sdl_window::{Away, SdlWindow};
+ use std::ffi::{c_char, CStr, OsStr};
+ 
+ type SdlGetError = unsafe extern "C" fn() -> *const c_char;
+@@ -257,7 +258,7 @@ pub fn set_second_window(window: *mut c_void) {
+ 
+ /// whether there is a second window for a screen to go to.
+ pub fn second_window() -> bool {
+-    !SECOND_WINDOW.load(std::sync::atomic::Ordering::Acquire).is_null()
++    !SECOND_WINDOW.load(std::sync::atomic::Ordering::Acquire).is_null() || crate::bottom::panel().is_some()
+ }
+ 
+ /// which screen the second window shows, the top one or the bottom one.
+@@ -905,12 +906,13 @@ pub(super) fn panel_shape(output: &Output) -> ((i32, i32), Option<i32>) {
+         Output::Fbdev(window) => (window[0] as i32, window[1] as i32),
+         Output::Window(size) => *size,
+         Output::Wayland(window) => window.size,
++        Output::Sdl(window) => window.size,
+         Output::Offscreen(_) => offscreen_size(),
+     };
+     // a window turns with the device itself
+     let turn = match output {
+         Output::Kms(_) | Output::Fbdev(_) => panel_turn(size.0, size.1),
+-        Output::Window(_) | Output::Wayland(_) | Output::Offscreen(_) => None,
++        Output::Window(_) | Output::Wayland(_) | Output::Sdl(_) | Output::Offscreen(_) => None,
+     };
+     (size, turn)
+ }
+@@ -1140,6 +1142,54 @@ pub(super) unsafe fn draw_second(
+     if egl.egl.MakeCurrent(egl.display, surface, surface, egl.context) == 0 {
+         return Err(format!("could not make the second window current, 0x{:X}", egl.egl.GetError()));
+     }
++    let drawn = draw_alone(gl, panel, program, linear, empty, None, (width, height), parts);
++    let swapped = egl.egl.SwapBuffers(egl.display, surface) != 0;
++    egl.egl.MakeCurrent(egl.display, egl.surface(), egl.surface(), egl.context);
++    drawn?;
++    if !swapped {
++        log::warn!("could not swap the second window's buffers, 0x{:X}", egl.egl.GetError());
++    }
++    Ok(())
++}
++
++/// draws the second panel's screen into a picture its window's program shows.
++pub(super) unsafe fn draw_away(gl: &glow::Context, panel: &mut Panel, program: glow::Program, linear: glow::Sampler, empty: glow::VertexArray, size: (i32, i32), parts: Vec<Part>) -> Result<(), String> {
++    if panel.away.as_ref().is_some_and(|away| away.size() != size) {
++        panel.away.take().unwrap().delete(gl);
++    }
++    if panel.away.is_none() {
++        panel.away = Some(Away::new(gl, size)?);
++    }
++    let Some(mut away) = panel.away.take() else { return Ok(()) };
++    let mut drawn = Ok(());
++    let shown = parts.iter().any(|part| matches!(part, Part::Overlay(_)));
++    if let Some(framebuffer) = away.begin(gl, shown) {
++        match draw_alone(gl, panel, program, linear, empty, Some(framebuffer), size, parts) {
++            Ok(area) => {
++                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
++                away.end(gl, area.map(|side| side as f32));
++            }
++            Err(error) => drawn = Err(error),
++        }
++        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
++    }
++    panel.away = Some(away);
++    drawn
++}
++
++/// draws one screen by itself into the framebuffer of this size, filling it,
++/// with the cursor over it, and says where the screen went.
++#[allow(clippy::too_many_arguments)]
++unsafe fn draw_alone(
++    gl: &glow::Context,
++    panel: &mut Panel,
++    program: glow::Program,
++    linear: glow::Sampler,
++    empty: glow::VertexArray,
++    framebuffer: Option<glow::Framebuffer>,
++    (width, height): (i32, i32),
++    parts: Vec<Part>,
++) -> Result<[i32; 4], String> {
+     // the screen's own size is the layout here, its area all of it
+     let mut layout = parts
+         .iter()
+@@ -1163,7 +1213,7 @@ pub(super) unsafe fn draw_second(
+         layout = (width, height);
+     }
+     let fit = Fit::new(layout, (width, height));
+-    gl.bind_framebuffer(glow::FRAMEBUFFER, None);
++    gl.bind_framebuffer(glow::FRAMEBUFFER, framebuffer);
+     gl.viewport(0, 0, width, height);
+     gl.disable(glow::SCISSOR_TEST);
+     gl.disable(glow::BLEND);
+@@ -1175,14 +1225,8 @@ pub(super) unsafe fn draw_second(
+     gl.active_texture(glow::TEXTURE0);
+     gl.bind_sampler(0, None);
+     gl.uniform_1_i32(gl.get_uniform_location(program, "source").as_ref(), 0);
+-    let drawn = draw_parts(gl, panel, program, linear, None, height, fit, layout, parts);
+-    let swapped = egl.egl.SwapBuffers(egl.display, surface) != 0;
+-    egl.egl.MakeCurrent(egl.display, egl.surface(), egl.surface(), egl.context);
+-    drawn?;
+-    if !swapped {
+-        log::warn!("could not swap the second window's buffers, 0x{:X}", egl.egl.GetError());
+-    }
+-    Ok(())
++    draw_parts(gl, panel, program, linear, framebuffer, height, fit, layout, parts)?;
++    Ok(fit.area([0, 0, layout.0, layout.1]))
+ }
+ 
+ /// draws each part into the framebuffer bound, height pixels high, the
+@@ -1444,6 +1488,14 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
+                     return Ok(());
+                 }
+             }
++            if let Output::Sdl(window) = &mut panel.output {
++                window.pump_events();
++                if window.size != window.layout_size {
++                    log::info!("the window is {}x{} now", window.size.0, window.size.1);
++                    window.layout_size = window.size;
++                    set_layout(window.size);
++                }
++            }
+             let ((panel_width, panel_height), turn) = panel_shape(&panel.output);
+             let panel_framebuffer = match &panel.output {
+                 Output::Offscreen(framebuffer) => Some(*framebuffer),
+@@ -1507,7 +1559,8 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
+             // the screen the second window shows, and the cursor when that is
+             // the bottom one, go there; the rest to the panel
+             let second = second_surface(panel);
+-            let (parts, second_parts): (Vec<Part>, Vec<Part>) = match second {
++            let away = second.map_or_else(crate::bottom::panel, |_| None);
++            let (parts, second_parts): (Vec<Part>, Vec<Part>) = match second.map(|(_, size)| size).or(away) {
+                 Some(_) => {
+                     let top = SECOND_SHOWS_TOP.load(std::sync::atomic::Ordering::Relaxed);
+                     parts.into_iter().partition(|part| match part {
+@@ -1576,11 +1629,13 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
+             }
+             if let Some((surface, size)) = second {
+                 draw_second(&gl, panel, program, linear, empty, surface, size, second_parts)?;
++            } else if let Some(size) = away {
++                draw_away(&gl, panel, program, linear, empty, size, second_parts)?;
+             }
+         }
+         match &mut panel.output {
+             Output::Kms(kms) => kms.flip(frames),
+-            Output::Fbdev(_) | Output::Window(_) | Output::Wayland(_) | Output::Offscreen(_) => Ok(()),
++            Output::Fbdev(_) | Output::Window(_) | Output::Wayland(_) | Output::Sdl(_) | Output::Offscreen(_) => Ok(()),
+         }
+     })
+ }
+@@ -1597,10 +1652,10 @@ pub enum Typed {
+     Cancel,
+ }
+ 
+-static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-static PASTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-static CLIPBOARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-static TYPED: std::sync::Mutex<Vec<Typed>> = std::sync::Mutex::new(Vec::new());
++pub(super) static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub(super) static PASTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub(super) static CLIPBOARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub(super) static TYPED: std::sync::Mutex<Vec<Typed>> = std::sync::Mutex::new(Vec::new());
+ 
+ /// while on, what the window's keyboard types is kept for typed, else let go.
+ pub fn set_typing(on: bool) {
+@@ -1630,7 +1685,7 @@ const KEYBOARD_EVENTS: (u32, u32) = (0x300, 0x3FF);
+ const EVENT: usize = 56;
+ 
+ #[derive(Debug, PartialEq)]
+-enum KeyEvent {
++pub(super) enum KeyEvent {
+     Typed(Typed),
+     Paste,
+     Other,
+@@ -1772,6 +1827,8 @@ pub(super) enum Output {
+     Window((i32, i32)),
+     /// a fullscreen Wayland window made through SDL2.
+     Wayland(Box<WaylandWindow>),
++    /// a window made through SDL3, on Wayland or X11.
++    Sdl(Box<SdlWindow>),
+     Offscreen(glow::Framebuffer),
+ }
+ 
+@@ -1793,6 +1850,8 @@ pub(super) struct Panel {
+     pub(super) canvas: Option<Canvas>,
+     /// the surface on the second window, the window and its size.
+     pub(super) second: Option<(egl::types::EGLSurface, *mut c_void, (i32, i32))>,
++    /// the pictures for a second panel another program has the window on.
++    pub(super) away: Option<Away>,
+     /// the filter over the screens by its name, none where it doesn't build,
+     /// and the pictures it keeps.
+     pub(super) filter: Option<(String, Option<filter::Filter>)>,
+@@ -2270,7 +2329,16 @@ impl Egl {
+                     set_refresh_rate(mode[3] as f64);
+                 }
+             }
++            let (egl, gl) = Egl::on_current()?;
++            CLIPBOARD.store(true, std::sync::atomic::Ordering::Relaxed);
++            Ok((egl, gl, window))
++        }
++    }
+ 
++    /// EGL as SDL left it, its window's surface and context current.
++    pub(super) fn on_current() -> Result<(Egl, glow::Context), String> {
++        // SAFETY: EGL calls about what is current, with room for what they fill
++        unsafe {
+             let library = open(&["libEGL.so.1", "libEGL.so"]).map_err(|why| format!("could not load libEGL, {why}"))?;
+             let gles = open(&["libGLESv2.so.2", "libGLESv2.so"]).ok();
+             let loaded = egl::Egl::load_with(|name| symbol(&library, name));
+@@ -2278,19 +2346,19 @@ impl Egl {
+             let surface = loaded.GetCurrentSurface(0x3059);
+             let context = loaded.GetCurrentContext();
+             if display.is_null() || surface.is_null() || context.is_null() {
+-                return Err(format!("SDL2 did not provide a current Wayland EGL context, 0x{:X}", loaded.GetError()));
++                return Err(format!("SDL did not provide a current EGL context, 0x{:X}", loaded.GetError()));
+             }
+             let mut config_id = 0;
+             if loaded.QuerySurface(display, surface, 0x3028, &mut config_id) == 0 {
+-                return Err(format!("could not query the Wayland EGL config, 0x{:X}", loaded.GetError()));
++                return Err(format!("could not query the window's EGL config, 0x{:X}", loaded.GetError()));
+             }
+             let mut count = 0;
+             if loaded.GetConfigs(display, std::ptr::null_mut(), 0, &mut count) == 0 || count == 0 {
+-                return Err(format!("could not list the Wayland EGL configs, 0x{:X}", loaded.GetError()));
++                return Err(format!("could not list the EGL configs, 0x{:X}", loaded.GetError()));
+             }
+             let mut configs = vec![std::ptr::null(); count as usize];
+             if loaded.GetConfigs(display, configs.as_mut_ptr(), count, &mut count) == 0 {
+-                return Err(format!("could not read the Wayland EGL configs, 0x{:X}", loaded.GetError()));
++                return Err(format!("could not read the EGL configs, 0x{:X}", loaded.GetError()));
+             }
+             let config = configs
+                 .into_iter()
+@@ -2298,7 +2366,7 @@ impl Egl {
+                     let mut id = 0;
+                     loaded.GetConfigAttrib(display, config, 0x3028, &mut id) != 0 && id == config_id
+                 })
+-                .ok_or("could not find SDL2's Wayland EGL config")?;
++                .ok_or("could not find SDL's EGL config")?;
+             loaded.SwapInterval(display, 1);
+             let gl = glow::Context::from_loader_function(|name| {
+                 let direct = gles.as_ref().map_or(std::ptr::null(), |gles| symbol(gles, name));
+@@ -2308,12 +2376,7 @@ impl Egl {
+                 let Ok(c_name) = CString::new(name) else { return std::ptr::null() };
+                 remember(name, loaded.GetProcAddress(c_name.as_ptr()) as *const c_void)
+             });
+-            CLIPBOARD.store(true, std::sync::atomic::Ordering::Relaxed);
+-            Ok((
+-                Egl { libraries: (library, gles), egl: loaded, display, config, context, surface: std::sync::atomic::AtomicPtr::new(surface as *mut c_void) },
+-                gl,
+-                window,
+-            ))
++            Ok((Egl { libraries: (library, gles), egl: loaded, display, config, context, surface: std::sync::atomic::AtomicPtr::new(surface as *mut c_void) }, gl))
+         }
+     }
+ 
+@@ -2405,6 +2468,11 @@ impl Egl {
+             log::info!("the screens go to a {}x{} window", size.0, size.1);
+             return Ok((egl, gl, Some(Output::Window(size))));
+         }
++        if crate::sdl::wanted() {
++            let (egl, gl, window) = SdlWindow::open()?;
++            crate::bottom::start();
++            return Ok((egl, gl, Some(Output::Sdl(Box::new(window)))));
++        }
+         if wayland(std::env::var_os("ZAKURO_WAYLAND").as_deref(), wayland_session()) == Wayland::First {
+             let (egl, gl, window) = Egl::new_wayland()?;
+             log::info!("the screens go to a {}x{} Wayland window", window.size.0, window.size.1);
+diff --git a/engine/gpu/src/raster/gles/sdl_window.rs b/engine/gpu/src/raster/gles/sdl_window.rs
+new file mode 100644
+index 0000000..ac32e30
+--- /dev/null
++++ b/engine/gpu/src/raster/gles/sdl_window.rs
+@@ -0,0 +1,503 @@
++//! the window the screens go to under a compositor, gamescope's in ArmadaOS's
++//! Game Mode or a desktop's, made through the SDL3 the engine carries, on
++//! Wayland or X11, and what its keyboard, mouse and touch screen do.
++
++use super::display::{Egl, KeyEvent, Typed, CLIPBOARD, PASTING, TYPED, TYPING};
++use super::*;
++use crate::sdl::{self, Event, Sdl};
++use std::sync::atomic::Ordering::Relaxed;
++use std::sync::{Mutex, PoisonError};
++
++const OPENGL: u64 = 0x2;
++const HIDDEN: u64 = 0x8;
++const RESIZABLE: u64 = 0x20;
++const HIGH_PIXEL_DENSITY: u64 = 0x2000;
++const CENTERED_ON: u32 = 0x2FFF_0000;
++
++/// SDL_TOUCH_MOUSEID, a mouse that is a finger already seen.
++const FINGER_MOUSE: u32 = u32::MAX;
++/// the mouse's left button among the fingers.
++const MOUSE: i32 = 1000;
++
++/// the fingers on the window, each's number and where, across and down it
++/// from 0 to 1, and those lifted since the frontend last looked.
++#[derive(Default)]
++struct Fingers {
++    down: Vec<(i32, f32, f32)>,
++    lifted: Vec<(i32, f32, f32)>,
++    /// SDL's number for each finger down, whose place here is its own.
++    numbers: [Option<u64>; 10],
++}
++
++static FINGERS: Mutex<Fingers> = Mutex::new(Fingers { down: Vec::new(), lifted: Vec::new(), numbers: [None; 10] });
++/// the keyboard's keys held, by SDL's scancodes, none while text is typed.
++static KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
++static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++type Points = Vec<(i32, f32, f32)>;
++
++/// the fingers down on the window and those lifted since the last call.
++pub fn window_fingers() -> (Points, Points) {
++    let mut fingers = FINGERS.lock().unwrap_or_else(PoisonError::into_inner);
++    (fingers.down.clone(), std::mem::take(&mut fingers.lifted))
++}
++
++/// the keyboard's keys held in the window, by SDL's scancodes.
++pub fn window_keys() -> Vec<u32> {
++    KEYS.lock().unwrap_or_else(PoisonError::into_inner).clone()
++}
++
++/// whether the window was asked to close, or the program to end.
++pub fn window_closed() -> bool {
++    CLOSED.load(Relaxed)
++}
++
++impl Fingers {
++    fn put(&mut self, id: i32, x: f32, y: f32) {
++        self.down.retain(|&(other, ..)| other != id);
++        self.down.push((id, x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
++    }
++
++    fn lift(&mut self, id: i32) {
++        if let Some(at) = self.down.iter().position(|&(other, ..)| other == id) {
++            let finger = self.down.remove(at);
++            self.lifted.push(finger);
++        }
++    }
++
++    /// a finger's or the mouse's event, in a window of this size.
++    fn take(&mut self, event: &Event, (width, height): (i32, i32)) {
++        match event.u32(0) {
++            kind @ 0x700..=0x703 => {
++                let number = event.u64(24);
++                let place = self.numbers.iter().position(|&other| other == Some(number));
++                match (kind, place) {
++                    // SDL_EVENT_FINGER_UP and SDL_EVENT_FINGER_CANCELED
++                    (0x701 | 0x703, Some(place)) => {
++                        self.numbers[place] = None;
++                        self.lift(place as i32);
++                    }
++                    (0x700 | 0x702, place) => {
++                        let Some(place) = place.or_else(|| self.numbers.iter().position(Option::is_none).filter(|_| kind == 0x700)) else { return };
++                        self.numbers[place] = Some(number);
++                        self.put(place as i32, event.f32(32), event.f32(36));
++                    }
++                    _ => {}
++                }
++            }
++            kind @ 0x400..=0x402 if event.u32(20) != FINGER_MOUSE => {
++                let (x, y) = (event.f32(28) / width.max(1) as f32, event.f32(32) / height.max(1) as f32);
++                match kind {
++                    0x400 if self.down.iter().any(|&(id, ..)| id == MOUSE) => self.put(MOUSE, x, y),
++                    0x401 if event.0[24] == 1 => self.put(MOUSE, x, y),
++                    0x402 if event.0[24] == 1 => self.lift(MOUSE),
++                    _ => {}
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++/// a keyboard event as the software keyboard takes it, SDL_EVENT_TEXT_INPUT's
++/// text aside, which is a pointer.
++fn key_event(event: &Event) -> KeyEvent {
++    if event.u32(0) != 0x300 {
++        return KeyEvent::Other;
++    }
++    let modifiers = event.u16(32);
++    let (ctrl, shift) = (modifiers & 0x00C0 != 0, modifiers & 0x0003 != 0);
++    match event.u32(28) {
++        8 => KeyEvent::Typed(Typed::Delete),
++        13 | 0x4000_0058 => KeyEvent::Typed(if ctrl { Typed::Confirm } else { Typed::Enter }),
++        27 => KeyEvent::Typed(Typed::Cancel),
++        0x76 if ctrl => KeyEvent::Paste,
++        0x4000_0049 if shift => KeyEvent::Paste,
++        _ => KeyEvent::Other,
++    }
++}
++
++pub(super) struct SdlWindow {
++    sdl: &'static Sdl,
++    window: *mut c_void,
++    context: *mut c_void,
++    /// in pixels, now and as the layout last had it.
++    pub(super) size: (i32, i32),
++    pub(super) layout_size: (i32, i32),
++    typing: bool,
++}
++
++impl SdlWindow {
++    /// reads the window's events, and its size.
++    pub(super) fn pump_events(&mut self) {
++        let (mut width, mut height, mut across, mut down) = (0, 0, 0, 0);
++        // SAFETY: the window is there as long as this is
++        unsafe {
++            let typing = TYPING.load(Relaxed);
++            if typing != self.typing {
++                self.typing = typing;
++                KEYS.lock().unwrap_or_else(PoisonError::into_inner).clear();
++                if typing { (self.sdl.start_text)(self.window) } else { (self.sdl.stop_text)(self.window) };
++            }
++            (self.sdl.window_size)(self.window, &mut across, &mut down);
++        }
++        let mut typed = Vec::new();
++        let mut event = Event([0; 128]);
++        // SAFETY: room for one event, on the thread that made the window
++        while unsafe { (self.sdl.poll_event)(&mut event) } {
++            match event.u32(0) {
++                // SDL_EVENT_QUIT, SIGTERM's too, and SDL_EVENT_WINDOW_CLOSE_REQUESTED
++                0x100 | 0x210 => CLOSED.store(true, Relaxed),
++                0x303 if self.typing => {
++                    // SAFETY: SDL_TextInputEvent's text, SDL's until the next event is read
++                    typed.extend(unsafe { sdl::text(event.u64(24) as usize as *const std::ffi::c_char) }.map(Typed::Text));
++                }
++                0x300 if self.typing => match key_event(&event) {
++                    KeyEvent::Typed(key) => typed.push(key),
++                    KeyEvent::Paste => typed.extend(self.clipboard_text().map(Typed::Text)),
++                    KeyEvent::Other => {}
++                },
++                // SDL_EVENT_KEY_DOWN and SDL_EVENT_KEY_UP
++                kind @ (0x300 | 0x301) => {
++                    let mut keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
++                    let key = event.u32(24);
++                    keys.retain(|&held| held != key);
++                    keys.extend((kind == 0x300 && !self.typing).then_some(key));
++                }
++                // SDL_EVENT_WINDOW_FOCUS_LOST, no key's release comes after it
++                0x20F => KEYS.lock().unwrap_or_else(PoisonError::into_inner).clear(),
++                0x400..=0x402 | 0x700..=0x703 => FINGERS.lock().unwrap_or_else(PoisonError::into_inner).take(&event, (across, down)),
++                _ => {}
++            }
++        }
++        if PASTING.swap(false, Relaxed) && self.typing {
++            typed.extend(self.clipboard_text().map(Typed::Text));
++        }
++        if !typed.is_empty() {
++            TYPED.lock().unwrap_or_else(PoisonError::into_inner).extend(typed);
++        }
++        // SAFETY: as above
++        unsafe { (self.sdl.window_pixels)(self.window, &mut width, &mut height) };
++        if width > 0 && height > 0 {
++            self.size = (width, height);
++        }
++    }
++
++    fn clipboard_text(&self) -> Option<String> {
++        // SAFETY: SDL gives text of its own or null, which SDL_free takes back
++        unsafe {
++            let text = (self.sdl.clipboard)();
++            let copied = sdl::text(text);
++            (self.sdl.free)(text.cast());
++            copied.filter(|text| !text.is_empty())
++        }
++    }
++
++    /// the biggest display, the top screen's on a handheld with two, as the
++    /// other goes to the bottom one: its place in the list, itself and its
++    /// size.
++    fn display(sdl: &Sdl) -> Option<(usize, u32, (i32, i32))> {
++        // SAFETY: the list has count displays, and SDL_free takes it back
++        unsafe {
++            let mut count = 0;
++            let list = (sdl.displays)(&mut count);
++            if list.is_null() {
++                return None;
++            }
++            let displays = std::slice::from_raw_parts(list, count.max(0) as usize).to_vec();
++            (sdl.free)(list.cast());
++            let size = |display: u32| {
++                let mut bounds = [0; 4];
++                (sdl.display_bounds)(display, &mut bounds);
++                (bounds[2], bounds[3])
++            };
++            // the first of those as big
++            displays.into_iter().enumerate().map(|(place, display)| (place, display, size(display))).rev().max_by_key(|&(.., (width, height))| i64::from(width) * i64::from(height))
++        }
++    }
++
++    /// the window over all of the display, or of ZAKURO_WINDOW's size, 1280x720,
++    /// and a context drawing in it.
++    pub(super) fn open() -> Result<(Egl, glow::Context, SdlWindow), String> {
++        let sdl = sdl::library()?;
++        sdl.start(sdl::VIDEO)?;
++        let windowed = std::env::var("ZAKURO_WINDOW").ok().and_then(|size| {
++            let (width, height) = size.split_once('x')?;
++            Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
++        });
++        // SAFETY: SDL_CreateWindow and what is asked of the window made, the
++        // context current on this thread once it is there
++        unsafe {
++            // no depth or stencil, the screens are drawn elsewhere and put here
++            for (attribute, value) in [(17, 3), (18, 1), (20, 4), (3, 0), (6, 0), (7, 0)] {
++                if !(sdl.gl_attribute)(attribute, value) {
++                    return Err(sdl.failure("could not ask for an OpenGL ES 3.1 context"));
++                }
++            }
++            // the display's size from the start: gamescope only scales up a
++            // window that stays smaller
++            let display = SdlWindow::display(sdl);
++            let (width, height) = windowed.or(display.map(|(.., size)| size)).filter(|&(width, height)| width > 0 && height > 0).unwrap_or((1280, 720));
++            let window = (sdl.create_window)(c"Pocket Armada".as_ptr(), width, height, OPENGL | HIDDEN | RESIZABLE | HIGH_PIXEL_DENSITY);
++            if window.is_null() {
++                return Err(sdl.failure("could not make a window"));
++            }
++            let mut window = SdlWindow { sdl, window, context: std::ptr::null_mut(), size: (width, height), layout_size: (width, height), typing: false };
++            if windowed.is_none() {
++                if let Some((place, display, _)) = display {
++                    crate::bottom::avoid(place);
++                    let at = (CENTERED_ON | display) as i32;
++                    (sdl.place_window)(window.window, at, at);
++                }
++                (sdl.fullscreen)(window.window, true);
++            }
++            (sdl.show_window)(window.window);
++            (sdl.hide_cursor)();
++            window.context = (sdl.gl_create)(window.window);
++            if window.context.is_null() {
++                return Err(sdl.failure("could not make an OpenGL ES 3.1 context"));
++            }
++            // the size a compositor gives it comes a little after
++            for _ in 0..10 {
++                window.pump_events();
++                std::thread::sleep(std::time::Duration::from_millis(5));
++            }
++            window.layout_size = window.size;
++            let mode = (sdl.display_mode)((sdl.window_display)(window.window));
++            // SDL_DisplayMode's refresh_rate
++            if let Some(rate) = mode.as_ref().map(|mode| f32::from_bits(mode[5])).filter(|rate| (20.0..1000.0).contains(rate)) {
++                log::info!("the window's display refreshes at {rate} Hz");
++                set_refresh_rate(rate as f64);
++            }
++            let (egl, gl) = Egl::on_current()?;
++            log::info!("the screens go to a {}x{} window, on {}", window.size.0, window.size.1, sdl::text((sdl.video_driver)()).unwrap_or_default());
++            CLIPBOARD.store(true, Relaxed);
++            Ok((egl, gl, window))
++        }
++    }
++}
++
++impl Drop for SdlWindow {
++    fn drop(&mut self) {
++        // SAFETY: what open made, not used again
++        unsafe {
++            if !self.context.is_null() {
++                (self.sdl.gl_destroy)(self.context);
++            }
++            (self.sdl.destroy_window)(self.window);
++            (self.sdl.quit)(sdl::VIDEO);
++        }
++    }
++}
++
++/// what goes on while nothing is drawn: the window's events, and the last
++/// picture for the second panel on its way there.
++pub(super) fn idle(gl: &glow::Context) {
++    super::display::PANEL.with(|panel| {
++        let Ok(mut panel) = panel.try_borrow_mut() else { return };
++        let Some(panel) = panel.as_mut() else { return };
++        if let super::display::Output::Sdl(window) = &mut panel.output {
++            window.pump_events();
++        }
++        if let Some(away) = &mut panel.away {
++            // SAFETY: on the GL thread, its context current
++            unsafe { away.give(gl) };
++        }
++    });
++}
++
++/// what the second panel's program is given: the screen drawn into a picture
++/// of its panel's size here, and read back once the GPU has it, which is a
++/// picture or two later, so that nothing waits for it.
++pub(super) struct Away {
++    framebuffer: glow::Framebuffer,
++    texture: glow::Texture,
++    size: (i32, i32),
++    reads: [Read; 3],
++    next: usize,
++    last: Option<std::time::Instant>,
++}
++
++#[derive(Clone, Copy)]
++struct Read {
++    buffer: glow::Buffer,
++    fence: Option<glow::Fence>,
++    area: [f32; 4],
++}
++
++/// the least time from one picture to the next on the second panel, whose
++/// screens change 60 times a second at most.
++const APART: std::time::Duration = std::time::Duration::from_millis(12);
++
++impl Away {
++    /// SAFETY: on the GL thread, its context current
++    pub(super) unsafe fn new(gl: &glow::Context, size: (i32, i32)) -> Result<Away, String> {
++        let texture = gl.create_texture()?;
++        gl.active_texture(glow::TEXTURE0);
++        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
++        gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RGBA8, size.0, size.1);
++        let framebuffer = gl.create_framebuffer()?;
++        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
++        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
++        let mut reads = Vec::new();
++        for _ in 0..3 {
++            let buffer = gl.create_buffer()?;
++            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buffer));
++            gl.buffer_data_size(glow::PIXEL_PACK_BUFFER, size.0 * size.1 * 4, glow::STREAM_READ);
++            reads.push(Read { buffer, fence: None, area: [0.0; 4] });
++        }
++        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
++        let reads = reads.try_into().map_err(|_| "no buffers for the bottom screen")?;
++        Ok(Away { framebuffer, texture, size, reads, next: 0, last: None })
++    }
++
++    pub(super) fn size(&self) -> (i32, i32) {
++        self.size
++    }
++
++    /// SAFETY: as new
++    pub(super) unsafe fn delete(self, gl: &glow::Context) {
++        gl.delete_framebuffer(self.framebuffer);
++        gl.delete_texture(self.texture);
++        for read in self.reads {
++            read.fence.into_iter().for_each(|fence| gl.delete_sync(fence));
++            gl.delete_buffer(read.buffer);
++        }
++    }
++
++    /// gives the window the newest picture the GPU has finished.
++    /// SAFETY: as new
++    unsafe fn give(&mut self, gl: &glow::Context) {
++        let mut newest = None;
++        // from the oldest on
++        for at in (0..3).map(|step| (self.next + step) % 3) {
++            let Some(fence) = self.reads[at].fence else { continue };
++            if gl.client_wait_sync(fence, 0, 0) == glow::TIMEOUT_EXPIRED {
++                break;
++            }
++            gl.delete_sync(fence);
++            self.reads[at].fence = None;
++            newest = Some(at);
++        }
++        if let Some(read) = newest.map(|at| self.reads[at]) {
++            let length = (self.size.0 * self.size.1 * 4) as usize;
++            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(read.buffer));
++            let rows = gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, length as i32, glow::MAP_READ_BIT);
++            if !rows.is_null() {
++                crate::bottom::publish(std::slice::from_raw_parts(rows, length), (self.size.0 as usize, self.size.1 as usize), read.area);
++                gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);
++            }
++            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
++        }
++    }
++
++    /// gives the window what it can and says where to draw the next picture,
++    /// none when it is too soon for it, unless it has to be shown, as the
++    /// software keyboard's, which may stay up with none after it.
++    /// SAFETY: as new
++    pub(super) unsafe fn begin(&mut self, gl: &glow::Context, shown: bool) -> Option<glow::Framebuffer> {
++        self.give(gl);
++        if let Some(fence) = self.reads[self.next].fence.filter(|_| shown) {
++            gl.client_wait_sync(fence, glow::SYNC_FLUSH_COMMANDS_BIT, 100_000_000);
++            self.give(gl);
++        }
++        let soon = self.last.is_some_and(|last| last.elapsed() < APART) && !shown;
++        (!soon && self.reads[self.next].fence.is_none()).then_some(self.framebuffer)
++    }
++
++    /// reads what was drawn, the screen over this area of it.
++    /// SAFETY: as new, the framebuffer begin gave bound
++    pub(super) unsafe fn end(&mut self, gl: &glow::Context, area: [f32; 4]) {
++        let read = &mut self.reads[self.next];
++        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(read.buffer));
++        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
++        gl.read_pixels(0, 0, self.size.0, self.size.1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::BufferOffset(0));
++        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
++        (read.fence, read.area) = (gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0).ok(), area);
++        gl.flush();
++        self.next = (self.next + 1) % 3;
++        self.last = Some(std::time::Instant::now());
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn event(kind: u32, words: &[(usize, u32)]) -> Event {
++        let mut event = Event([0; 128]);
++        for &(at, word) in [(0, kind)].iter().chain(words) {
++            event.0[at..at + 4].copy_from_slice(&word.to_ne_bytes());
++        }
++        event
++    }
++
++    /// the bottom screen, red over blue with a green left side, as the second
++    /// panel's program gets it: the right way up, with bars over and under it.
++    #[test]
++    fn the_second_panel_gets_the_screen_upright() {
++        use super::super::display::{draw_away, Output, Panel, Part};
++        let Ok((egl, gl)) = Egl::new() else { return };
++        let (size, picture) = ((1240, 1080), crate::bottom::pretend((1240, 1080)));
++        let mut pixels = Vec::new();
++        for y in 0..240 {
++            for x in 0..320 {
++                pixels.extend_from_slice(if x < 40 { &[0, 255, 0, 255] } else if y < 120 { &[255, 0, 0, 255] } else { &[0, 0, 255, 255] });
++            }
++        }
++        let egl: &'static Egl = Box::leak(Box::new(egl));
++        // SAFETY: offscreen EGL context is current on this test thread
++        unsafe {
++            let program = link(&gl, PACK_VERTEX_SOURCE, PRESENT_SOURCE).unwrap();
++            let (empty, linear) = (gl.create_vertex_array().unwrap(), gl.create_sampler().unwrap());
++            let output = Output::Offscreen(gl.create_framebuffer().unwrap());
++            let mut panel = Panel { egl, output, program: None, fast_program: None, shrink_program: None, textures: [None, None], empty: Some(empty), linear: None, overlay: None, overlay_textures: HashMap::new(), between: Between::default(), canvas: None, second: None, away: None, filter: None, pictures: Default::default() };
++            let part = Part::Pixels { index: 1, pixels, width: 320, height: 240, area: [0, 0, 320, 240], smooth: false };
++            draw_away(&gl, &mut panel, program, linear, empty, size, vec![part]).unwrap();
++            assert_eq!(picture().0, 0, "nothing waits for the GPU");
++            gl.finish();
++            panel.away.as_mut().unwrap().give(&gl);
++        }
++        let (sequence, shown, rows) = picture();
++        assert_eq!((sequence, shown), (1, (1240, 1080)));
++        let at = |x: usize, y: usize| <[u8; 3]>::try_from(&rows[(y * 1240 + x) * 4..][..3]).unwrap();
++        // 930 high, from 75 on
++        assert_eq!([at(700, 70), at(700, 80), at(700, 530), at(700, 550), at(700, 1000), at(700, 1010)], [[0; 3], [255, 0, 0], [255, 0, 0], [0, 0, 255], [0, 0, 255], [0; 3]]);
++        assert_eq!([at(20, 100), at(20, 900), at(200, 900)], [[0, 255, 0], [0, 255, 0], [0, 0, 255]]);
++    }
++
++    #[test]
++    fn keys_come_as_typed() {
++        let key = |key: u32, modifiers: u32| key_event(&event(0x300, &[(28, key), (32, modifiers)]));
++        assert_eq!(key(8, 0), KeyEvent::Typed(Typed::Delete));
++        assert_eq!(key(13, 0), KeyEvent::Typed(Typed::Enter));
++        assert_eq!(key(0x4000_0058, 0x0040), KeyEvent::Typed(Typed::Confirm));
++        assert_eq!(key(27, 0), KeyEvent::Typed(Typed::Cancel));
++        assert_eq!(key(0x76, 0x0080), KeyEvent::Paste);
++        assert_eq!(key(0x76, 0), KeyEvent::Other);
++        assert_eq!(key(0x4000_0049, 0x0001), KeyEvent::Paste);
++        assert_eq!(key_event(&event(0x301, &[(28, 8)])), KeyEvent::Other);
++    }
++
++    #[test]
++    fn fingers_and_the_mouse_go_down_move_and_lift() {
++        let finger = |kind: u32, number: u32, x: f32, y: f32| event(kind, &[(24, number), (32, x.to_bits()), (36, y.to_bits())]);
++        let mouse = |kind: u32, which: u32, x: f32, y: f32| event(kind, &[(20, which), (24, 1), (28, x.to_bits()), (32, y.to_bits())]);
++        let (mut fingers, size) = (Fingers::default(), (1920, 1080));
++        fingers.take(&finger(0x700, 77, 0.25, 0.5), size);
++        fingers.take(&finger(0x700, 99, 0.5, 0.5), size);
++        fingers.take(&finger(0x702, 77, 0.75, 1.5), size);
++        assert_eq!(fingers.down, [(1, 0.5, 0.5), (0, 0.75, 1.0)]);
++        fingers.take(&finger(0x701, 77, 0.75, 1.0), size);
++        assert_eq!((fingers.down.as_slice(), fingers.lifted.as_slice()), (&[(1, 0.5, 0.5)][..], &[(0, 0.75, 1.0)][..]));
++        fingers.take(&finger(0x703, 99, 0.5, 0.5), size);
++        // a finger's own mouse is not another one, nor one only moved
++        fingers.take(&mouse(0x401, FINGER_MOUSE, 5.0, 5.0), size);
++        fingers.take(&mouse(0x400, 0, 5.0, 5.0), size);
++        assert!(fingers.down.is_empty());
++        fingers.take(&mouse(0x401, 0, 960.0, 270.0), size);
++        assert_eq!(fingers.down, [(MOUSE, 0.5, 0.25)]);
++        fingers.take(&mouse(0x402, 0, 960.0, 270.0), size);
++        assert!(fingers.down.is_empty());
++    }
++}
+diff --git a/engine/gpu/src/sdl.rs b/engine/gpu/src/sdl.rs
+new file mode 100644
+index 0000000..2ca16a7
+--- /dev/null
++++ b/engine/gpu/src/sdl.rs
+@@ -0,0 +1,166 @@
++//! SDL3, carried beside the engine and loaded when it is first wanted: the
++//! window the screens go to under a compositor, gamescope's or a desktop's,
++//! over Wayland or X11, and the gamepads as Steam and InputPlumber give them.
++//! One copy of it serves both, the window on the GL thread and the gamepads on
++//! a thread of the frontend's, each starting its own part.
++
++use std::ffi::{c_char, c_void, CStr};
++use std::sync::{Mutex, OnceLock, PoisonError};
++
++macro_rules! functions {
++    ($($field:ident = $name:literal: fn($($argument:ty),*) $(-> $result:ty)?;)*) => {
++        /// the functions of SDL3 the engine calls, as its headers have them.
++        pub struct Sdl {
++            _library: libloading::Library,
++            $(pub $field: unsafe extern "C" fn($($argument),*) $(-> $result)?,)*
++        }
++
++        impl Sdl {
++            fn load(library: libloading::Library) -> Result<Sdl, String> {
++                $(
++                    // SAFETY: the type is the function's in SDL3's headers
++                    let $field = unsafe { *library.get::<unsafe extern "C" fn($($argument),*) $(-> $result)?>(concat!($name, "\0").as_bytes()).map_err(|_| concat!("SDL3 has no ", $name))? };
++                )*
++                Ok(Sdl { _library: library, $($field),* })
++            }
++        }
++    };
++}
++
++/// a rectangle, left, top, width and height.
++pub type Rect = [i32; 4];
++
++/// an SDL_Event, 128 bytes on every system.
++#[repr(C, align(8))]
++#[derive(Clone, Copy)]
++pub struct Event(pub [u8; 128]);
++
++impl Event {
++    pub fn u16(&self, at: usize) -> u16 {
++        u16::from_ne_bytes([self.0[at], self.0[at + 1]])
++    }
++
++    pub fn u32(&self, at: usize) -> u32 {
++        u32::from_ne_bytes([self.0[at], self.0[at + 1], self.0[at + 2], self.0[at + 3]])
++    }
++
++    pub fn u64(&self, at: usize) -> u64 {
++        u64::from(self.u32(at)) | u64::from(self.u32(at + 4)) << 32
++    }
++
++    pub fn f32(&self, at: usize) -> f32 {
++        f32::from_bits(self.u32(at))
++    }
++}
++
++functions! {
++    init = "SDL_InitSubSystem": fn(u32) -> bool;
++    quit = "SDL_QuitSubSystem": fn(u32);
++    error = "SDL_GetError": fn() -> *const c_char;
++    set_hint = "SDL_SetHint": fn(*const c_char, *const c_char) -> bool;
++    set_metadata = "SDL_SetAppMetadata": fn(*const c_char, *const c_char, *const c_char) -> bool;
++    free = "SDL_free": fn(*mut c_void);
++    video_driver = "SDL_GetCurrentVideoDriver": fn() -> *const c_char;
++    displays = "SDL_GetDisplays": fn(*mut i32) -> *mut u32;
++    display_bounds = "SDL_GetDisplayBounds": fn(u32, *mut Rect) -> bool;
++    display_mode = "SDL_GetCurrentDisplayMode": fn(u32) -> *const [u32; 8];
++    window_display = "SDL_GetDisplayForWindow": fn(*mut c_void) -> u32;
++    create_window = "SDL_CreateWindow": fn(*const c_char, i32, i32, u64) -> *mut c_void;
++    destroy_window = "SDL_DestroyWindow": fn(*mut c_void);
++    place_window = "SDL_SetWindowPosition": fn(*mut c_void, i32, i32) -> bool;
++    fullscreen = "SDL_SetWindowFullscreen": fn(*mut c_void, bool) -> bool;
++    show_window = "SDL_ShowWindow": fn(*mut c_void) -> bool;
++    window_size = "SDL_GetWindowSize": fn(*mut c_void, *mut i32, *mut i32) -> bool;
++    window_pixels = "SDL_GetWindowSizeInPixels": fn(*mut c_void, *mut i32, *mut i32) -> bool;
++    hide_cursor = "SDL_HideCursor": fn() -> bool;
++    gl_attribute = "SDL_GL_SetAttribute": fn(i32, i32) -> bool;
++    gl_create = "SDL_GL_CreateContext": fn(*mut c_void) -> *mut c_void;
++    gl_destroy = "SDL_GL_DestroyContext": fn(*mut c_void) -> bool;
++    poll_event = "SDL_PollEvent": fn(*mut Event) -> bool;
++    start_text = "SDL_StartTextInput": fn(*mut c_void) -> bool;
++    stop_text = "SDL_StopTextInput": fn(*mut c_void) -> bool;
++    clipboard = "SDL_GetClipboardText": fn() -> *mut c_char;
++    joystick_events = "SDL_SetJoystickEventsEnabled": fn(bool);
++    gamepad_events = "SDL_SetGamepadEventsEnabled": fn(bool);
++    gamepads = "SDL_GetGamepads": fn(*mut i32) -> *mut u32;
++    open_gamepad = "SDL_OpenGamepad": fn(u32) -> *mut c_void;
++    close_gamepad = "SDL_CloseGamepad": fn(*mut c_void);
++    gamepad_name = "SDL_GetGamepadName": fn(*mut c_void) -> *const c_char;
++    gamepad_connected = "SDL_GamepadConnected": fn(*mut c_void) -> bool;
++    update_gamepads = "SDL_UpdateGamepads": fn();
++    gamepad_button = "SDL_GetGamepadButton": fn(*mut c_void, i32) -> bool;
++    gamepad_axis = "SDL_GetGamepadAxis": fn(*mut c_void, i32) -> i16;
++    has_sensor = "SDL_GamepadHasSensor": fn(*mut c_void, i32) -> bool;
++    enable_sensor = "SDL_SetGamepadSensorEnabled": fn(*mut c_void, i32, bool) -> bool;
++    sensor = "SDL_GetGamepadSensorData": fn(*mut c_void, i32, *mut f32, i32) -> bool;
++}
++
++pub const VIDEO: u32 = 0x20;
++pub const GAMEPAD: u32 = 0x2000;
++
++impl Sdl {
++    /// what SDL says went wrong, after what was being done.
++    pub fn failure(&self, doing: &str) -> String {
++        // SAFETY: SDL_GetError gives a string of this thread's, never null
++        let why = unsafe { text((self.error)()) }.unwrap_or_default();
++        if why.is_empty() { doing.to_owned() } else { format!("{doing}: {why}") }
++    }
++
++    /// starts a part of SDL, one thread at a time, as two starting at once
++    /// would trip over what the parts share.
++    pub fn start(&self, part: u32) -> Result<(), String> {
++        static STARTING: Mutex<()> = Mutex::new(());
++        let _one = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
++        // SAFETY: plain calls with strings that end in 0
++        unsafe {
++            (self.set_metadata)(c"Pocket Armada".as_ptr(), std::ptr::null(), c"pocket-armada".as_ptr());
++            for (hint, value) in [
++                // EGL on X11 too: the engine draws in the context by EGL
++                (c"SDL_VIDEO_FORCE_EGL", c"1"),
++                // the keyboard is the engine's own, on the bottom screen
++                (c"SDL_ENABLE_SCREEN_KEYBOARD", c"0"),
++                // a finger on the bottom panel takes the focus there with it
++                (c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", c"1"),
++                (c"SDL_TOUCH_MOUSE_EVENTS", c"0"),
++            ] {
++                (self.set_hint)(hint.as_ptr(), value.as_ptr());
++            }
++            // the frontend looks at the gamepads itself, their events would
++            // only pile up for the window
++            (self.joystick_events)(false);
++            (self.gamepad_events)(false);
++            if (self.init)(part) { Ok(()) } else { Err(self.failure("SDL3 would not start")) }
++        }
++    }
++}
++
++/// a string of SDL's, none for null.
++/// SAFETY: null or a string that ends in 0
++pub unsafe fn text(from: *const c_char) -> Option<String> {
++    (!from.is_null()).then(|| CStr::from_ptr(from).to_string_lossy().into_owned())
++}
++
++/// whether the screens and gamepads go through SDL3: ZAKURO_SDL=1.
++pub fn wanted() -> bool {
++    std::env::var_os("ZAKURO_SDL").is_some_and(|on| on != "0")
++}
++
++/// SDL3, from beside the engine or else the system's.
++pub fn library() -> Result<&'static Sdl, String> {
++    static LOADED: OnceLock<Result<Sdl, String>> = OnceLock::new();
++    LOADED
++        .get_or_init(|| {
++            let beside = std::env::current_exe().ok().and_then(|own| Some(own.parent()?.join("libSDL3.so.0")));
++            let mut why = String::new();
++            for path in beside.into_iter().filter(|path| path.is_file()).chain(["libSDL3.so.0".into()]) {
++                // SAFETY: SDL's initializers are its own
++                match unsafe { libloading::Library::new(&path) } {
++                    Ok(library) => return Sdl::load(library),
++                    Err(error) => why = error.to_string(),
++                }
++            }
++            Err(format!("could not load SDL3, {why}"))
++        })
++        .as_ref()
++        .map_err(Clone::clone)
++}
+diff --git a/frontend/src/gamepad.rs b/frontend/src/gamepad.rs
+new file mode 100644
+index 0000000..d0df606
+--- /dev/null
++++ b/frontend/src/gamepad.rs
+@@ -0,0 +1,237 @@
++//! the gamepads through SDL3, as Steam and InputPlumber give them, and the
++//! fingers on the window and on the bottom screen: what ZAKURO_SDL=1 fills the
++//! pad from in place of evdev, whose touch screens would not say which of
++//! the two panels they are, and whose pads Steam keeps to itself.
++
++use std::collections::HashSet;
++use std::ffi::c_void;
++use std::sync::atomic::Ordering::Relaxed;
++use std::sync::{Arc, Mutex};
++use std::time::{Duration, Instant};
++
++use zakuro_gpu::sdl::{self, Sdl};
++
++use crate::input::{self, Pad, STICK};
++
++/// SDL's buttons in its order, by where they are, as the keys evdev has there:
++/// south, east, west, north, back, guide, start, the sticks', the shoulders,
++/// the d-pad and the one more a pad may have.
++const BUTTONS: [u16; 16] = [
++    input::B,
++    input::A,
++    input::Y,
++    input::X,
++    input::SELECT,
++    input::FN,
++    input::START,
++    input::L3,
++    input::R3,
++    input::L1,
++    input::R1,
++    input::UP,
++    input::DOWN,
++    input::LEFT,
++    input::RIGHT,
++    input::FN,
++];
++
++/// a keyboard's keys, by SDL's scancodes, for a desktop with no gamepad:
++/// arrows the d-pad, Z X A S, Q W, 1 2 the buttons as Peanuts Native for Linux
++/// has them, Enter, Backspace and Escape, which opens the menu.
++const KEYBOARD: [(u32, u16); 15] = [
++    (82, input::UP),
++    (81, input::DOWN),
++    (80, input::LEFT),
++    (79, input::RIGHT),
++    (29, input::B),
++    (27, input::A),
++    (4, input::Y),
++    (22, input::X),
++    (20, input::L1),
++    (26, input::R1),
++    (30, input::L2),
++    (31, input::R2),
++    (40, input::START),
++    (42, input::SELECT),
++    (41, input::FN),
++];
++/// I, J, K and L, the left stick, with the axis and which way.
++const STICK_KEYS: [(u32, usize, i32); 4] = [(12, 1, -1), (13, 0, -1), (14, 1, 1), (15, 0, 1)];
++
++/// SDL_SENSOR_ACCEL and SDL_SENSOR_GYRO.
++const ACCELEROMETER: i32 = 1;
++const GYROSCOPE: i32 = 2;
++
++struct Gamepad {
++    id: u32,
++    handle: *mut c_void,
++    /// whether it has both motion sensors, and they are on.
++    motion: bool,
++    sensing: bool,
++}
++
++/// a trigger as a button, held from past half way until well before it.
++fn trigger(value: i16, held: bool) -> bool {
++    value > if held { 10_000 } else { 16_384 }
++}
++
++/// a stick's axis in its travel.
++fn along(value: i16) -> i32 {
++    (f32::from(value) / 32_767.0 * STICK).clamp(-STICK, STICK) as i32
++}
++
++/// what SDL's sensors measure in m/s² and radians, x to the right, y out of
++/// the screen and z toward the player with the handheld lying flat, on the
++/// 3DS's axes in g and degrees.
++fn motion(acceleration: [f32; 3], rotation: [f32; 3]) -> ([f32; 3], [f32; 3]) {
++    let turned = |[x, y, z]: [f32; 3]| input::to_3ds([x, -z, y], 0, false);
++    (turned(acceleration).map(|side| side / -9.80665), turned(rotation).map(f32::to_degrees))
++}
++
++impl Gamepad {
++    /// SAFETY: on the thread the gamepads are on
++    unsafe fn open(sdl: &Sdl, id: u32) -> Option<Gamepad> {
++        let handle = (sdl.open_gamepad)(id);
++        if handle.is_null() {
++            log::warn!("{}", sdl.failure("could not open a gamepad"));
++            return None;
++        }
++        let motion = (sdl.has_sensor)(handle, ACCELEROMETER) && (sdl.has_sensor)(handle, GYROSCOPE);
++        log::info!("buttons from {}{}", sdl::text((sdl.gamepad_name)(handle)).unwrap_or_default(), if motion { ", with its motion sensors" } else { "" });
++        Some(Gamepad { id, handle, motion, sensing: false })
++    }
++}
++
++/// fills the pad from the gamepads and the fingers, on a thread of its own.
++/// false when SDL3 is not there, for evdev to be read then.
++pub fn read(pad: Arc<Mutex<Pad>>) -> bool {
++    let sdl = match sdl::library().and_then(|sdl| sdl.start(sdl::GAMEPAD).map(|()| sdl)) {
++        Ok(sdl) => sdl,
++        Err(error) => {
++            log::warn!("{error}, the buttons come from evdev");
++            return false;
++        }
++    };
++    std::thread::Builder::new().name("gamepads".into()).spawn(move || poll(sdl, &pad)).is_ok()
++}
++
++fn poll(sdl: &Sdl, pad: &Mutex<Pad>) {
++    let mut gamepads: Vec<Gamepad> = Vec::new();
++    let mut held: HashSet<u16> = HashSet::new();
++    let mut looked = 0u32;
++    let mut closed: Option<Instant> = None;
++    loop {
++        // SAFETY: SDL's gamepads are up, and every handle is one it opened
++        // that has not been closed
++        let (mut keys, mut axes, mut sensed) = (HashSet::new(), [0i32; 8], None);
++        unsafe {
++            (sdl.update_gamepads)();
++            if looked % 64 == 0 {
++                let mut count = 0;
++                let list = (sdl.gamepads)(&mut count);
++                let ids = if list.is_null() { Vec::new() } else { std::slice::from_raw_parts(list, count.max(0) as usize).to_vec() };
++                (sdl.free)(list.cast());
++                gamepads.retain(|gamepad| {
++                    let there = ids.contains(&gamepad.id) && (sdl.gamepad_connected)(gamepad.handle);
++                    if !there {
++                        log::info!("a gamepad went");
++                        (sdl.close_gamepad)(gamepad.handle);
++                    }
++                    there
++                });
++                for id in ids {
++                    if !gamepads.iter().any(|gamepad| gamepad.id == id) {
++                        gamepads.extend(Gamepad::open(sdl, id));
++                    }
++                }
++                if looked == 0 && gamepads.is_empty() {
++                    log::warn!("no gamepad yet among {}", input::devices());
++                }
++            }
++            looked = looked.wrapping_add(1);
++            let wanted = input::MOTION.load(Relaxed);
++            for gamepad in &mut gamepads {
++                keys.extend(BUTTONS.iter().enumerate().filter(|&(button, _)| (sdl.gamepad_button)(gamepad.handle, button as i32)).map(|(_, &key)| key));
++                for (axis, key) in [(4, input::L2), (5, input::R2)] {
++                    if trigger((sdl.gamepad_axis)(gamepad.handle, axis), held.contains(&key)) {
++                        keys.insert(key);
++                    }
++                }
++                // the pad pushed furthest has the stick
++                for (axis, to) in [(0, 0), (1, 1), (2, 3), (3, 4)] {
++                    let value = along((sdl.gamepad_axis)(gamepad.handle, axis));
++                    if value.abs() > axes[to].abs() {
++                        axes[to] = value;
++                    }
++                }
++                if gamepad.motion && gamepad.sensing != wanted {
++                    gamepad.sensing = wanted;
++                    for sensor in [ACCELEROMETER, GYROSCOPE] {
++                        (sdl.enable_sensor)(gamepad.handle, sensor, wanted);
++                    }
++                }
++                let (mut acceleration, mut rotation) = ([0.0f32; 3], [0.0f32; 3]);
++                if gamepad.sensing
++                    && (sdl.sensor)(gamepad.handle, ACCELEROMETER, acceleration.as_mut_ptr(), 3)
++                    && (sdl.sensor)(gamepad.handle, GYROSCOPE, rotation.as_mut_ptr(), 3)
++                    && acceleration != [0.0; 3]
++                {
++                    sensed = Some(motion(acceleration, rotation));
++                }
++            }
++        }
++        let typed = zakuro_gpu::window_keys();
++        keys.extend(KEYBOARD.iter().filter(|(code, _)| typed.contains(code)).map(|&(_, key)| key));
++        for &(code, axis, way) in &STICK_KEYS {
++            if typed.contains(&code) {
++                axes[axis] = way * STICK as i32;
++            }
++        }
++        input::PAD_MOTION.store(gamepads.iter().any(|gamepad| gamepad.motion), Relaxed);
++        let (width, height) = zakuro_gpu::layout_size();
++        let placed = |fingers: Vec<(i32, f32, f32)>| fingers.into_iter().map(move |(id, x, y)| (id, x * width as f32, y * height as f32));
++        let (down, lifted) = zakuro_gpu::window_fingers();
++        {
++            let mut pad = pad.lock().unwrap();
++            pad.pressed.extend(keys.difference(&held));
++            pad.keys.clone_from(&keys);
++            pad.axes = axes;
++            pad.fingers = placed(down).collect();
++            pad.lifted.extend(placed(lifted));
++            pad.second_touch = zakuro_gpu::bottom::touch();
++            if sensed.is_some() {
++                pad.motion = sensed;
++            }
++        }
++        held = keys;
++        if zakuro_gpu::window_closed() {
++            input::QUIT.store(true, Relaxed);
++            // the game saves and goes by itself, unless it hangs
++            if closed.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(8) {
++                log::error!("asked to quit and still here, ended");
++                zakuro_gpu::bottom::stop();
++                // SAFETY: ends the process with none of its destructors
++                unsafe { libc::_exit(1) };
++            }
++        }
++        std::thread::sleep(Duration::from_millis(4));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn sticks_and_triggers_go_all_the_way() {
++        assert_eq!([along(i16::MIN), along(0), along(i16::MAX)], [-1800, 0, 1800]);
++        assert!(!trigger(12_000, false) && trigger(12_000, true) && trigger(20_000, false) && !trigger(5_000, true));
++    }
++
++    #[test]
++    fn lying_flat_is_the_3dss_own_rest() {
++        let (acceleration, rotation) = motion([0.0, 9.80665, 0.0], [0.0; 3]);
++        assert!(acceleration.iter().zip([0.0, -1.0, 0.0]).all(|(got, wanted)| (got - wanted).abs() < 1e-5), "{acceleration:?}");
++        assert!(rotation.iter().all(|side| side.abs() < 1e-5));
++    }
++}
+diff --git a/frontend/src/input.rs b/frontend/src/input.rs
+index cf77a11..0018c90 100644
+--- a/frontend/src/input.rs
++++ b/frontend/src/input.rs
+@@ -585,6 +585,9 @@ pub fn touchscreens() -> Vec<(String, bool)> {
+ /// whether the game has a motion sensor on, the device's own read only then.
+ pub static MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
++/// whether a gamepad gives the motion, and the device's own sensors need not.
++pub static PAD_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// one of the device's motion sensors as Linux's IIO shows it, a file an axis.
+ struct MotionSensor {
+     axes: [std::fs::File; 3],
+@@ -659,7 +662,7 @@ pub fn read_motion(pad: Arc<Mutex<Pad>>) {
+     log::info!("motion sensors: accelerometer {}, gyroscope {}", accelerometer.is_some(), gyroscope.is_some());
+     let mut still = Rest::default();
+     std::thread::spawn(move || loop {
+-        if MOTION.load(std::sync::atomic::Ordering::Relaxed) {
++        if MOTION.load(std::sync::atomic::Ordering::Relaxed) && !PAD_MOTION.load(std::sync::atomic::Ordering::Relaxed) {
+             // m/s² to g, the reaction to gravity the other way round
+             let acceleration = accelerometer.as_ref().and_then(MotionSensor::read).map_or([0.0, -1.0, 0.0], |axes| axes.map(|c| c / -9.80665));
+             let rotation = gyroscope.as_ref().and_then(MotionSensor::read).map_or([0.0; 3], |axes| still.without(axes.map(f32::to_degrees)));
+@@ -1166,6 +1169,8 @@ impl Shortcut {
+     /// OSH PB's Select and Start quit too.
+     pub fn defaults(self, osh: bool) -> Vec<Vec<u16>> {
+         match self {
++            // the guide button is Steam's, so Select and Start do for FN
++            Shortcut::Menu if zakuro_gpu::sdl::wanted() => vec![vec![FN], vec![L3, R2], vec![SELECT, START]],
+             Shortcut::Menu => vec![vec![FN], vec![L3, R2]],
+             Shortcut::Quit if osh => vec![vec![FN, START], vec![L3, START], vec![SELECT, START]],
+             Shortcut::Quit => vec![vec![FN, START], vec![L3, START]],
+diff --git a/frontend/src/installed.rs b/frontend/src/installed.rs
+index cb343a2..2b20e3d 100644
+--- a/frontend/src/installed.rs
++++ b/frontend/src/installed.rs
+@@ -95,9 +95,12 @@ pub struct Found {
+     pub icon: Option<Vec<u8>>,
+ }
+ 
+-/// where the player's own games are: the 3DS folder beside the one Pocket
++/// where the player's own games are: where POCKET_NATIVE_ROMS says, else the 3DS folder beside the one Pocket
+ /// Native's is in, else that one.
+ pub fn own_roms(folders: &Folders) -> PathBuf {
++    if let Some(named) = std::env::var_os("POCKET_NATIVE_ROMS").map(PathBuf::from).filter(|named| named.is_dir()) {
++        return named;
++    }
+     let above = folders.root().parent().unwrap_or(folders.root());
+     let beside = above.parent().into_iter().flat_map(|roms| ["3ds", "n3ds"].map(|name| roms.join(name)));
+     beside.into_iter().find(|place| place.is_dir()).unwrap_or_else(|| above.to_owned())
+diff --git a/frontend/src/lib.rs b/frontend/src/lib.rs
+index 7703a05..2ea11ea 100644
+--- a/frontend/src/lib.rs
++++ b/frontend/src/lib.rs
+@@ -30,6 +30,7 @@ mod crash;
+ mod download_play;
+ mod filters;
+ mod font;
++mod gamepad;
+ mod hint;
+ #[cfg(target_os = "linux")]
+ mod installed;
+@@ -232,9 +233,15 @@ fn apply_power(power: Power) {
+     }
+ }
+ 
++/// this build's name and version, the engine's own being Cargo's.
++const NAMED: &str = match option_env!("POCKET_ARMADA_VERSION") {
++    Some(named) => named,
++    None => "Pocket Armada",
++};
++
+ /// what the player is told when the code mods on aren't those the game
+ /// was built with.
+-const MODS_NOTE: &str = if cfg!(target_os = "android") { "Code mods changed, rebuild the game" } else { "Code mods changed, rebuild on the PC" };
++const MODS_NOTE: &str = if cfg!(target_os = "android") { "Code mods changed, rebuild the game" } else { "Code mods changed, rebuild the game" };
+ /// and when one on changes code the interpreter runs instead: it took Ocarina
+ /// from 30 fps to 16 (#163).
+ const SLOW_MODS_NOTE: &str = "Mods run faster after a rebuild";
+@@ -415,7 +422,7 @@ pub fn run(mut args: Vec<String>) {
+ 
+     let title_id = system.title.as_ref().map_or(0, |title| title.program_id());
+     let title = if download_play { DOWNLOAD_PLAY_NAME.to_owned() } else { game_name(&profile, title_id) };
+-    log::info!("Pocket Native {}, {title}, {} options", env!("CARGO_PKG_VERSION"), profile.options.len());
++    log::info!("{NAMED} on Pocket Native {}, {title}, {} options", env!("CARGO_PKG_VERSION"), profile.options.len());
+     log::info!("{}", settings::changed(&settings, &game, &profile));
+     let base_drops = std::env::var("ZAKURO_DROP_DRAWS").unwrap_or_default();
+     apply_options(&mut system, &game, &profile, &base_drops);
+@@ -435,12 +442,16 @@ pub fn run(mut args: Vec<String>) {
+         None => {
+             let pad = Arc::new(Mutex::new(Pad::default()));
+             let pads = std::env::var_os("ZAKURO_INPUT").is_none() && probe.is_none() && !building;
+-            match input::gamepad().filter(|_| pads) {
+-                Some((device, name)) => input::read_pad(device, name, pad.clone()),
+-                None => log::warn!("no gamepad found among {}", input::devices()),
++            // SDL3's, with the fingers on its window, or evdev's
++            let through_sdl = pads && zakuro_gpu::sdl::wanted() && gamepad::read(pad.clone());
++            if !through_sdl {
++                match input::gamepad().filter(|_| pads) {
++                    Some((device, name)) => input::read_pad(device, name, pad.clone()),
++                    None => log::warn!("no gamepad found among {}", input::devices()),
++                }
+             }
+             if pads {
+-                for (device, bottom) in input::touchscreens() {
++                for (device, bottom) in input::touchscreens().into_iter().filter(|_| !through_sdl) {
+                     input::read_touch(device, bottom, pad.clone());
+                 }
+                 input::read_motion(pad.clone());
+diff --git a/frontend/src/manage.rs b/frontend/src/manage.rs
+index 5ead2f4..ee63c47 100644
+--- a/frontend/src/manage.rs
++++ b/frontend/src/manage.rs
+@@ -278,6 +278,7 @@ enum Choice {
+     Mods,
+     Textures,
+     Save,
++    Steam,
+     Again,
+     Remove,
+     /// on the page that asks first.
+@@ -301,7 +302,7 @@ const SETTINGS: [(&str, &str, Opens); 6] = [
+     ("Graphics", "Graphics API, GPU driver, frame cap", Opens::Menu(menu::Page::Device)),
+     ("Multiplayer", "Download Play, local wireless, rooms", Opens::Menu(menu::Page::Multiplayer)),
+     ("Storage", "ROM folder, logs, keys", Opens::Own(Page::Storage)),
+-    ("About", concat!("Pocket Native ", env!("CARGO_PKG_VERSION")), Opens::Own(Page::About)),
++    ("About", crate::NAMED, Opens::Own(Page::About)),
+ ];
+ 
+ /// a row of the folder looked in.
+@@ -315,6 +316,11 @@ enum Row {
+     Folder(String),
+ }
+ 
++/// the program that adds a game to Steam, where the launcher gives one.
++fn steam() -> Option<std::ffi::OsString> {
++    std::env::var_os("POCKET_NATIVE_STEAM").filter(|program| !program.is_empty())
++}
++
+ #[derive(Default)]
+ struct Browser {
+     folder: PathBuf,
+@@ -363,6 +369,8 @@ struct App {
+     leaves: bool,
+     /// the game that plays next.
+     plays: Option<String>,
++    /// what asks Steam to take a game, and its name.
++    asking: Option<(std::process::Child, String)>,
+ }
+ 
+ impl App {
+@@ -398,6 +406,7 @@ impl App {
+             since: 0,
+             leaves: false,
+             plays: None,
++            asking: None,
+         };
+         app.reload();
+         if app.games.is_empty() && app.direct {
+@@ -478,6 +487,7 @@ impl App {
+                 (Choice::Mods, plays),
+                 (Choice::Textures, plays),
+                 (Choice::Save, plays),
++                (Choice::Steam, plays && steam().is_some()),
+                 (Choice::Again, plays && new),
+                 (Choice::Remove, true),
+             ],
+@@ -643,6 +653,11 @@ impl App {
+     /// takes up what the build did since the last look, whether there is
+     /// anything new to show.
+     fn poll(&mut self) -> bool {
++        let asked = self.poll_steam();
++        self.poll_build() || asked
++    }
++
++    fn poll_build(&mut self) -> bool {
+         let Some(build) = &mut self.build else { return false };
+         let before = (build.progress.step, build.progress.done);
+         let Some(ended) = build.poll() else {
+@@ -887,6 +902,7 @@ impl App {
+                         Choice::Mods => self.menu.show_page(menu::Page::Mods, Under::OneGame, &self.held),
+                         Choice::Textures => self.browse(Some(Import::Textures)),
+                         Choice::Save => self.browse(Some(Import::Save)),
++                        Choice::Steam => self.add_to_steam(),
+                         Choice::Remove => {
+                             self.delete_saves = false;
+                             self.go(Page::Remove);
+@@ -902,6 +918,39 @@ impl App {
+         }
+     }
+ 
++    /// asks Steam to take the game among its own, which takes some seconds.
++    fn add_to_steam(&mut self) {
++        let (Some(program), Some(name)) = (steam(), self.opened().map(|game| game.name.clone())) else { return };
++        if self.asking.is_some() {
++            return;
++        }
++        let picture = self.folders.game(&self.id).join("icon.png");
++        self.note = match Command::new(program).arg(&self.id).arg(&name).arg(picture).stdin(Stdio::null()).spawn() {
++            Ok(child) => {
++                self.asking = Some((child, name));
++                "Asking Steam to add it...".to_owned()
++            }
++            Err(error) => {
++                log::error!("could not ask Steam, {error}");
++                "Could not ask Steam".to_owned()
++            }
++        };
++    }
++
++    fn poll_steam(&mut self) -> bool {
++        let Some(status) = self.asking.as_mut().and_then(|(child, _)| child.try_wait().ok().flatten()) else { return false };
++        let Some((_, name)) = self.asking.take() else { return false };
++        // engine/steam says which by how it ends
++        self.note = match status.code() {
++            Some(0) => format!("{name} is in Steam, under Non-Steam"),
++            Some(2) => format!("{name} is in Steam already"),
++            Some(3) => "Steam isn't set up here yet".to_owned(),
++            Some(4) => "Steam was asked, look under Non-Steam".to_owned(),
++            _ => "Could not ask Steam".to_owned(),
++        };
++        true
++    }
++
+     fn remove(&mut self) {
+         let Some(name) = self.opened().map(|game| game.name.clone()) else { return };
+         self.note = match installed::remove(&self.folders, &self.id, self.delete_saves) {
+@@ -1175,6 +1224,7 @@ impl App {
+                 }
+                 Choice::Textures => ("Texture pack", if self.folders.textures(&self.id).is_dir() { "On" } else { "None" }.to_owned()),
+                 Choice::Save => ("Import save", String::new()),
++                Choice::Steam => ("Add to Steam", String::new()),
+                 Choice::Again => ("Build again", String::new()),
+                 Choice::Remove | Choice::RemoveNow => ("Remove", String::new()),
+                 Choice::Cancel => ("Cancel", String::new()),
+@@ -1191,7 +1241,7 @@ impl App {
+         let keys = [self.rom_folder(), self.folders.root().to_owned()].iter().any(|place| place.join("aes_keys.txt").is_file());
+         let rows = [
+             ("ROM folder", self.rom_folder().display().to_string(), "Where new games are looked for."),
+-            ("Save report", last, "The last game's logs in report.txt, in the Pocket Native folder, for a bug report."),
++            ("Save report", last, "The last game's logs in report.txt, in the Pocket Armada folder, for a bug report."),
+             ("Console keys", if keys { "Found" } else { "None" }.to_owned(), "Your console's aes_keys.txt in the ROM folder. Only encrypted games need it."),
+         ];
+         for (index, (name, value, _)) in rows.iter().enumerate() {
+@@ -1207,10 +1257,13 @@ impl App {
+         let width = PANEL.0 as f32;
+         canvas.color_logo((width - 120.0) / 2.0, 70.0, 120.0);
+         let middle = |canvas: &mut Canvas, size: usize, text: &str, y: f32, color: [u8; 3]| canvas.text(size, text, (width - canvas.measure(size, text)) / 2.0, y, rgba(color, 255), false);
+-        middle(canvas, BIG, concat!("Pocket Native ", env!("CARGO_PKG_VERSION")), 210.0, TEXT);
+-        middle(canvas, SMALL, "github.com/whovian64/pocket-native", 240.0, DIM);
+-        middle(canvas, SMALL, settings::gpu(), 280.0, DIM);
+-        middle(canvas, SMALL, "Licenses and credits are in the engine folder.", 320.0, DIM);
++        middle(canvas, BIG, crate::NAMED, 210.0, TEXT);
++        middle(canvas, SMALL, concat!("Based on Pocket Native ", env!("CARGO_PKG_VERSION"), ", github.com/whovian64/pocket-native"), 240.0, DIM);
++        middle(canvas, SMALL, settings::gpu(), 272.0, DIM);
++        // LICENSE asks for this line where the credits are
++        middle(canvas, SMALL, "Multiplayer code from Pocket Native by whovian", 312.0, DIM);
++        middle(canvas, SMALL, "(https://github.com/whovian64/pocket-native)", 330.0, DIM);
++        middle(canvas, SMALL, "GPL-3.0-or-later, with no warranty. Licenses and credits are in the engine folder.", 362.0, DIM);
+     }
+ 
+     fn draw_browser(&self, canvas: &mut Canvas) {
+diff --git a/frontend/src/menu.rs b/frontend/src/menu.rs
+index 161ed85..5df2852 100644
+--- a/frontend/src/menu.rs
++++ b/frontend/src/menu.rs
+@@ -259,7 +259,7 @@ impl Page {
+     /// the heading, and what the top line says it is for.
+     fn heading(self) -> (&'static str, &'static str) {
+         match self {
+-            Page::Main => ("Pocket Native", "Paused"),
++            Page::Main => ("Pocket Armada", "Paused"),
+             Page::Settings => ("Settings", "Paused"),
+             Page::Device => ("Device", "Paused"),
+             Page::Controls => ("Controls", "Paused"),
+@@ -397,7 +397,7 @@ const WAIT: Duration = Duration::from_secs(5);
+ /// what the help line says while it waits.
+ const BIND_KEY: &str = "Press a button or move a stick. B to cancel.";
+ const BIND_COMBO: &str = "Hold the combo, then release. B to cancel.";
+-const CODE_HELP: &str = if cfg!(target_os = "android") { "Patches game code. Rebuild the game to apply." } else { "Patches game code. Rebuild on the PC to apply." };
++const CODE_HELP: &str = if cfg!(target_os = "android") { "Patches game code. Rebuild the game to apply." } else { "Patches game code. Rebuild the game to apply." };
+ 
+ const LIVE_CODE_HELP: &str = "Applies when the game restarts. Runs faster after a rebuild.";
+ 
+@@ -1202,7 +1202,7 @@ fn help(field: Field, profile: &Profile) -> &str {
+         Field::SaveState => "Experimental. Saves the game exactly as it is now in the slot.",
+         Field::LoadState => "Experimental. Goes back to the state in the slot. Unsaved progress is lost.",
+         Field::Reset => "Restart the game from the beginning.",
+-        Field::Quit => if cfg!(target_os = "android") { "Return to the game list." } else { "Return to EmulationStation." },
++        Field::Quit => if cfg!(target_os = "android") { "Return to the game list." } else { "Leave the game." },
+         Field::Toggle(index) => TOGGLES[index].3,
+         Field::FrameSkip => "Skips up to this many frames when the GPU falls behind. Off is smoother.",
+         Field::Language => "System language reported to the game.",
+@@ -1241,7 +1241,7 @@ fn help(field: Field, profile: &Profile) -> &str {
+         Field::GlDriver => "OpenGL ES driver to use. Needs a restart.",
+         Field::ImportDriver => "Pick a driver .zip or .so file.",
+         Field::Restart => "Restart the game to apply settings that need it.",
+-        Field::SaveReport => "Saves what a bug report needs to report.txt in the Pocket Native folder.",
++        Field::SaveReport => "Saves what a bug report needs to report.txt in the Pocket Armada folder.",
+         Field::Compatible => "Turns off all speed hacks, then restart. If it helps, turn them back on one by one.",
+         Field::Defaults => "Resets this game's advanced settings and frame skipping. Frame cap and power stay.",
+         Field::Back => "Previous page.",
+@@ -1271,7 +1271,7 @@ fn help(field: Field, profile: &Profile) -> &str {
+         Field::Layer => "Edit bindings for this game only, or for all games.",
+         Field::Shortcut(index) => SHORTCUTS[index].1,
+         Field::Unbind => "Restores the default shortcuts.",
+-        Field::Cheat(index) if crate::cheats::lock().writes_code(index) => "Patches game code, which Pocket Native can't apply.",
++        Field::Cheat(index) if crate::cheats::lock().writes_code(index) => "Patches game code, which Pocket Armada can't apply.",
+         Field::Cheat(index) if crate::cheats::lock().builds_code(index) => CODE_HELP,
+         Field::Cheat(_) => "Some cheats only work while a button is held.",
+         Field::Import => "Adds new cheats from this file in the cheats folder.",
+@@ -2847,7 +2847,7 @@ pub mod tests {
+         let labels = [Field::Cheat(0), Field::Cheat(1), Field::Cheat(2)].map(|field| label(field, &settings, &game, &profile));
+         assert_eq!(labels, [("Max money", "Off"), ("Code patch", "Off"), ("Code jump", "Off, no effect")].map(|(name, value)| (name.to_owned(), value.to_owned())));
+         assert_eq!(help(Field::Cheat(1), &profile), CODE_HELP);
+-        assert_eq!(help(Field::Cheat(2), &profile), "Patches game code, which Pocket Native can't apply.");
++        assert_eq!(help(Field::Cheat(2), &profile), "Patches game code, which Pocket Armada can't apply.");
+         assert_eq!(label(Field::Open(Page::Cheats), &settings, &game, &profile).1, "→");
+         let font = Font::load();
+         let canvas = Canvas::new(&font, (640, 480));
+diff --git a/frontend/src/report.rs b/frontend/src/report.rs
+index c763d08..1589da6 100644
+--- a/frontend/src/report.rs
++++ b/frontend/src/report.rs
+@@ -12,7 +12,7 @@ const MOST: usize = 2 << 20;
+ /// one, from the folder its saves are in and its build's.
+ pub fn save(folders: &Folders, id: &str, saves: &Path) -> std::io::Result<()> {
+     let game = folders.game(id);
+-    let mut text = format!("Pocket Native {}, report for {id}\n", env!("CARGO_PKG_VERSION")).into_bytes();
++    let mut text = format!("{} on Pocket Native {}, report for {id}\n", crate::NAMED, env!("CARGO_PKG_VERSION")).into_bytes();
+     let kept = ["log.txt", "log.prev.txt", "child-log.txt", "shaders.txt"].map(|name| saves.join(name));
+     for path in kept.into_iter().chain([game.join("title.hints"), game.join("built.txt")]) {
+         let Ok(bytes) = std::fs::read(&path) else { continue };

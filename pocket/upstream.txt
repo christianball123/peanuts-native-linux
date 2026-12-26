@@ -1,0 +1,2 @@
+# the Pocket Native commit patches/ is made for (v0.7.5)
+d16a3f8f55dfe152a1a78537603d355c67436b19

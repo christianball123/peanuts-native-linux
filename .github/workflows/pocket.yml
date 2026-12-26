@@ -1,0 +1,40 @@
+# Builds Pocket Armada (pocket/) on GitHub's arm64 runner. A push to main publishes it as pocket-v<version>, never as the latest release: Peanuts Native's
+# own updater takes that one. Started by hand, it only keeps the AppImage with the run.
+name: pocket
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['pocket/**', '!pocket/**.md', 'runtime/src/peanuts_bottom.c', 'runtime/src/pnl_bottom.h', '.github/workflows/pocket.yml']
+permissions:
+  contents: write
+concurrency:
+  group: pocket
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            work/pocket/dl
+          key: pocket-${{ hashFiles('pocket/upstream.txt', 'pocket/build.sh') }}
+      - run: pocket/build.sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketArmada-aarch64
+          path: out/
+      - name: publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="pocket-v$(cat pocket/VERSION).${{ github.run_number }}"
+          printf 'Pocket Armada: 3DS games on the AYN Thor with ArmadaOS. See [pocket/README.md](https://github.com/%s/blob/main/pocket/README.md).\n\nMade from Pocket Native %s. Multiplayer code from Pocket Native by whovian (https://github.com/whovian64/pocket-native)\n' \
+            "$GITHUB_REPOSITORY" "$(grep -v '^#' pocket/upstream.txt | head -1)" > notes.md
+          gh release create "$tag" out/PocketArmada-aarch64.AppImage out/PocketArmada-aarch64.AppImage.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Pocket Armada ${tag#pocket-v}" --notes-file notes.md --latest=false
