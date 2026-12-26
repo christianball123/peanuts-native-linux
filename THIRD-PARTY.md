@@ -22,6 +22,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | stb_image, stb_image_write, stb_truetype | github.com/nothings/stb | public domain / MIT |
 | simplewebp (launcher/third_party/simplewebp.h: the mod browser's pictures) | github.com/MikuAuahDark/simplewebp | BSD-3-Clause, from Google's libwebp; the text is at the end of the file |
 | 7-Zip 26.06 (usr/bin/7zz, a program of its own: opens mods packed as .7z and .rar) | github.com/ip7z/7zip | LGPL-2.1-or-later, BSD-3-Clause and the unRAR license restriction (usr/share/doc/7zip/License.txt) |
+| XZ for Java 1.10 (the Android app only: unpacks its Switch 2 programs) | github.com/tukaani-project/xz-java | 0BSD |
 | Mods and their lists and pictures (a game's page > Get mods), fetched from GameBanana when the player opens them; none is part of this repository or the AppImage | gamebanana.com | each author's own license, kept beside the mod (source.tsv) |
 | LZ5 2.0 / Lizard decoder | github.com/inikep/lizard (`ci/lz5`) | BSD-2-Clause |
 | FFmpeg (libavcodec, libavutil: H.264 and AAC decoders only) | ffmpeg.org | LGPL-2.1-or-later |

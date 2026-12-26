@@ -25,7 +25,7 @@ for r, ds, fs in os.walk(a):
         if UNUSED.match(n): continue
         if os.path.islink(p): links.append((n, os.readlink(p))); continue
         files.append((n, p)); total += os.path.getsize(p)
-        if os.access(p, os.X_OK): ex.append(n)
+        if os.access(p, os.X_OK) or n.startswith('usr/lib/cherry/nxhost_'): ex.append(n)   # a CI artifact loses the mode
     if r != a and not ds and not fs and not UNUSED.match(os.path.relpath(r, a) + '/'): files.append((os.path.relpath(r, a) + '/', None))
 T = (2026, 1, 1, 0, 0, 0)
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -35,7 +35,7 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     # The Switch 2 programs are nearly the same program 52 times: one after another in SOLID.xz they take 10 MB, one by one 200. SOLID: "<size>\t<name>" lines in their order
     solid = [(n, p) for n, p in files if p and n.startswith('usr/lib/cherry/')]
     put('SOLID', ''.join(f'{os.path.getsize(p)}\t{n}\n' for n, p in solid).encode())
-    put('SOLID.xz', lzma.compress(b''.join(open(p, 'rb').read() for n, p in solid), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9, 'dict_size': 64 << 20}]))
+    put('SOLID.xz', lzma.compress(b''.join(open(p, 'rb').read() for n, p in solid), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9, 'dict_size': 32 << 20}]))
     for n, p in files:
         if (n, p) not in solid: put(n, open(p, 'rb').read() if p else b'')
 open(stamp, 'w').write(f'{ver}-{h.hexdigest()[:12]} {total}\n')
@@ -49,10 +49,12 @@ ls "$P"/x/lib/arm64-v8a/libpn_mod_ctgp.so >/dev/null
 echo "--- resources and Java"
 "$BUILD_TOOLS/aapt2" compile --dir "$HERE/res" -o "$P/res.zip"
 "$BUILD_TOOLS/aapt2" link -o "$P/base.apk" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml" --java "$P/gen" --min-sdk-version 33 --target-sdk-version 28 --version-code "$CODE" --version-name "$VER" "$P/res.zip"
-rm -rf "$P/cls"; mkdir -p "$P/cls"
-javac --release 17 -nowarn -Xlint:-options -cp "$ANDROID_JAR" -d "$P/cls" $(find "$W/sdl/android-project/app/src/main/java" -name '*.java') "$P/gen/org/peanutsnative/port/R.java" "$HERE"/java/org/peanutsnative/port/*.java > "$P/javac.log" 2>&1 || { cat "$P/javac.log"; exit 1; }
+rm -rf "$P/cls"; mkdir -p "$P/cls" "$W/dl"; XZ=$W/dl/xz-1.10.jar   # XZ for Java (0BSD), which reads SOLID.xz
+[ -s "$XZ" ] || curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors -o "$XZ" https://repo1.maven.org/maven2/org/tukaani/xz/1.10/xz-1.10.jar
+echo "95c63c1a55b22dd6453890a419cc1a640f790bbf7d8ae82db1e30aefefb08888  $XZ" | sha256sum -c --quiet -
+javac --release 17 -nowarn -Xlint:-options -cp "$ANDROID_JAR:$XZ" -d "$P/cls" $(find "$W/sdl/android-project/app/src/main/java" -name '*.java') "$P/gen/org/peanutsnative/port/R.java" "$HERE"/java/org/peanutsnative/port/*.java > "$P/javac.log" 2>&1 || { cat "$P/javac.log"; exit 1; }
 [ -f "$P/cls/org/peanutsnative/port/Droid.class" ]
-java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 33 --lib "$ANDROID_JAR" --output "$P/dex" $(find "$P/cls" -name '*.class')
+java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 33 --lib "$ANDROID_JAR" --output "$P/dex" "$XZ" $(find "$P/cls" -name '*.class')
 
 echo "--- the package"
 cp "$P/base.apk" "$P/all.apk"; ( cd "$P/dex" && zip -q -X ../all.apk classes*.dex ); ( cd "$P/x" && zip -q -X -0 ../all.apk assets/app.zip assets/app.stamp && zip -q -X -6 ../all.apk lib/arm64-v8a/*.so )

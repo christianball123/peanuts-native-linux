@@ -39,6 +39,8 @@ import java.util.zip.ZipInputStream;
 /** The first screen: asks for access to the player's files, unpacks the app's own parts after an install or an update, then opens the launcher */
 public final class SetupActivity extends Activity {
     private TextView title, text; private ProgressBar bar; private Button go, skip; private boolean asked, unpacking, left;
+    /** Android may start this screen again while it unpacks (a new language or text size, the first minutes after a start): the unpacking is the process's, one at a time, and the newest screen shows it */
+    private static final Object ONE = new Object(); private static volatile SetupActivity front; private static int shown = -1;
 
     /** The launcher's galaxy, still: a deep gradient, two soft nebulas and stars */
     private static final class Sky extends View {
@@ -61,7 +63,7 @@ public final class SetupActivity extends Activity {
     }
 
     @Override protected void onCreate(Bundle saved) {
-        super.onCreate(saved); Droid.init(this); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        super.onCreate(saved); front = this; Droid.init(this); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         float d = getResources().getDisplayMetrics().density; FrameLayout root = new FrameLayout(this); root.addView(new Sky(this));
         LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setGravity(Gravity.CENTER); col.setPadding(Math.round(40 * d), 0, Math.round(40 * d), 0);
         ImageView icon = new ImageView(this); icon.setImageResource(R.mipmap.icon); col.addView(icon, new LinearLayout.LayoutParams(Math.round(96 * d), Math.round(96 * d)));
@@ -96,10 +98,10 @@ public final class SetupActivity extends Activity {
         unpacking = true; text.setText("Getting ready. This happens once after an install or an update."); bar.setVisibility(View.VISIBLE);
         new Thread(() -> {
             String err = null;
-            try { unpack(); } catch (IOException | RuntimeException e) { Log.e(Droid.TAG, "unpack", e); err = String.valueOf(e.getMessage()); }
+            try { synchronized (ONE) { if (!ready()) unpack(); } } catch (IOException | RuntimeException | OutOfMemoryError e) { Log.e(Droid.TAG, "unpack", e); err = String.valueOf(e.getMessage()); }
             final String why = err;
             runOnUiThread(() -> {
-                unpacking = false; bar.setVisibility(View.GONE);
+                unpacking = false; if (isDestroyed() || isFinishing()) return; bar.setVisibility(View.GONE);
                 if (why == null) { open(); return; }
                 text.setText("The app's parts could not be unpacked: " + why + "\nFree some space (about 2 GB) and open Peanuts Native again.");
             });
@@ -123,35 +125,36 @@ public final class SetupActivity extends Activity {
         try { File f = new File(Droid.root(this), ".stamp"); if (!f.isFile()) return false; byte[] b = java.nio.file.Files.readAllBytes(f.toPath()); return new String(b, "UTF-8").trim().equals(stamp()); }
         catch (IOException e) { return false; }
     }
+    private static void progress(long done, long total) {
+        int now = (int) Math.min(1000, done * 1000 / total); if (now == shown) return; shown = now; SetupActivity a = front; if (a != null) a.runOnUiThread(() -> a.bar.setProgress(now));
+    }
     private void unpack() throws IOException {
         File root = Droid.root(this), next = new File(getFilesDir(), "app.new"); wipe(next); String top = next.getCanonicalPath() + File.separator; String stamp = stamp(); String[] sp = stamp.split(" ");
-        long total = sp.length > 1 ? Long.parseLong(sp[1]) : 1, done = 0; int shown = -1; byte[] b = new byte[1 << 17];
+        long total = sp.length > 1 ? Long.parseLong(sp[1]) : 1, done = 0; shown = -1; java.util.HashMap<File, Long> sizes = new java.util.HashMap<>(); byte[] b = new byte[1 << 17];
         try (ZipInputStream z = new ZipInputStream(new BufferedInputStream(getAssets().open("app.zip"), 1 << 18))) {
             for (ZipEntry e; (e = z.getNextEntry()) != null;) {
                 File f = new File(next, e.getName()); if (!f.getCanonicalPath().startsWith(top)) throw new IOException("bad name " + e.getName());
                 if (e.isDirectory()) { f.mkdirs(); continue; }
                 f.getParentFile().mkdirs();
-                try (OutputStream o = new FileOutputStream(f)) { for (int n; (n = z.read(b)) > 0;) { o.write(b, 0, n); done += n; int now = (int) Math.min(1000, done * 1000 / total); if (now != shown) { shown = now; runOnUiThread(() -> bar.setProgress(now)); } } }
+                long size = 0; try (OutputStream o = new FileOutputStream(f)) { for (int n; (n = z.read(b)) > 0;) { o.write(b, 0, n); done += n; size += n; progress(done, total); } }
+                sizes.put(f, size);
             }
         }
-        // the Switch 2 programs, nearly alike, come as one stream (SOLID.xz) that is cut at the sizes SOLID gives; the app's own 7-Zip reads it
+        // the Switch 2 programs, nearly alike, come as one stream (SOLID.xz) that is cut at the sizes SOLID gives; XZ for Java reads it
         File cut = new File(next, "SOLID"), xz = new File(next, "SOLID.xz");
         if (cut.isFile()) {
-            File zz = new File(next, "usr/bin/7zz"); zz.setExecutable(true, false);
-            Process p = new ProcessBuilder(zz.getPath(), "e", "-so", "-bd", xz.getPath()).redirectError(new File("/dev/null")).start(); p.getOutputStream().close();
-            try (InputStream in = new BufferedInputStream(p.getInputStream(), 1 << 18)) {
+            try (InputStream in = new org.tukaani.xz.XZInputStream(new BufferedInputStream(new java.io.FileInputStream(xz), 1 << 18))) {
                 for (String l : new String(java.nio.file.Files.readAllBytes(cut.toPath()), "UTF-8").split("\n")) {
                     String[] q = l.split("\t"); if (q.length != 2) continue; long left = Long.parseLong(q[0]); File f = new File(next, q[1]); if (!f.getCanonicalPath().startsWith(top)) throw new IOException("bad name " + q[1]);
-                    f.getParentFile().mkdirs();
+                    f.getParentFile().mkdirs(); sizes.put(f, left);
                     try (OutputStream o = new FileOutputStream(f)) { while (left > 0) {
                         int n = in.read(b, 0, (int) Math.min(b.length, left)); if (n < 0) throw new IOException(q[1] + " is cut short"); o.write(b, 0, n); left -= n; done += n;
-                        int now = (int) Math.min(1000, done * 1000 / total); if (now != shown) { shown = now; runOnUiThread(() -> bar.setProgress(now)); }
+                        progress(done, total);
                     } }
                 }
                 if (in.read() >= 0) throw new IOException("SOLID.xz holds more than its list");
-                int rc = p.waitFor(); if (rc != 0) throw new IOException("7-Zip ended with " + rc);
-            } catch (InterruptedException e) { throw new IOException("interrupted"); } finally { p.destroy(); }
-            cut.delete(); xz.delete();
+            }
+            cut.delete(); xz.delete(); sizes.remove(cut); sizes.remove(xz);
         }
         // the programs, one name a line: a zip read here has no modes
         File ex = new File(next, "EXEC"); if (ex.isFile()) for (String l : new String(java.nio.file.Files.readAllBytes(ex.toPath()), "UTF-8").split("\n")) if (!l.isEmpty()) {
@@ -162,6 +165,7 @@ public final class SetupActivity extends Activity {
             String[] p = l.split("\t"); if (p.length != 2) continue; File f = new File(next, p[0]); if (!f.getCanonicalFile().getPath().startsWith(top)) continue; f.getParentFile().mkdirs(); f.delete();
             try { android.system.Os.symlink(p[1], f.getPath()); } catch (android.system.ErrnoException bad) { throw new IOException(p[0] + ": " + bad.getMessage()); }
         }
+        for (java.util.Map.Entry<File, Long> e : sizes.entrySet()) if (e.getKey().length() != e.getValue()) throw new IOException(e.getKey().getName() + " is not whole");
         try (OutputStream o = new FileOutputStream(new File(next, ".stamp"))) { o.write(stamp.getBytes("UTF-8")); }
         File old = new File(getFilesDir(), "app.old"); wipe(old); if (root.exists() && !root.renameTo(old)) throw new IOException("the old version is in use");
         if (!next.renameTo(root)) throw new IOException("the new version could not be put in place"); wipe(old);

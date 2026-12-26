@@ -3,6 +3,8 @@ key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 1; done; }
 D=/data/data/$P; A=$D/files/app; U=$(adb shell stat -c %u $D | tr -d '\r')
 adb shell setprop debug.peanuts.test 1
 adb shell am start -n $P/.SetupActivity --ez skip_access true >/dev/null; sleep 6; shot 01-setup
+for f in 1.15 1.0; do adb shell settings put system font_scale $f; sleep 4; done   # Android starts the screen again while it unpacks
+adb logcat -d | grep -E 'wm_(on_)?(relaunch|destroy|create)|Relaunch|SetupActivity' | tail -5
 adb shell getenforce
 for i in $(seq 1 90); do adb shell "ls $A/.stamp" >/dev/null 2>&1 && break; sleep 2; done; echo "unpacked after about $((i * 2)) s"
 sleep 15; shot 02-launcher; sleep 15; shot 03-launcher
