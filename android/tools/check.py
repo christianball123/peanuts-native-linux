@@ -20,6 +20,13 @@ def translator():
                 "x=g['XlateLib']('libdmsh_xlate.so') if 'cherry' in os.getcwd() else None; print(g['check_translator'](x) if x else g['check_translator']())"
             q = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env={**os.environ, 'PATH': os.environ['APPDIR'] + '/usr/lib/dotnet:' + os.environ['PATH'], **({'XLATE': 'libdmsh_xlate.so', 'SPIRV_VAL': 'libSPIRV-Tools-shared.so'} if 'cherry' in r else {}), 'WORK': os.environ['TMPDIR']}); out.append((r[len(T):], q.returncode, (q.stdout + q.stderr)[-500:]))
     return out
+def many(n):   # the main engine's translator, a program of its own there: started over and over, as a build does
+    d = os.environ['APPDIR']; x = d + '/usr/lib/dotnet/'; e = {**os.environ, 'PATH': x + ':' + os.environ['PATH']}
+    def one(i):
+        q = subprocess.run([x + 'dotnet', d + '/usr/share/peanuts-native/engine/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate.dll', '--source-sha'], capture_output=True, text=True, env=e); return q.returncode, q.stdout.strip()[:24], q.stderr.strip()[-200:]
+    import collections, time; t = time.time()
+    with cf.ThreadPoolExecutor(6) as ex: c = collections.Counter(ex.map(one, range(n)))
+    return round(time.time() - t, 1), c.most_common(4)
 def tool(*a):
     d = os.environ['XDG_DATA_HOME'] + '/peanuts-native/engine'
     if not os.path.isdir(d): d = os.environ['APPDIR'] + '/usr/share/peanuts-native/engine'
@@ -34,5 +41,6 @@ if __name__ == '__main__':
         try: __import__(p); print('has ', p)
         except ImportError: print('no  ', p)
     try_('translator', translator)
+    try_('translator, many times', lambda: many(600 if os.uname().release.endswith('azure') else 150))
     junk = os.environ['TMPDIR'] + '/junk.nup'; open(junk, 'wb').write(b'x' * 5000)
     for a in (('companions-list', os.environ['APPDIR'] + '/usr/share/peanuts-native/companions/companions.tsv'), ('probe-nup', junk), ('save-backups', '0100000000010000', os.environ['TMPDIR']), ('no-such-command',)): try_('pnl_tool', lambda: tool(*a))
