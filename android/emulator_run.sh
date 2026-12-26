@@ -9,7 +9,7 @@ adb shell dumpsys activity activities | grep -E "mResumed|topResumed" | head -4
 
 # The build tools, as the app's user with the app's own environment (Droid.environment)
 H=$(adb shell "ls -d $D/files/home" | tr -d '\r'); LIBS=$(adb shell "dirname \$(ls -d /data/app/*/$P*/lib/arm64/libSDL3.so)" | tr -d '\r')
-app() { adb shell "su $U env -i APPDIR=$A HOME=$H TMPDIR=$D/cache LD_LIBRARY_PATH=$A/usr/lib:$A/usr/python/lib:$LIBS PATH=$A/usr/bin:/system/bin ANDROID_ROOT=/system ANDROID_DATA=/data SSL_CERT_FILE=$A/usr/share/peanuts-native/cacert.pem PYTHONPATH= $*" 2>&1; }
+app() { timeout 120 adb shell "su $U env -i APPDIR=$A HOME=$H TMPDIR=$D/cache LD_LIBRARY_PATH=$A/usr/lib:$A/usr/python/lib:$LIBS PATH=$A/usr/bin:/system/bin ANDROID_ROOT=/system ANDROID_DATA=/data SSL_CERT_FILE=$A/usr/share/peanuts-native/cacert.pem PYTHONPATH= $*" 2>&1; }
 t() { echo "--- $*"; app "$@" | tail -25; }
 { adb push -q "$(dirname "$0")/tools/check.py" /data/local/tmp/check.py >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/check.py
   t python3 /data/local/tmp/check.py; t spirv-val --version; t 7zz i; t curl -sS -o /dev/null -w '%{http_code}' https://api.github.com/zen; t nximport_cli --help; t java.sh -version; } > "$O/tools.txt"; cat "$O/tools.txt"

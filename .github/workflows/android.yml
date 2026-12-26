@@ -7,11 +7,13 @@ on:
     paths: ['android/**', 'launcher/**', 'runtime/**', 'builder/**', 'scripts/**', 'ci/**', 'companions/**', '.github/workflows/android.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: android
   cancel-in-progress: true
 jobs:
   s2:   # the Switch 2 engine's hosts, one library per game, in parts
+    if: ${{ !contains(github.event.head_commit.message, '[test run ') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
@@ -64,19 +66,28 @@ jobs:
           path: out/
           compression-level: 0
           retention-days: 14
-  emulator:
+  emulator:   # "[test run <id>]" in a commit's message: only this job, with the package that run built
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || contains(github.event.head_commit.message, '[test run ')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+      - id: run
+        env: { MSG: '${{ github.event.head_commit.message }}' }
+        run: r=$(printf %s "$MSG" | grep -oE '\[test run [0-9]+\]' | grep -oE '[0-9]+' | head -1); echo "id=${r:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
-        with: { name: apk, path: out }
+        with: { name: apk, path: out, run-id: '${{ steps.run.outputs.id }}', github-token: '${{ github.token }}' }
       - name: a run on Android 13
+        timeout-minutes: 55
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64' 'build-tools;35.0.1' >/dev/null
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL "$ANDROID_HOME"/ndk; df -h / /mnt | cat
+          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64' 'build-tools;35.0.1' >/dev/null || true
           BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.1 bash android/emulator.sh out/PeanutsNative-android-unsigned.apk shots
+      - name: the pictures and logs, in this log too
+        if: always()
+        run: python3 -m pip install -q --break-system-packages pillow; python3 android/shots_log.py shots
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots, retention-days: 14 }
