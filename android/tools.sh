@@ -22,6 +22,18 @@ cp "$W"/od/stage/lib/lib{python3.14,zbicdec,cra,dmsh_spvn,dmsh_rwspin,unoodle}.s
 P=$W/od/py/prefix; for l in "$P"/lib/lib*_python.so; do [ -f "$l" ] && cp -L "$l" "$O/usr/lib/"; done   # OpenSSL and SQLite, for hashlib, ssl and sqlite3 (never under their plain names: Android's own programs would take them)
 $CC -O2 -Wall -I"$P/include/python3.14" -o "$O/usr/python/bin/python3" "$HERE/tools/python3.c" -L"$P/lib" -lpython3.14 -Wl,-rpath,'$ORIGIN/../../lib' $PG
 cp "$O"/usr/python/lib/python3.14/lib-dynload/_nx*.so "$O/prebuilt/"
+# multiprocessing's native half, which the official Android build of Python lacks (tools/mp_sem.h)
+M=$W/mp; mkdir -p "$M/clinic"; while read -r sum f; do [ -s "$M/$f" ] || curl -fsSL --retry 4 -o "$M/$f" "https://raw.githubusercontent.com/python/cpython/v3.14.6/Modules/_multiprocessing/$f"; echo "$sum  $M/$f" | sha256sum -c --quiet -; done <<'SUMS'
+ca5bdb30bd33110bccb395859cdcb15ca12c0f00cd3d8754943a46efb62e33f9 semaphore.c
+7f2041b330a4bb82ed6ad2e7ab9f05ca134f304b7fe11c4131bc744bc8f1c98c clinic/semaphore.c.h
+2624199e63d051d4136fafc0076a7cf6be79b7ab9bc21e8395ddf41371d93eff clinic/multiprocessing.c.h
+80600b20ef5340293762039a2ce23a8fa84ed203b3d69de4e3f64e204e6b8986 multiprocessing.h
+35a2e24897a8bc9ddc1f4118de313978454a251f4e3849d3f54728b34313a55d multiprocessing.c
+ee354cbdb076eaabdbea661ac49dc4faf8278fecf2ff41567286520ba3e8a355 posixshmem.c
+fe9bf77cb549e3028eeddc9ed63ad492779fb6e5051bc81fb61843e699b5587e clinic/posixshmem.c.h
+SUMS
+for m in "_multiprocessing -DPy_BUILD_CORE_MODULE=1 multiprocessing.c semaphore.c" "_posixshmem -UPy_BUILD_CORE_MODULE posixshmem.c"; do set -- $m; n=$1; d=$2; shift 2
+  ( cd "$M" && $CC -O2 -Wall -fPIC -shared "$d" -include "$HERE/tools/mp_sem.h" -I. -I"$P/include/python3.14" -I"$P/include/python3.14/internal" -o "$O/usr/python/lib/python3.14/lib-dynload/$n.cpython-314-aarch64-linux-android.so" "$@" -L"$P/lib" -lpython3.14 $PG ); done
 [ -d "$W/pyyaml" ] || { mkdir -p "$W/pyyaml.x"; fetch https://files.pythonhosted.org/packages/05/8e/961c0007c59b8dd7729d542c61a4d537767a59645b82a0b521206e1e25c2/pyyaml-6.0.3.tar.gz pyyaml.tar.gz d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f; tar xzf "$DL/pyyaml.tar.gz" -C "$W/pyyaml.x"; mv "$W/pyyaml.x"/pyyaml-* "$W/pyyaml"; }
 cp -a "$W/pyyaml/lib/yaml" "$O/usr/python/lib/python3.14/site-packages/"
 find "$O/usr/python" -name __pycache__ -type d -prune -exec rm -rf {} +

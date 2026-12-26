@@ -103,7 +103,9 @@ S=$A/usr/share/peanuts-native
 # Switch 2 games (ci/build_s2.sh): Cherry Native's engine, one program per game, and its packer's tree
 if [ -d "$B/s2/bin" ] && [ -n "$(ls -A "$B/s2/bin")" ]; then
   mkdir -p "$A/usr/lib/cherry"; cp "$B"/s2/bin/nxhost_* "$A/usr/lib/cherry/"
+  if [ -n "${PNL_ANDROID:-}" ]; then cp "$B"/s2/lib/*.so "$A/usr/lib/"; else   # (android/s2.sh: the packer's libraries; the hosts are libraries of the app)
   for f in "$A"/usr/lib/cherry/nxhost_*; do patchelf --set-rpath '$ORIGIN/..' "$f"; done
+  fi
   cp -a "$B/s2/engine" "$S/cherry-engine"; cp "$B/s2/CHERRY_COMMIT" "$S/cherry-engine/"; cp "$B/s2/CHERRY_URL" "$S/cherry-engine/" 2>/dev/null || true
 fi
 # mod ports (CTGP Deluxe and the like): Peanuts Native's own ModPort and its file formats (plain Java), with builder/modport/PnlModPort.java to run them,

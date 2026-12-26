@@ -21,6 +21,10 @@
 void nxhost_set_window(ANativeWindow *w);
 void nxhost_lifecycle(int event);
 void nxhost_audio_interrupt(bool on);
+#ifdef PNL_S2   // the Switch 2 engine (android/s2) reads the handheld's own motion sensors itself
+bool nxhost_motion_start(void); void nxhost_motion_stop(void); void nxhost_motion_rotation(int r);
+#endif
+void pnl_android_leaving(void) __attribute__((weak));   // the bottom screen's window of the Switch 2 engine (android/s2/panel_android.c)
 
 // ---- JNI ----
 static jclass g_game, g_droid;   // found on SDL's thread, whose class loader is the app's
@@ -50,7 +54,12 @@ int pnl_tls_check(void) { return 0; }   // Bionic's slot is where the engine exp
 double pnl_window_refresh_hz(ANativeWindow *w) { (void)w; const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay()); return m && m->refresh_rate > 0 ? m->refresh_rate : 0; }
 JNIEXPORT void JNICALL Java_org_peanutsnative_port_GameActivity_nativeSurface(JNIEnv *e, jclass c, jobject s) {   // UI thread; waits until the engine let the old one go
     (void)c; ANativeWindow *w = s ? ANativeWindow_fromSurface(e, s) : NULL; nxhost_set_window(w); if (w) ANativeWindow_release(w); }
-JNIEXPORT void JNICALL Java_org_peanutsnative_port_GameActivity_nativeRotation(JNIEnv *e, jclass c, jint r) { (void)e; (void)c; atomic_store(&g_rotation, r & 3); }
+JNIEXPORT void JNICALL Java_org_peanutsnative_port_GameActivity_nativeRotation(JNIEnv *e, jclass c, jint r) {
+    (void)e; (void)c; atomic_store(&g_rotation, r & 3);
+#ifdef PNL_S2
+    nxhost_motion_rotation(r & 3);
+#endif
+}
 JNIEXPORT void JNICALL Java_org_peanutsnative_port_GameActivity_nativeAudioInterrupt(JNIEnv *e, jclass c, jboolean on) { (void)e; (void)c; nxhost_audio_interrupt(on); }
 
 // ---- The handheld's motion sensors ----
@@ -84,7 +93,11 @@ void pnl_android_imu(int (*sample)(float acc[3], float gyro[3])) {
     int no = 0; if (!atomic_compare_exchange_strong(&g_imu, &no, 1)) return;
     pthread_t t; if (!pthread_create(&t, NULL, imu_thread, (void *)sample)) pthread_detach(t);
 }
-JNIEXPORT void JNICALL Java_org_peanutsnative_port_GameActivity_nativeLifecycle(JNIEnv *e, jclass c, jint ev) { (void)e; (void)c; if (ev == 3) atomic_store(&g_front, 1); if (ev == 1) atomic_store(&g_front, 0); nxhost_lifecycle(ev); }
+JNIEXPORT void JNICALL Java_org_peanutsnative_port_GameActivity_nativeLifecycle(JNIEnv *e, jclass c, jint ev) { (void)e; (void)c; if (ev == 3) atomic_store(&g_front, 1); if (ev == 1) atomic_store(&g_front, 0);
+#ifdef PNL_S2
+    if (ev == 3) { const char *y = getenv("PNL_GYRO"); if (!y || strcmp(y, "0")) nxhost_motion_start(); } else if (ev == 0) nxhost_motion_stop();
+#endif
+    nxhost_lifecycle(ev); }
 
 // ---- Vibration of the handheld itself, for its own controls when they have no motor of their own ----
 int pnl_android_has_vibrator(void) {
@@ -137,7 +150,8 @@ int pnl_android_bottom(const char *map, const char *log) {
 
 // ---- The way out: the exit code for the launcher (pnl_wait.c), its window to the front, and the process ends ----
 void pnl_android_exit(int code) {
-    static _Atomic int once; if (atomic_exchange(&once, 1)) { for (;;) pause(); }
+    static _Atomic int once; if (atomic_exchange(&once, 1)) { sleep(3); _exit(code); }   // (a second caller, such as the graceful exit's time limit: the first has 3 s)
+    if (pnl_android_leaving) pnl_android_leaving();
     const char *r = getenv("PNL_RESULT_FILE");
     if (r && *r) { char p[1024]; snprintf(p, sizeof p, "%s.new", r); int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd >= 0) { char b[16]; int n = snprintf(b, sizeof b, "%d\n", code); if (write(fd, b, (size_t)n) == n) { close(fd); rename(p, r); } else close(fd); } }

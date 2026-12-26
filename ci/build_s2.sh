@@ -187,6 +187,7 @@ PY
 ( cd "$T" && python3 dmsh_chain.py --header && python3 vk_android_build.py --header )
 sha=$("$DN" "$T/dmsh_xlate_bin/dmsh_xlate.dll" --source-sha)
 grep -q "^xlate_source	$sha$" "$T/dmsh_chain.lock" || { echo "the Switch 2 translator does not match its lock ($sha)"; exit 1; }
+[ -z "${S2_TREE_ONLY:-}" ] || { echo "$SHA" > "$W/s2-commit"; echo "$URL" > "$W/s2-url"; exit 0; }   # android/s2.sh builds the hosts from this tree with the NDK
 export CCACHE_DIR=$W/ccache CCACHE_MAXSIZE=3G
 L=; command -v ccache >/dev/null && L="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
 ok=0; bad=

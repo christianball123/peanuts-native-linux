@@ -49,6 +49,7 @@ target_include_directories(pn_mbedtls PRIVATE ${PN_MBEDTLS_INC})
 target_compile_options(pn_mbedtls PRIVATE -O2 -w -fvisibility=hidden)
 target_compile_definitions(pn_mbedtls PRIVATE _GNU_SOURCE "MBEDTLS_USER_CONFIG_FILE=\"pn_mbedtls_config.h\"")
 set(NSP_C ${ROOT}/dm/peanuts/peanuts_nsp.c ${ROOT}/dm/peanuts/import/nx_nca.c ${ROOT}/dm/peanuts/import/nx_crypto.c ${ROOT}/dm/peanuts/import/nx_lz4.c)
+set_source_files_properties(${HOST}/hle_lifecycle.c ${HOST}/hle_svc.c PROPERTIES COMPILE_DEFINITIONS "_exit=pnl_android_exit")   # the game's own way out: its exit code for the launcher
 set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)
 list(APPEND HOST_C ${NSP_C})
 set(COOP_DIR ${ROOT}/dm/peanuts/coop)

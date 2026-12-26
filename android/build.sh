@@ -1,11 +1,11 @@
 #!/bin/bash
 # Peanuts Native (this port) as an Android app: the whole build on x86-64 or arm64 Linux with the NDK. The Linux port's own build is ci/build.sh; this one takes the same
 # upstream commit, the same edits, profiles, companions and fonts, and makes the programs for Android.
-#   android/build.sh <version> <out.apk>        steps can be run alone: STEPS="tree tools native companions turnip appdir apk"
+#   android/build.sh <version> <out.apk>        steps can be run alone: STEPS="tree tools native s2 companions turnip appdir apk"
 #     env: ANDROID_NDK_HOME (r28c), BUILD_TOOLS, ANDROID_JAR, DOTNET_ROOT (.NET 10 SDK), W (work folder), KEYSTORE + KEYSTORE_PASS (android/apk.sh)
 set -euo pipefail
 VER=${1:?version}; OUT=${2:?out.apk}; HERE=$(cd "$(dirname "$0")/.." && pwd); W=$(mkdir -p "${W:-$HERE/work-android}" && cd "${W:-$HERE/work-android}" && pwd); export W
-: "${ANDROID_NDK_HOME:?}" "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${DOTNET_ROOT:?}"; STEPS=${STEPS:-tree tools native companions turnip appdir apk}
+: "${ANDROID_NDK_HOME:?}" "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${DOTNET_ROOT:?}"; STEPS=${STEPS:-tree tools native s2 companions turnip appdir apk}
 DL=$W/dl; mkdir -p "$DL"; fetch() { [ -s "$DL/$2" ] || curl -fsSL --retry 4 -o "$DL/$2" "$1"; [ -z "${3:-}" ] || echo "$3  $DL/$2" | sha256sum -c --quiet -; }
 step() { case " $STEPS " in *" $1 "*) echo; echo "=== $1";; *) return 1;; esac; }
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 MSBuildEnableWorkloadResolver=false
@@ -27,6 +27,7 @@ if step native; then
     -DCMAKE_BUILD_TYPE=Release -DPN_SRC="$W/pn" -DSDL_DIR="$W/sdl" -DIMGUI_DIR="$W/imgui" -DSTB_DIR="$W/stb" >/dev/null
   ninja -C "$W/native" pnl_launcher pnl_game pnl_bottom pnl-wait nxadreno hook_impl main_hook | tail -3
 fi
+if step s2; then SPV_LIB=$W/tw/spv/libSPIRV-Tools-shared.so bash "$HERE/android/s2.sh" "$W/s2w" "$W/sdl" "$W/native/sdl/libSDL3.so" "$W/s2" ${S2_SHARD:-}; fi
 if step companions; then bash "$HERE/android/companions.sh" "$W/cw" "$W/companions"; fi
 if step turnip; then rm -rf "$W/turnip"; bash "$HERE/android/turnip.sh" "$W/tn" "$W/turnip"; fi
 if step appdir; then

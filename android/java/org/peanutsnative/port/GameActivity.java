@@ -22,6 +22,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 
+import org.libsdl.app.SDL;
 import org.libsdl.app.SDLActivity;
 
 /**
@@ -32,6 +33,10 @@ public final class GameActivity extends SDLActivity implements SurfaceHolder.Cal
     private String pack; private static boolean ran; private boolean loaded; private AudioFocusRequest focus;
 
     @Override protected String[] getLibraries() { return new String[] {"SDL3", "pnl_game"}; }
+    // A Switch 2 game: its own engine library, unpacked with the app's tree (android/s2), in place of libpnl_game.so
+    private String engine() { String e = System.getenv("PNL_ENGINE_LIB"); return pack == null || e == null || e.isEmpty() ? null : e; }
+    @Override public void loadLibraries() { String e = engine(); if (e == null) { super.loadLibraries(); return; } SDL.loadLibrary("SDL3", this); System.load(e); }
+    @Override protected String getMainSharedObject() { String e = engine(); return e == null ? super.getMainSharedObject() : e; }
     @Override protected String getMainFunction() { return "SDL_main"; }
     @Override protected String[] getArguments() { return pack == null ? new String[0] : new String[] {pack}; }
 

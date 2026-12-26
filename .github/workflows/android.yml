@@ -11,20 +11,37 @@ concurrency:
   group: android
   cancel-in-progress: true
 jobs:
+  s2:   # the Switch 2 engine's hosts, one library per game, in parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      matrix: { part: [1, 2, 3, 4] }
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "k=$(cat ci/build_s2.sh ci/cherry.txt ci/s2_*.txt ci/aw/* android/s2.sh android/s2/* android/native/pnl_*.[ch] scripts/patch_upstream.py runtime/src/pnl_{menu,stats,mediacodec,aaudio}.c runtime/src/pnl_{menu,bottom}.h | sha1sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - id: done
+        uses: actions/cache@v4
+        with: { path: s2out, key: 'android-s2-${{ matrix.part }}-${{ steps.key.outputs.k }}' }
+      - if: steps.done.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with: { path: ccache, key: 'android-s2cc-${{ matrix.part }}-${{ steps.key.outputs.k }}', restore-keys: 'android-s2cc-${{ matrix.part }}-' }
+      - { if: steps.done.outputs.cache-hit != 'true', name: tools, run: bash android/ci_tools.sh }
+      - if: steps.done.outputs.cache-hit != 'true'
+        name: hosts
+        run: |
+          mkdir -p s2out sdl; curl -sSfL --retry 4 https://github.com/libsdl-org/SDL/releases/download/release-3.2.26/SDL3-3.2.26.tar.gz | tar xz -C sdl --strip-components=1
+          cmake -S sdl -B sdlb -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=33 -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF >/dev/null; ninja -C sdlb | tail -1
+          bash android/s2.sh "$W/s2w" sdl "$PWD/sdlb/libSDL3.so" s2out ${{ matrix.part }}/4; ls -la s2out/bin
+      - uses: actions/upload-artifact@v4
+        with: { name: 's2-${{ matrix.part }}', path: s2out/bin, retention-days: 3 }
   build:
+    needs: s2
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
-      - name: tools
-        run: |
-          sudo apt-get update -q; sudo apt-get install -y -q --no-install-recommends zsh ninja-build bison flex glslang-tools patch patchelf unzip zip python3-fonttools python3-venv >/dev/null
-          mkdir -p tc && cd tc
-          curl -sSfLO https://dl.google.com/android/repository/android-ndk-r28c-linux.zip && unzip -q android-ndk-r28c-linux.zip && rm android-ndk-r28c-linux.zip
-          curl -sSfLo dotnet-install.sh https://dot.net/v1/dotnet-install.sh && bash dotnet-install.sh --channel 10.0 --install-dir "$PWD/dotnet" --no-path >/dev/null
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.1' >/dev/null
-          { echo "ANDROID_NDK_HOME=$PWD/android-ndk-r28c"; echo "DOTNET_ROOT=$PWD/dotnet"; echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.1"; echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-35/android.jar"; echo "W=$GITHUB_WORKSPACE/work-android"; } >> "$GITHUB_ENV"
-          sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup; df -h . | tail -1
+      - { name: tools, run: bash android/ci_tools.sh }
       - uses: actions/cache@v4
         with:
           path: work-android/turnip
@@ -33,9 +50,11 @@ jobs:
         with:
           path: work-android/companions
           key: android-companions-${{ hashFiles('android/companions.sh', 'ci/edc/**', 'companions/**', 'scripts/build_companions.py') }}
+      - uses: actions/download-artifact@v4
+        with: { pattern: s2-*, merge-multiple: true, path: work-android/s2/bin }
       - name: build
         run: |
-          v="$(cat VERSION).0.${{ github.run_number }}"; s="tree tools native"
+          v="$(cat VERSION).0.${{ github.run_number }}"; s="tree tools native s2"
           [ -d work-android/companions ] || s="$s companions"
           [ -d work-android/turnip ] || s="$s turnip"
           mkdir -p out; STEPS="$s appdir apk" bash android/build.sh "$v" "$PWD/out/PeanutsNative-android-unsigned.apk"

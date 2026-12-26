@@ -446,6 +446,12 @@ bool tools_ok(std::string *why) {
     for (auto &n : need) if (!is_file(n.path)) { if (why) *why = std::string(n.what) + " is missing (" + n.path + ")"; return false; }
     return true;
 }
+// Asterwake's shader translator and validator for its packer. Android: libraries its Python loads (usr/lib, android/s2.sh), as in the engine's own Android app; its worker
+// interpreters share them. Elsewhere: programs, started by worker processes (ci/aw/patch_vkbuild.py)
+static void aw_xlate(std::vector<std::string> &env) {
+    if (kAndroid) { env.push_back("XLATE=libdmsh_xlate.so"); env.push_back("SPIRV_VAL=libSPIRV-Tools-shared.so"); return; }
+    env.push_back("XLATE=" + P.cherry + "/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate-linux"); env.push_back("SPIRV_VAL=" + P.bin + "/spirv-val");
+}
 // The Switch 2 packer runs from a writable copy of the AppImage's (its tools write beside themselves); copied again when the AppImage brings another Cherry commit
 bool cherry_ok(std::string *why) {
     std::string want = trim(read_file(P.cherry_src + "/CHERRY_COMMIT"));
@@ -460,6 +466,7 @@ bool cherry_ok(std::string *why) {
     // the shader translator: the portable dlls under the bundled .NET runtime (Cherry's linux/tools/linux-pack.sh writes the same wrapper; written at each
     // build, as the AppImage's mount folder changes from run to run)
     // beside the dlls (as linux-pack.sh puts it): vk_android_build.py checks the translator's dlls in the folder of the XLATE it is given (dmsh_chain.XLATE_DIR)
+    if (kAndroid) return true;   // its translator is a library there (aw_xlate)
     std::string xb = P.cherry + "/dm/gfx/tools/dmsh_xlate_bin";
     write_file(xb + "/dmsh_xlate-linux", "#!/bin/sh\nexec \"" + P.dotnet + "/dotnet\" \"" + xb + "/dmsh_xlate.dll\" \"$@\"\n");
     chmod((xb + "/dmsh_xlate-linux").c_str(), 0755);
@@ -845,9 +852,9 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                 write_file(d + "/.aw-src", src + "\n");   // the game the pack was made from, which play_start_s2 gives the host
                 long n = sysconf(_SC_NPROCESSORS_ONLN); if (n < 2) n = 2; if (n > 8) n = 8;
                 std::vector<std::string> argv = {P.python, P.cherry + "/scripts/pack_android.py", src, "--out", pack, "-J", std::to_string(n), "--shader-python", P.python};
-                env.push_back("XLATE=" + P.cherry + "/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate-linux"); env.push_back("SPIRV_VAL=" + P.bin + "/spirv-val");
+                aw_xlate(env);
                 // The shader step on every core: worker processes (ci/aw/patch_vkbuild.py), as the Peanuts build's DMSH_VK_WORKER; "DMSH_VK_PROC_WORKERS=0" in the environment: threads
-                { const char *pw = getenv("DMSH_VK_PROC_WORKERS"); if (!(pw && *pw)) env.push_back("DMSH_VK_PROC_WORKERS=1");
+                { const char *pw = getenv("DMSH_VK_PROC_WORKERS"); if (!(pw && *pw) && !kAndroid) env.push_back("DMSH_VK_PROC_WORKERS=1");
                   long w = n > 6 ? 6 : n; env.push_back("DMSH_VK_PROCS=" + std::to_string(w)); }
                 // An Unreal game's shader archives, Oodle-compressed in its paks: Asterwake's Linux split reads them decoded (DM_UE_SHADERS; its NSP script decodes
                 // them on a Mac). The Peanuts build decodes them itself (ue_ondevice.py with the ooz worker) and keeps them beside its shader package: read from there,
@@ -1176,8 +1183,8 @@ static void aw_layer_start(pid_t pid, const Game &g) {
     for (auto &c : T) c = (char)toupper((unsigned char)c);
     std::vector<std::string> env = tool_env();
     env.push_back("DM_GAME=" + T); if (aw_generic(g.tid)) env.push_back("DM_GAMES_DIR=" + aw_dir(g) + "/profiles");   // (the profile the build used)
-    env.push_back("XLATE=" + P.cherry + "/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate-linux"); env.push_back("SPIRV_VAL=" + P.bin + "/spirv-val");
-    env.push_back("J=2"); env.push_back("DMSH_VK_PROC_WORKERS=1"); env.push_back("DMSH_VK_PROCS=2"); env.push_back("TMPDIR=" + P.cache + "/tmp");
+    aw_xlate(env);
+    env.push_back("J=2"); if (!kAndroid) env.push_back("DMSH_VK_PROC_WORKERS=1"); env.push_back("DMSH_VK_PROCS=2"); env.push_back("TMPDIR=" + P.cache + "/tmp");
     std::vector<std::string> argv = {"nice", "-n", "19", P.python, P.cherry + "/dm/gfx/tools/shader_layer.py", "--game", T, "--root", root, "--build", "--live"};
     std::thread([pid, root, log, env, argv] {
         size_t last = (size_t)-1, ran_at = (size_t)-1; long todo_last = -1; bool more = false;
@@ -1299,6 +1306,9 @@ static void player_env(std::vector<std::string> &env) {
     env.push_back(std::string("DM_USERS=") + UID + ":" + n);
 }
 
+static std::string g_play_log;   // (Android: where the reason of a game that vanished goes)
+static void play_hold(const Game &g);
+static std::string droid_libs() { const char *l = getenv("PNL_LIBDIR"); return l ? l : ""; }
 static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &error) {
     std::string host = aw_host(g.tid);
     if (host.empty()) { error = "This release has no Asterwake engine for " + g.tid + "."; return -1; }
@@ -1324,7 +1334,9 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     if (is_file(fw + "/standard.ttf")) { env.push_back("DM_SHARED_FONT=" + fw + "/standard.ttf"); if (is_file(fw + "/nintendo_ext.ttf")) env.push_back("DM_SHARED_FONT_EXT=" + fw + "/nintendo_ext.ttf"); }
     { std::string drv = C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system"));
       std::string icd = P.share + "/turnip/" + drv + "/freedreno_icd.json";
-      if (drv != "system" && is_file(icd)) { env.push_back("VK_DRIVER_FILES=" + icd); env.push_back("VK_ICD_FILENAMES=" + icd); } }
+      if (kAndroid) {   // the hooks that load it are beside the app's own libraries, not beside the host's
+          if (std::string dd = P.share + "/turnip/" + drv; drv != "system" && is_file(dd + "/meta.json")) { env.push_back("DM_VK_DRIVER=" + dd); env.push_back("DM_VK_HOOKDIR=" + droid_libs()); } }
+      else if (drv != "system" && is_file(icd)) { env.push_back("VK_DRIVER_FILES=" + icd); env.push_back("VK_ICD_FILENAMES=" + icd); } }
     // Cherry's Linux notes (linux/README.md): no swap on a 12 GB handheld: the texture cache held at 2300 MB; a cache prune that does not hold a frame for a second
     { long pages = sysconf(_SC_PHYS_PAGES), psz = sysconf(_SC_PAGE_SIZE);
       if (pages > 0 && psz > 0 && (double)pages * psz < 14.0 * 1073741824.0) env.push_back("DM_VK_IMG_LIMIT_MB=2300"); }
@@ -1360,6 +1372,7 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     if (g.tid == "0100D9F01D474000") env.push_back("PNL_IMG_GUARD=1");
     // the in-game menu (ci/aw/pnl_aw_menu.c): its title, its A / B by the layout, its highlight colour, as peanuts-run gets them
     env.push_back("PNL_TITLE=" + g.name); env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
+    if (kAndroid) { env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log"); env.push_back("PNL_RUMBLE=" + C.game(g.tid, "rumble", "1")); env.push_back("PNL_GYRO=" + C.game(g.tid, "gyro", "1")); }
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
     env.push_back("PNL_THEME=" + ui_theme()); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());
     shelf_play_env(g, env);   // power, screenshots, the button map, cheats
@@ -1373,10 +1386,15 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     gpu_memory_hold(); if (power_of(g.tid) == "full") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
-    pid_t pid = spawn({"sh", "-c", "cd \"$1\" && exec \"$2\" \"$1\"", "sh", g.pack_dir, host}, e2, fd, true);
+#ifdef __ANDROID__   // the engine is a library there (android/s2), which GameActivity loads in the game's process
+    close(fd); std::string gone; e2.push_back("PNL_ENGINE_LIB=" + host); pid_t pid = droid::game_spawn(g.pack_dir, e2, log_path, gone); g_play_log = log_path;
+#else
+    std::string gone; pid_t pid = spawn({"sh", "-c", "cd \"$1\" && exec \"$2\" \"$1\"", "sh", g.pack_dir, host}, e2, fd, true);
     close(fd);
-    if (pid < 0) { error = "The Switch 2 engine did not start."; clocks(false); gpu_memory("free"); return -1; }
+#endif
+    if (pid < 0) { error = "The Switch 2 engine did not start." + (gone.empty() ? gone : " " + gone + "."); clocks(false); gpu_memory("free"); return -1; }
     mem_guard(pid, log_path);
+    play_hold(g);
     shelf_play_begin(g);
     aw_layer_start(pid, g);
     return pid;
@@ -1423,8 +1441,6 @@ static std::string log_env_line(const std::string &e) {
     if (e.rfind("DM_COOP=join:", 0) == 0) return "DM_COOP=join:(hidden)";
     return e;
 }
-static std::string g_play_log;   // (Android: where the reason of a game that vanished goes)
-static void play_hold(const Game &g);
 pid_t play_start(const Game &g, std::string &log_path, std::string &error, const std::string &replay) {
     if (aw_mode(g)) return play_start_s2(g, log_path, error);
     const auto &source = g.direct_manifest.empty() ? g.nup : g.direct_manifest;
@@ -1478,17 +1494,20 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     if (aw) { env.push_back("PNL_TBUF_OPAQUE=0"); env.push_back("PNL_UNPLACE_OPEN=1"); }
     // Mesa 26.3's Turnip draws some games' scenery wrong from pipelines linked out of graphics pipeline libraries (Mystery Dungeon DX: the world broken, the
     // Pokémon fine; DM_VK_GPL=0 fixed it on the Thor). Whole pipelines instead, on Linux by default; "DM_VK_GPL=1" in a game's extra environment turns them back on
-    if (!aw) env.push_back("DM_VK_GPL=0");
+    // Android: only with a Turnip driver chosen; with Qualcomm's own (the default there) the engine's defaults, which its Android app plays with. The uncached pools are for
+    // the mainline kernel's driver alone: Android's has a coherent cached type
+    const bool turnip = !kAndroid || C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system")) != "system";
+    if (!aw && turnip) env.push_back("DM_VK_GPL=0");
     // The game's GPU pools in uncached memory, every game: on the Thor (Turnip, mainline msm) the "coherent" CPU-cached memory type is not coherent, and what
     // the GPU and the game write reached the other one stale (Mystery Dungeon DX: spikes and torn text; Kirby's Return to Dream Land Deluxe: its shader programs'
     // control sections read as garbage, then a crash). "DM_VK_GUEST_UNCACHED=0" in a game's extra environment goes back
-    if (!aw) env.push_back("DM_VK_GUEST_UNCACHED=1");
+    if (!aw && !kAndroid) env.push_back("DM_VK_GUEST_UNCACHED=1");
     // Every game too (first found in Mystery Dungeon DX, then FINAL FANTASY RESONANCE: text and sprites scrambled, models bursting into spikes and flickering
     // the longer it ran): the texture pool reads off, and compute work (skinning, particles) not run beside the draws. "DM_VK_POOL_FB=1" / "DM_VK_CS_ASYNC=1"
     // in a game's extra environment turn them back on
     // Rhythm Heaven Groove keeps the texture pool reads on (upstream's default, as it plays on Android): with them off, a texture its shaders read only through the pool
     // is never made and reads as nothing (the Yum Bot game: no bot, words missing)
-    if (!aw) { env.push_back(g.tid == "0100D9F01D474000" ? "DM_VK_POOL_FB=1" : "DM_VK_POOL_FB=0"); env.push_back("DM_VK_CS_ASYNC=0"); }
+    if (!aw && turnip) { env.push_back(g.tid == "0100D9F01D474000" ? "DM_VK_POOL_FB=1" : "DM_VK_POOL_FB=0"); env.push_back("DM_VK_CS_ASYNC=0"); }
     // Copies into a texture are mirrored into its storage in the game's memory (upstream's default) in every game but FINAL FANTASY RESONANCE: on the Thor the mirror
     // wrote over memory that game had moved on to using (its shader code changed under it, models broke and the render thread crashed). It was off for every game
     // for a while, and three games then lost what the copies make: The Legend of Zelda: Echoes of Wisdom (letters of its glyph cache, some models), DRAGON BALL

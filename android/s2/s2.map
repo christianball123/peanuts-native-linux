@@ -1,0 +1,5 @@
+/* What a Switch 2 host of the app exports: the entry SDL calls, what Java calls (pnl_game_android.c) and the launcher interface of the engine */
+{
+  global: SDL_main; Java_*; nxhost_*;
+  local: *;
+};
