@@ -2,8 +2,7 @@
 # Installs the app on Android 13 (on an arm64 machine: a container; on x86-64: an emulator with Android 14, which runs its arm64 programs translated), opens it and takes pictures: android/emulator.sh <apk> <folder>
 #   env: ANDROID_HOME (emulator, platform-tools, system-images;android-34;google_apis;x86_64), BUILD_TOOLS; or apksigner, adb and docker
 set -uo pipefail
-APK=$1; O=$(mkdir -p "$2" && cd "$2" && pwd); export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH; P=org.peanutsnative.port; T=$(mktemp -d)
-export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p "$ANDROID_AVD_HOME"
+APK=$1; O=$(mkdir -p "$2" && cd "$2" && pwd); export PATH=${ANDROID_HOME:-}/platform-tools:${ANDROID_HOME:-}/emulator:$PATH; P=org.peanutsnative.port; T=$(mktemp -d)
 keytool -genkeypair -keystore "$T/k" -storepass android -alias t -keyalg RSA -keysize 2048 -validity 100 -dname CN=test 2>/dev/null
 "${BUILD_TOOLS:+$BUILD_TOOLS/}apksigner" sign --ks "$T/k" --ks-pass pass:android --out "$T/a.apk" "$APK"
 if [ "$(uname -m)" = aarch64 ]; then   # Android 13 in a container, which runs the app's arm64 code as it is
