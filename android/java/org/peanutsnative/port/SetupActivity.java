@@ -134,6 +134,25 @@ public final class SetupActivity extends Activity {
                 try (OutputStream o = new FileOutputStream(f)) { for (int n; (n = z.read(b)) > 0;) { o.write(b, 0, n); done += n; int now = (int) Math.min(1000, done * 1000 / total); if (now != shown) { shown = now; runOnUiThread(() -> bar.setProgress(now)); } } }
             }
         }
+        // the Switch 2 programs, nearly alike, come as one stream (SOLID.xz) that is cut at the sizes SOLID gives; the app's own 7-Zip reads it
+        File cut = new File(next, "SOLID"), xz = new File(next, "SOLID.xz");
+        if (cut.isFile()) {
+            File zz = new File(next, "usr/bin/7zz"); zz.setExecutable(true, false);
+            Process p = new ProcessBuilder(zz.getPath(), "e", "-so", "-bd", xz.getPath()).redirectError(new File("/dev/null")).start(); p.getOutputStream().close();
+            try (InputStream in = new BufferedInputStream(p.getInputStream(), 1 << 18)) {
+                for (String l : new String(java.nio.file.Files.readAllBytes(cut.toPath()), "UTF-8").split("\n")) {
+                    String[] q = l.split("\t"); if (q.length != 2) continue; long left = Long.parseLong(q[0]); File f = new File(next, q[1]); if (!f.getCanonicalPath().startsWith(top)) throw new IOException("bad name " + q[1]);
+                    f.getParentFile().mkdirs();
+                    try (OutputStream o = new FileOutputStream(f)) { while (left > 0) {
+                        int n = in.read(b, 0, (int) Math.min(b.length, left)); if (n < 0) throw new IOException(q[1] + " is cut short"); o.write(b, 0, n); left -= n; done += n;
+                        int now = (int) Math.min(1000, done * 1000 / total); if (now != shown) { shown = now; runOnUiThread(() -> bar.setProgress(now)); }
+                    } }
+                }
+                if (in.read() >= 0) throw new IOException("SOLID.xz holds more than its list");
+                int rc = p.waitFor(); if (rc != 0) throw new IOException("7-Zip ended with " + rc);
+            } catch (InterruptedException e) { throw new IOException("interrupted"); } finally { p.destroy(); }
+            cut.delete(); xz.delete();
+        }
         // the programs, one name a line: a zip read here has no modes
         File ex = new File(next, "EXEC"); if (ex.isFile()) for (String l : new String(java.nio.file.Files.readAllBytes(ex.toPath()), "UTF-8").split("\n")) if (!l.isEmpty()) {
             File f = new File(next, l); if (f.getCanonicalPath().startsWith(top)) f.setExecutable(true, false);

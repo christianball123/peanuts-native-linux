@@ -12,7 +12,7 @@ CODE=$(echo "$VER" | awk -F. '{ printf "%d%d%03d%02d", $1, $2, $3, $4 }')
 echo "--- the app's tree"
 A=$W/AppDir; mkdir -p "$A/usr/bin"; cp "$W/native/pnl-wait" "$A/usr/bin/"; "$NB/llvm-strip" "$A/usr/bin/pnl-wait"; rm -f "$A/LINKS" "$A/EXEC"
 python3 - "$A" "$P/x/assets/app.zip" "$P/x/assets/app.stamp" "$VER" <<'PY'
-import os, re, sys, zipfile, hashlib
+import lzma, os, re, sys, zipfile, hashlib
 # What nothing here reads: the pictures of the engine's documentation, its tests, a compiler's leftovers
 UNUSED = re.compile(r'usr/share/peanuts-native/(cherry-)?engine/(peanuts-docs/images/|(.*/)?(tests|obj)/|dm/gfx/tools/dmsh_xlate_android/bin/)')
 a, out, stamp, ver = sys.argv[1:]; links, ex, files, total = [], [], [], 0; h = hashlib.sha256()
@@ -32,7 +32,12 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     def put(n, b):
         i = zipfile.ZipInfo(n, T); i.compress_type = zipfile.ZIP_DEFLATED; i.external_attr = 0o644 << 16; z.writestr(i, b); h.update(n.encode() + b'\0' + hashlib.sha256(b).digest())
     put('EXEC', '\n'.join(ex).encode()); put('LINKS', ''.join(f'{n}\t{t}\n' for n, t in links).encode())
-    for n, p in files: put(n, open(p, 'rb').read() if p else b'')
+    # The Switch 2 programs are nearly the same program 52 times: one after another in SOLID.xz they take 10 MB, one by one 200. SOLID: "<size>\t<name>" lines in their order
+    solid = [(n, p) for n, p in files if p and n.startswith('usr/lib/cherry/')]
+    put('SOLID', ''.join(f'{os.path.getsize(p)}\t{n}\n' for n, p in solid).encode())
+    put('SOLID.xz', lzma.compress(b''.join(open(p, 'rb').read() for n, p in solid), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9, 'dict_size': 64 << 20}]))
+    for n, p in files:
+        if (n, p) not in solid: put(n, open(p, 'rb').read() if p else b'')
 open(stamp, 'w').write(f'{ver}-{h.hexdigest()[:12]} {total}\n')
 print(f'{len(files)} files, {len(links)} links, {len(ex)} programs, {total / 1e6:.0f} MB, packed {os.path.getsize(out) / 1e6:.0f} MB')
 PY

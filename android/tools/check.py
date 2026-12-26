@@ -20,6 +20,11 @@ def translator():
                 "x=g['XlateLib']('libdmsh_xlate.so') if 'cherry' in os.getcwd() else None; print(g['check_translator'](x) if x else g['check_translator']())"
             q = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env={**os.environ, 'PATH': os.environ['APPDIR'] + '/usr/lib/dotnet:' + os.environ['PATH'], **({'XLATE': 'libdmsh_xlate.so', 'SPIRV_VAL': 'libSPIRV-Tools-shared.so'} if 'cherry' in r else {}), 'WORK': os.environ['TMPDIR']}); out.append((r[len(T):], q.returncode, (q.stdout + q.stderr)[-500:]))
     return out
+def hosts():   # unpacked from one stream (android/apk.sh, SetupActivity): each an ELF, marked as a program
+    import hashlib; d = os.environ['APPDIR'] + '/usr/lib/cherry/'; r = []
+    for f in sorted(os.listdir(d)):
+        b = open(d + f, 'rb').read(); assert b[:4] == b'\x7fELF' and os.access(d + f, os.X_OK), f; r.append(f + ':' + hashlib.sha256(b).hexdigest()[:16])
+    assert not os.path.exists(os.environ['APPDIR'] + '/SOLID.xz'); return len(r), ' '.join(r)
 def many(n):   # the main engine's translator, a program of its own there: started over and over, as a build does
     d = os.environ['APPDIR']; x = d + '/usr/lib/dotnet/'; e = {**os.environ, 'PATH': x + ':' + os.environ['PATH']}
     def one(i):
@@ -40,6 +45,7 @@ if __name__ == '__main__':
     for p in ('PIL', 'numpy', 'zstandard', 'capstone', 'lz4', 'Crypto', 'fontTools'): 
         try: __import__(p); print('has ', p)
         except ImportError: print('no  ', p)
+    try_('switch 2 programs', lambda: hosts())
     try_('translator', translator)
     try_('translator, many times', lambda: many(600 if os.uname().release.endswith('azure') else 150))
     junk = os.environ['TMPDIR'] + '/junk.nup'; open(junk, 'wb').write(b'x' * 5000)
