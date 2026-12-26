@@ -4,11 +4,11 @@ import base64, io, os, re, sys, zlib
 
 
 def write(folder):
-    from PIL import Image
     for top, _, names in os.walk(folder):
         for n in sorted(names):
             p = os.path.join(top, n); rel = os.path.relpath(p, folder)
             if n.endswith('.png'):
+                from PIL import Image
                 try: im = Image.open(p).convert('RGB')
                 except Exception as e: print(f'(shot {rel}: {e})'); continue
                 im.thumbnail((1280, 1280)); b = io.BytesIO(); im.save(b, 'JPEG', quality=72); d = b.getvalue(); rel = rel[:-4] + '.jpg'
