@@ -3,6 +3,7 @@ key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 1; done; }
 D=/data/data/$P; A=$D/files/app; U=$(adb shell stat -c %u $D | tr -d '\r')
 adb shell setprop debug.peanuts.test 1
 adb shell am start -n $P/.SetupActivity --ez skip_access true >/dev/null; sleep 6; shot 01-setup
+adb shell getenforce
 for i in $(seq 1 90); do adb shell "ls $A/.stamp" >/dev/null 2>&1 && break; sleep 2; done; echo "unpacked after about $((i * 2)) s"
 sleep 15; shot 02-launcher; sleep 15; shot 03-launcher
 adb shell dumpsys activity activities | grep -E "mResumed|topResumed" | head -4
@@ -12,7 +13,7 @@ H=$(adb shell "ls -d $D/files/home" | tr -d '\r'); LIBS=$(adb shell "dirname \$(
 # (started by the launcher itself: with the app's rules, SELinux and seccomp, where Android has them on)
 { echo "Android $(adb shell getprop ro.build.version.release), SELinux $(adb shell getenforce)"
   adb push "$(dirname "$0")/tools/check.py" /data/local/tmp/check.py >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/check.py; adb shell rm -f $H/run.log
-  R="export PATH=\$APPDIR/usr/python/bin:\$APPDIR/usr/lib/dotnet:\$PATH; id -Z; cd \$TMPDIR; python3 /data/local/tmp/check.py; for c in 'spirv-val --version' '7zz i' 'curl -sS -o /dev/null -w %{http_code} https://api.github.com/zen' nximport_cli 'sh \$APPDIR/usr/lib/jre/bin/java -cp \$APPDIR/usr/share/peanuts-native/modport.jar dev.peanuts.mods.PnlModPort'; do echo; echo --- \$c; eval \$c 2>&1 | tail -12; done"
+  R="export PATH=\$APPDIR/usr/python/bin:\$APPDIR/usr/lib/dotnet:\$PATH; id -Z; cd \$TMPDIR; \$APPDIR/usr/python/bin/python3 /data/local/tmp/check.py; B=\$APPDIR/usr/bin; for c in '\$B/spirv-val --version' '\$B/7zz i' '\$B/curl -sS -o /dev/null -w %{http_code} https://api.github.com/zen' '\$B/nximport_cli' 'sh \$APPDIR/usr/lib/jre/bin/java -cp \$APPDIR/usr/share/peanuts-native/modport.jar dev.peanuts.mods.PnlModPort'; do echo; echo --- \$c; eval \$c 2>&1 | tail -12; done"
   printf '%s' "$R" > "$T/run.sh"; adb push "$T/run.sh" /data/local/tmp/run.sh >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/run.sh
   adb shell am force-stop $P; sleep 1; adb shell "am start -n $P/.LauncherActivity --es run '. /data/local/tmp/run.sh'" >/dev/null
   for i in $(seq 1 150); do adb shell "grep -q 'run over' $H/run.log" && break; sleep 2; done; adb shell cat $H/run.log; } > "$O/tools.txt" 2>&1; cat "$O/tools.txt"

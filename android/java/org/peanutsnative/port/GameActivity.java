@@ -60,7 +60,7 @@ public final class GameActivity extends SDLActivity implements SurfaceHolder.Cal
         f.delete();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onCreate(saved); loaded = !mBrokenLibraries; if (!loaded) return;
-        Droid.whole(this);
+        Droid.again(); Droid.whole(this);
         mSurface.getHolder().addCallback(this);   // after SDL's own: the engine draws into the same surface
         nativeRotation(getWindowManager().getDefaultDisplay().getRotation());
         startForegroundService(new Intent(this, GameHold.class));

@@ -19,7 +19,7 @@ public final class LauncherActivity extends SDLActivity {
             try { java.io.File h = new java.io.File(getFilesDir(), "home"); new ProcessBuilder("/system/bin/sh", "-c", run + "; echo run over $?").redirectErrorStream(true).redirectOutput(new java.io.File(h, "run.log")).start(); }
             catch (java.io.IOException e) { android.util.Log.e(Droid.TAG, "run", e); }
         super.onCreate(saved); if (mBrokenLibraries) return;
-        Droid.whole(this);
+        Droid.again(); Droid.whole(this);
         nativeReady(Droid.class);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         link(getIntent());

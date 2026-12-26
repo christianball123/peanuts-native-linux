@@ -55,7 +55,10 @@ public final class Droid {
         set("PNL_STORAGE", storage(c));
         java.util.TimeZone tz = java.util.TimeZone.getDefault(); set("TZ", tz.getID());
     }
-    static void set(String k, String v) { try { Os.setenv(k, v, true); } catch (Exception e) { Log.w(TAG, "setenv " + k, e); } }
+    private static final java.util.Map<String, String> ENV = new java.util.LinkedHashMap<>();
+    static void set(String k, String v) { ENV.put(k, v); try { Os.setenv(k, v, true); } catch (Exception e) { Log.w(TAG, "setenv " + k, e); } }
+    /** The same once more from native code, after the libraries are there: where arm64 code runs translated (an emulator), it has a C library, and so an environment, of its own */
+    static void again() { for (java.util.Map.Entry<String, String> e : ENV.entrySet()) org.libsdl.app.SDLActivity.nativeSetenv(e.getKey(), e.getValue()); }
 
     /** The places a player's games can be, one a line: the internal storage, then each card */
     static String storage(Context c) {
