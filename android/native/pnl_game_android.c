@@ -31,7 +31,18 @@ static jclass g_game, g_droid;   // found on SDL's thread, whose class loader is
 static JNIEnv *env_now(void) { return (JNIEnv *)SDL_GetAndroidJNIEnv(); }   // attaches the calling thread
 static int threw(JNIEnv *e) { if (!(*e)->ExceptionCheck(e)) return 0; (*e)->ExceptionDescribe(e); (*e)->ExceptionClear(e); return 1; }
 static jclass find(JNIEnv *e, const char *n) { jclass c = (*e)->FindClass(e, n); if (threw(e) || !c) return NULL; jclass g = (*e)->NewGlobalRef(e, c); (*e)->DeleteLocalRef(e, c); return g; }
-void pnl_android_begin(void) { JNIEnv *e = env_now(); if (!e || g_game) return; g_game = find(e, "org/peanutsnative/port/GameActivity"); g_droid = find(e, "org/peanutsnative/port/Droid"); }
+// A game's own threads run on stacks the game (or the engine, for a call that needs room) set up, which Java's runtime does not know: a call into it from there ends the process.
+// So what a game's thread asks for runs on a thread of its own, while the game's waits. 0: no thread could be made
+static int on_java(void *(*fn)(void *), void *arg) {
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1u << 20); pthread_t t; int r = pthread_create(&t, &a, fn, arg); pthread_attr_destroy(&a);
+    if (r) { fprintf(stderr, "[RED] [peanuts-run] no thread for a call to Android: %s\n", strerror(r)); return 0; }
+    pthread_join(t, NULL); return 1;
+}
+static void keyboard_test(const char *how);
+void pnl_android_begin(void) {
+    JNIEnv *e = env_now(); if (!e || g_game) return; g_game = find(e, "org/peanutsnative/port/GameActivity"); g_droid = find(e, "org/peanutsnative/port/Droid");
+    const char *t = getenv("PNL_TEST_KEYBOARD"); if (t && *t) keyboard_test(t);   // android/emulator_run.sh
+}
 // Text for Java and back as UTF-8 bytes would need a String constructor; NewStringUTF takes modified UTF-8, which differs for characters past U+FFFF only: those are left out
 static jstring jstr(JNIEnv *e, const char *s) {
     char b[2048]; size_t n = 0; if (!s) s = "";
@@ -117,7 +128,7 @@ int pnl_android_battery(int *percent, int *charging, float *watts, int *celsius)
 }
 
 // ---- The keyboard applet: 1 with the text, 0 cancelled, -1 no way to ask ----
-int pnl_android_ask(const char *title, const char *sub, const char *guide, const char *initial, int max_chars, int min_chars, char *out, int cap) {
+static int ask_java(const char *title, const char *sub, const char *guide, const char *initial, int max_chars, int min_chars, char *out, int cap) {
     JNIEnv *e = env_now(); if (!e || !g_game) return -1;
     jmethodID m = (*e)->GetStaticMethodID(e, g_game, "askText", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)Ljava/lang/String;"); if (threw(e) || !m) return -1;
     if ((*e)->PushLocalFrame(e, 16)) { threw(e); return -1; }
@@ -136,6 +147,24 @@ int pnl_android_ask(const char *title, const char *sub, const char *guide, const
     }
     (*e)->PopLocalFrame(e, NULL); return rc;
 }
+struct ask { const char *title, *sub, *guide, *initial; int max, min; char *out; int cap, rc; };
+static void *ask_thread(void *p) { struct ask *q = p; q->rc = ask_java(q->title, q->sub, q->guide, q->initial, q->max, q->min, q->out, q->cap); return NULL; }
+int pnl_android_ask(const char *title, const char *sub, const char *guide, const char *initial, int max_chars, int min_chars, char *out, int cap) {
+    struct ask q = {title, sub, guide, initial, max_chars, min_chars, out, cap, -1}; return on_java(ask_thread, &q) ? q.rc : -1;
+}
+// PNL_TEST_KEYBOARD (a test's setting): the keyboard as a game opens it, from a thread that is on a stack of the engine's (hle_bigstack.c). "direct": without the thread between, which must end the process
+static const char *g_test_how;
+static void keyboard_test_call(void) {
+    static char out[256]; int r = !strcmp(g_test_how, "direct") ? ask_java("Name", "", "Your name", "", 12, 1, out, sizeof out) : pnl_android_ask("Name", "", "Your name", "", 12, 1, out, sizeof out);
+    fprintf(stderr, "[peanuts-run] keyboard test: %d \"%s\"\n", r, out); fflush(stderr); pnl_android_exit(r == 1 ? 42 : 43);
+}
+static void *keyboard_test_thread(void *p) {
+    char *st = malloc(512u << 10); (void)p; void *top = (void *)(((uintptr_t)st + (512u << 10)) & ~(uintptr_t)15);
+    __asm__ volatile("mov x19, sp\n mov sp, %1\n blr %0\n mov sp, x19" : : "r"(keyboard_test_call), "r"(top)
+        : "x19", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30", "memory", "cc");
+    return NULL;
+}
+static void keyboard_test(const char *how) { g_test_how = how; pthread_t t; if (!pthread_create(&t, NULL, keyboard_test_thread, NULL)) pthread_join(t, NULL); }
 
 // ---- The bottom screen's window (BottomActivity): 0 started, 3 no second screen, 1 not opened ----
 int pnl_android_bottom(const char *map, const char *log) {
@@ -149,12 +178,15 @@ int pnl_android_bottom(const char *map, const char *log) {
 }
 
 // ---- The way out: the exit code for the launcher (pnl_wait.c), its window to the front, and the process ends ----
+static void *over_thread(void *p) {
+    (void)p; JNIEnv *e = env_now(); if (e && g_game) { jmethodID m = (*e)->GetStaticMethodID(e, g_game, "over", "()V"); if (!threw(e) && m) { (*e)->CallStaticVoidMethod(e, g_game, m); threw(e); } } return NULL;
+}
 void pnl_android_exit(int code) {
     static _Atomic int once; if (atomic_exchange(&once, 1)) { sleep(3); _exit(code); }   // (a second caller, such as the graceful exit's time limit: the first has 3 s)
     if (pnl_android_leaving) pnl_android_leaving();
     const char *r = getenv("PNL_RESULT_FILE");
     if (r && *r) { char p[1024]; snprintf(p, sizeof p, "%s.new", r); int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd >= 0) { char b[16]; int n = snprintf(b, sizeof b, "%d\n", code); if (write(fd, b, (size_t)n) == n) { close(fd); rename(p, r); } else close(fd); } }
-    JNIEnv *e = env_now(); if (e && g_game) { jmethodID m = (*e)->GetStaticMethodID(e, g_game, "over", "()V"); if (!threw(e) && m) { (*e)->CallStaticVoidMethod(e, g_game, m); threw(e); } }
+    on_java(over_thread, NULL);   // (any thread may end the game, one of its own too)
     _exit(code);
 }
