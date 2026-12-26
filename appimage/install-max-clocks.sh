@@ -16,7 +16,7 @@ if [ "$1" = --remove ]; then
 fi
 user="${PN_USER:-${SUDO_USER:-${PKEXEC_UID:+$(id -nu "$PKEXEC_UID")}}}"
 [ -n "$user" ] && [ "$user" != root ] || { echo "run it with sudo (or pkexec) from your own account"; exit 1; }
-mkdir -p /etc/peanuts-native   # /etc: /usr and /usr/local are read-only on ArmadaOS and other atomic systems
+mkdir -p /etc/peanuts-native; chmod 755 /etc/peanuts-native   # /etc: /usr and /usr/local are read-only on ArmadaOS and other atomic systems
 cat > "$helper" <<'H'
 #!/bin/sh
 # Peanuts Native: CPU and GPU clocks for a game session.

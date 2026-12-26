@@ -191,6 +191,8 @@ std::shared_ptr<Job> extract_fonts_job(const std::string &firmware);
 std::vector<std::string> detect_keys();           // prod.keys of emulators already on this system
 bool clocks_helper_installed();
 bool gpu_memory_helper_installed();
+bool gpu_memory_unset();     // Keep graphics memory in place is on, but its one-time setup is missing
+void helpers_ask_again();    // after a setup
 std::string clocks_installer_path();              // writes the one-time installer script and returns its path
 
 // ---------- Build and play ----------

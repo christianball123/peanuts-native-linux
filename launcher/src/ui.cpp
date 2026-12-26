@@ -900,6 +900,8 @@ static void start_play(const Game &g) {
 }
 static void start_play_go(const Game &g);
 static void start_play_now(const Game &g) {
+    static bool said = false;   // once each time the launcher runs
+    if (!said && gpu_memory_unset()) { said = true; confirm("One setup step is missing", "Without it, models and textures can break apart in long sessions, in any game.\n\nIn Desktop Mode, open Settings \xE2\x80\xBA Play defaults and choose \"" + std::string(clocks_helper_installed() ? "Set up graphics memory" : "Set up max clocks and graphics memory") + "\". It asks for your password once.", "Play anyway", [g] { start_play_now(g); }); return; }
     std::string low = play_memory_warning(g); if (low.empty()) { start_play_go(g); return; }
     confirm("Little memory is free", low, "Play anyway", [g] { start_play_go(g); });
 }
@@ -1396,7 +1398,7 @@ static void screen_settings() {
     if (!clocks_helper_installed() || !gpu_memory_helper_installed()) link_row(clocks_helper_installed() ? "Set up graphics memory" : "Set up max clocks and graphics memory", "Installs small helpers so no password is asked each time", w, [] {
         std::string inst = clocks_installer_path(); std::string out; const char *user = getenv("USER");
         int rc = run_capture({"pkexec", "env", std::string("PN_USER=") + (user ? user : ""), "sh", inst}, {}, out);
-        if (rc == 0 && clocks_helper_installed() && gpu_memory_helper_installed()) message("All set up", "While a game runs, the CPU and GPU run at full speed and its graphics memory stays in place. Each has its own switch here.");
+        helpers_ask_again(); if (rc == 0 && clocks_helper_installed() && gpu_memory_helper_installed()) message("All set up", "While a game runs, the CPU and GPU run at full speed and its graphics memory stays in place. Each has its own switch here.");
         else message("Set it up in a terminal", "Open a terminal (Konsole) in Desktop Mode and run:\n\n    sudo sh " + inst + "\n\nThen come back here." + (out.empty() ? "" : "\n\n" + trim(out))); });
     if (toggle_row("Free memory for the game", "When memory runs low while you play, closes the web browser, Discord, Spotify, the performance overlay and a running build, so the game can go on", C.get("mem_rescue", "1") == "1", w))
         C.set("mem_rescue", C.get("mem_rescue", "1") == "1" ? "0" : "1");

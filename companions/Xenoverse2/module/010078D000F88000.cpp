@@ -235,6 +235,15 @@ struct Module {
     static constexpr size_t Part = 64 << 10;
     /// Memory as it is; what cannot be read is 0. False when nothing could be.
     bool scoop(u64 at, u8* out, size_t n) const { if (guest(at, out, n)) return true; bool any = false; for (size_t o = 0; o < n; o += 4096) { const size_t k = std::min<size_t>(4096, n - o); if (guest(at + o, out + o, k)) any = true; else std::memset(out + o, 0, k); } return any; }
+    Resident ram;
+    /// As scoop, but only what is in RAM (at: on a page).
+    bool skim(u64 at, u8* out, size_t n) const {
+        u16 m = 0; const u32 np = u32((n + 4095) / 4096); if (!ram || at & 4095 || !ram.pages(at, np, m)) return scoop(at, out, n);
+        if (!m) return false; if (m == (1u << np) - 1) return scoop(at, out, n);
+        bool any = false; for (u32 p = 0; p < np; ++p) { const size_t o = size_t(p) * 4096, k = std::min<size_t>(4096, n - o); if ((m >> p & 1) && guest(at + o, out + o, k)) any = true; else std::memset(out + o, 0, k); } return any;
+    }
+    /// Whether all of at..at+n is in RAM (or that cannot be told): asked before reading on past the part that was skimmed.
+    bool here(u64 at, size_t n) const { if (!ram) return true; const u64 p = at & ~u64(4095), np = (at + n - p + 4095) / 4096; for (u64 i = 0; i < np; i += 16) { const u32 k = u32(std::min<u64>(16, np - i)); u16 m = 0; if (ram.pages(p + i * 4096, k, m) && m != u16((1u << k) - 1)) return false; } return true; }
     bool nudge(int us) const { std::this_thread::sleep_for(std::chrono::microseconds(us)); return !stop; }
     struct Copy { u64 at{}; Bytes b; };   // a save in the game's memory
     struct Find { std::map<Kind, std::vector<Fighter>> kinds; std::vector<u64> saves; u64 looked{}, objects{}; std::map<std::tuple<u64, u32, float>, u32> alike; };
@@ -246,15 +255,15 @@ struct Module {
     }
     /// One pass over lo..hi of the game's heap. only: just objects of this class. It rests after every megabyte: the game goes first.
     Find sweep(u64 lo, u64 hi, const Kind* only, const Needle* want, bool tell) {
-        Find r; lo &= ~u64(7); std::vector<u64> b(Part / 8); const u8* raw = reinterpret_cast<const u8*>(b.data()); u8 edge[FighterSize]; const u64 first = want && want->b.size() > 8 ? want->first() : 0; int k = 0;
+        Find r; lo &= ~u64(4095); std::vector<u64> b(Part / 8); const u8* raw = reinterpret_cast<const u8*>(b.data()); u8 edge[FighterSize]; const u64 first = want && want->b.size() > 8 ? want->first() : 0; int k = 0;
         for (u64 at = lo; at < hi; at += Part) {
             if (++k % 16 == 0 && !nudge(1000)) break;
-            const size_t n = size_t(std::min<u64>(Part, hi - at)); if (!scoop(at, reinterpret_cast<u8*>(b.data()), n)) { if (stop) break; continue; } r.looked += n;
+            const size_t n = size_t(std::min<u64>(Part, hi - at)); if (!skim(at, reinterpret_cast<u8*>(b.data()), n)) { if (stop) break; continue; } r.looked += n;
             for (size_t i = 0; i < n / 8; ++i) {
                 const u64 q = b[i]; if (!q && !(first == 0 && want)) continue;
-                if (want && q == first && r.saves.size() < 6) { Bytes c(want->b.size()); const u64 a = at + i * 8; if ((i * 8 + c.size() <= n ? !std::memcmp(raw + i * 8, want->b.data(), c.size()) : guest(a, c.data(), c.size()) && c == want->b) && a > want->from) r.saves.push_back(a - want->from); }
+                if (want && q == first && r.saves.size() < 6) { Bytes c(want->b.size()); const u64 a = at + i * 8; if ((i * 8 + c.size() <= n ? !std::memcmp(raw + i * 8, want->b.data(), c.size()) : !std::memcmp(raw + i * 8, want->b.data(), n - i * 8) && here(a, c.size()) && guest(a, c.data(), c.size()) && c == want->b) && a > want->from) r.saves.push_back(a - want->from); }
                 if (only ? q != only->table : (q - host.main_base >= host.main_size || !table(q))) continue;
-                ++r.objects; const u8* p = raw + i * 8; if (i * 8 + FighterSize > n) { std::memset(edge, 0, sizeof edge); if (!scoop(at + i * 8, edge, sizeof edge)) continue; p = edge; }
+                ++r.objects; const u8* p = raw + i * 8; if (i * 8 + FighterSize > n) { std::memset(edge, 0, sizeof edge); if (!here(at + i * 8, sizeof edge) || !scoop(at + i * 8, edge, sizeof edge)) continue; p = edge; }
                 const View v(p, FighterSize); auto add = [&](const Kind& kd, Fighter f) { f.at = at + i * 8; auto& l = r.kinds[kd]; if (l.size() < 65) l.push_back(f); };
                 if (only) { Fighter f; if (xv2::fighter(v, *only, f)) add(*only, f); } else looks(v, q, add);
                 if (tell && r.alike.size() < 4000) for (u32 o = 0x40; o < FighterSize - 20; o += 4) { const float m = v.f(o + 4), c = v.f(o); if (in(m, 1000, 2e6f) && in(c, 1, m) && m * 2 == std::floor(m * 2)) { ++r.alike[{q, o, m}]; break; } }
@@ -306,15 +315,21 @@ struct Module {
     void seek_loop() {
         setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 19);   // this thread only: the game goes first
         if (!host.get_heap_begin || !host.get_heap_end) return;
-        int round = 0; auto next = Clock::now(); u64 near = 0; Kind known;
+        int round = 0; auto next = Clock::now(), next_full = next; u64 near = 0; Kind known; { u32 x = 0; if (guest(host.main_base, &x, 4)) ram.open(host.main_base); }
+        log(EDEN_DSMOD_LOG_INFO, ram ? "the search reads only what is in RAM" : "the search reads all of the heap");
+        // the version this was made on: where its fighters and its save were. Only a place to look first; each is told by its looks as ever
+        static const u8 id[8] = {0x0A, 0xAC, 0xEE, 0x91, 0x38, 0x87, 0xBA, 0xA0}; const bool mine = !std::memcmp(host.build_id, id, 8);
+        if (mine && table(host.main_base + 0x2314cf0)) { near = host.get_heap_begin(host.userdata) + 0x2c31b020; std::scoped_lock l(mu); kind = Kind{host.main_base + 0x2314cf0, 0x100, 0x6c, 0x40}; next_full += std::chrono::seconds(40); }
         while (nap(1000)) {
             const u64 lo = host.get_heap_begin(host.userdata), hi = host.get_heap_end(host.userdata); if (!lo || hi <= lo || hi - lo > (16ull << 30)) continue;
             std::shared_ptr<const Needle> want; bool fighting; { std::scoped_lock l(mu); want = needle; fighting = !live.empty(); if (!live.empty()) near = live[0].at; known = kind; }
             const auto now = Clock::now(); if (now < next) continue;
-            if (known.table && near) {   // where the last fight was: others who join, and the next fight
-                const u64 a = near - std::min<u64>(near - lo, 48 << 20); Find r = sweep(a, std::min(hi, near + (48 << 20)), &known, nullptr, false); const bool any = join(r); if (stop) return;
-                if (fighting || any) { next = Clock::now() + std::chrono::seconds(3); continue; }
+            if (mine && want && want->b.size() > 8 && !live_save) { const u64 a = lo + 0x51842080; Bytes c(want->b.size()); if (guest(a + want->from, c.data(), c.size()) && c == want->b) { std::scoped_lock l(mu); if (found_saves.empty()) found_saves = {a}; continue; } }
+            if (known.table && near && near > lo && near < hi) {   // where the last fight was: others who join, and the next fight
+                const u64 a = near - std::min<u64>(near > lo ? near - lo : 0, 16 << 20); Find r = sweep(a, std::min(hi, near + (16 << 20)), &known, nullptr, false); const bool any = join(r); if (stop) return;
+                next = Clock::now() + std::chrono::seconds(fighting ? 5 : 3); if (fighting || any) { next_full = std::max(next_full, now + std::chrono::seconds(20)); continue; }
             }
+            if (now < next_full) continue;
             const bool save_too = want && want->b.size() > 8 && !live_save, tell = round == 6 || round == 25 || round == 70; const bool only = known.table && !(known.off() && round % 3 == 0); const auto t0 = Clock::now();
             Find r = sweep(lo, hi, only ? &known : nullptr, save_too ? want.get() : nullptr, tell && !known.table);  if (stop) return;
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
@@ -323,7 +338,7 @@ struct Module {
                 std::scoped_lock l(mu); found_saves = r.saves;
             }
             if (only) join(r); else { choose(r); if (tell && !kind.table) { std::vector<std::pair<u32, std::tuple<u64, u32, float>>> v; for (auto& e : r.alike) v.emplace_back(e.second, e.first); std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; }); std::string s; for (size_t i = 0; i < v.size() && i < 60; ++i) s += fmt(" main+%llx:+%x=%g x%u", (unsigned long long)(std::get<0>(v[i].second) - host.main_base), std::get<1>(v[i].second), double(std::get<2>(v[i].second)), v[i].first); log(EDEN_DSMOD_LOG_INFO, "no fight found so far; alike:" + s); } }
-            ++round; next = Clock::now() + std::chrono::seconds(std::clamp<long long>(ms / 1000, save_too ? 2 : 4, 12));   // never more than half of the time
+            ++round; next_full = Clock::now() + std::chrono::seconds(std::max<long long>(ms / 1000, round > 30 ? 45 : round > 10 ? 15 : save_too ? 2 : 4));   // rarer the longer nothing is found: the game goes first
         }
     }
     bool join(const Find& r) {   // objects of the fighters' class that are new, watched from now on

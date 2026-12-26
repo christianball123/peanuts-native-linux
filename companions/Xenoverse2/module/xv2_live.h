@@ -1,12 +1,14 @@
 // Peanuts Native for Linux: DRAGON BALL XENOVERSE 2's companion - what is told apart in the running game's memory, read only.
 // Fighters: the public cheats of 1.13 to 1.17.01 all have a fighter's number at +0x40, health at +0xF8 (most +0xFC), ki at +0x104 (most +0x108) and stamina at +0x164 (most
-// +0x168). The way to it from the program's variables is another one in nearly every update, and the places can move a little, so an object is taken for a fighter by its looks:
+// +0x168); in save version 41's game (0AACEE913887BAA0) all but the number are 8 further on. The way to it from the program's variables is another one in nearly every update, and the places can move a little, so an object is taken for a fighter by its looks:
 // a class of the program at its start, and those values in that order somewhere around those places.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "xv2_save.h"
 #include <cmath>
 #include <tuple>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace xv2 {
 struct Kind {   // a class of objects that look like fighters: its table in the program, and where the values are
@@ -14,7 +16,7 @@ struct Kind {   // a class of objects that look like fighters: its table in the 
     bool operator<(const Kind& o) const { return std::tie(table, hp, st, num) < std::tie(o.table, o.hp, o.st, o.num); }
     bool operator==(const Kind&) const = default;
     /// How far it is from the places that are known. Values moved together are likelier than ones moved apart (which is also what a wrong guess four bytes off looks like).
-    u32 off() const { auto d = [](u32 a, u32 b) { return a > b ? a - b : b - a; }; return d(hp, 0xf8) + d(st, 0x6c) * 64 + (num == 0x40 ? 0 : 1); }
+    u32 off() const { auto d = [](u32 a, u32 b) { return a > b ? a - b : b - a; }; return std::min(d(hp, 0xf8), d(hp, 0x100)) + d(st, 0x6c) * 64 + (num == 0x40 ? 0 : 1); }
 };
 struct Fighter { u64 at{}; int number{}; float hp{}, hp_max{}, ki{}, ki_max{}, st{}, st_max{}; };
 constexpr size_t FighterSize = 0x240;
@@ -41,6 +43,19 @@ template <class F> void looks(const View& v, u64 table, F&& found) {
         }
     }
 }
+
+/// Which pages of this process are in RAM (/proc/self/pagemap): a search must not fetch the game's memory back from swap, nor make pages of memory the game never used.
+class Resident {
+    int fd{-1};
+  public:
+    /// here: a place in the game that has just been read. Where the game's addresses are not this process's own, nothing is known and all is read.
+    void open(u64 here) { if (sysconf(_SC_PAGESIZE) != 4096) return; fd = ::open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC); u16 m = 0; if (fd >= 0 && (!pages(here, 1, m) || !m)) { ::close(fd); fd = -1; } }
+    ~Resident() { if (fd >= 0) ::close(fd); }
+    Resident() = default; Resident(const Resident&) = delete; Resident& operator=(const Resident&) = delete;
+    explicit operator bool() const { return fd >= 0; }
+    /// One bit for each of n (up to 16) pages from at on; false when it cannot be told.
+    bool pages(u64 at, u32 n, u16& mask) const { u64 e[16]; if (fd < 0 || n > 16 || pread(fd, e, n * 8, off_t(at / 4096 * 8)) != ssize_t(n * 8)) return false; mask = 0; for (u32 i = 0; i < n; ++i) if (e[i] >> 63) mask = u16(mask | 1u << i); return true; }
+};
 
 /// The save's looks in memory: a stretch of the first fighter's block (race, looks, name), found on 8-byte steps.
 struct Needle {

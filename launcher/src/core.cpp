@@ -237,7 +237,7 @@ bool mem_gone(long avail, long swap) { return avail < 250 && avail + swap < 350;
 // Whether the system may move the GPU's own memory out to swap (the msm driver's enable_eviction): Asterwake's notes suspect it of pictures that come back broken once memory is short
 static std::string gpu_memory_status();   // (below)
 static std::string log_env_line(const std::string &e);
-static std::string gpu_swap() { std::string v = gpu_memory_status(); return v.empty() ? "" : "; the GPU's memory can go to swap: " + v; }
+static std::string gpu_swap() { std::string v = gpu_memory_status(); return "; the GPU's memory can go to swap: " + (!v.empty() ? v : !is_file("/etc/peanuts-native/pn-gpu-memory") ? "not known, the setup for it was not done" : gpu_memory_helper_installed() ? "this driver does not say" : "not known, its helper may not be run without a password"); }
 std::string notice_path() { return P.cache + "/game-notice"; }   // PNL_NOTICE: a line written here shows over the game (runtime/src/pnl_menu.c)
 static std::string mem_start() { long a = 0, s = 0; if (!mem_free(a, s)) return ""; return "memory at the start: " + std::to_string(a) + " MiB available, " + std::to_string(s) + " MiB of swap free; the most is held by " + mem_users(8) + gpu_swap(); }
 // ---- when memory runs short in a game ----
@@ -1094,7 +1094,15 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
 
 // ---------- clocks ----------
 static const char *CLOCKS_HELPER = "/etc/peanuts-native/pn-clocks";
-bool clocks_helper_installed() { return is_file(CLOCKS_HELPER) && is_file("/etc/sudoers.d/peanuts-native-clocks"); }
+// Whether a helper is there and may be run without a password: asked of the helper itself. (Its rule in /etc/sudoers.d cannot be looked for: on Fedora's kin, ArmadaOS too, only
+// root may look into that folder, so both helpers always counted as missing.) A yes stays; a no is asked again after 5 seconds, as the pages ask on every frame
+static bool helper_ok(const char *helper, std::atomic<int> &known, std::atomic<double> &at) {
+    if (known == 1) return true; if (!is_file(helper)) return false; const double now = now_s(); if (known == 2 && now - at < 5) return false;
+    std::string out; const bool ok = run_capture({"sudo", "-n", helper, "status"}, {}, out) == 0; at = now; known = ok ? 1 : 2; return ok;
+}
+static std::atomic<int> g_clocks_known{0}, g_gpumem_known{0}; static std::atomic<double> g_clocks_at{0}, g_gpumem_at{0};
+void helpers_ask_again() { g_clocks_known = 0; g_gpumem_known = 0; }
+bool clocks_helper_installed() { return helper_ok(CLOCKS_HELPER, g_clocks_known, g_clocks_at); }
 std::string clocks_installer_path() {
     std::string src = read_file(P.share + "/install-max-clocks.sh");
     std::string dst = P.data + "/install-max-clocks.sh";
@@ -1107,7 +1115,8 @@ void clocks(bool on) {
 
 // The GPU's memory kept in RAM while a game runs, not moved out to swap: Xenoverse 2's models burst for good in long runs, with stalls in the driver; the first long run without it moved was clean (not proven yet)
 static const char *GPU_HELPER = "/etc/peanuts-native/pn-gpu-memory";
-bool gpu_memory_helper_installed() { return is_file(GPU_HELPER) && is_file("/etc/sudoers.d/peanuts-native-gpu-memory"); }
+bool gpu_memory_helper_installed() { return helper_ok(GPU_HELPER, g_gpumem_known, g_gpumem_at); }
+bool gpu_memory_unset() { return C.get("gpu_keep", "1") == "1" && is_dir("/sys/module/msm") && !gpu_memory_helper_installed(); }
 static std::string gpu_memory(const char *what) { std::string out; if (gpu_memory_helper_installed()) run_capture({"sudo", "-n", GPU_HELPER, what}, {}, out); return trim(out); }
 static std::string gpu_memory_status() {
     std::string v = trim(read_file("/sys/module/msm/parameters/enable_eviction")); if (!v.empty()) return v;   // (root's alone on ArmadaOS: the helper reads it)

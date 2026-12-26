@@ -58,7 +58,7 @@ inline std::shared_ptr<Save> parse(const Bytes& b) {
     auto good = [&](int d, int i) { u64 o = Cac + u64(i) * Len + u64(s64(d)); int l = int(v.w(o + 172)), r = int(v.w(o + 20)); std::string n = v.z(o + 68, 64); return v.has(o, Len) && l >= 1 && l <= 999 && r >= 0 && r < 8 && !n.empty() && u8(n[0]) >= 0x20; };
     for (int d : {-8, 0, -0x98}) { int c = 0; for (int i = 0; i < 8; ++i) c += good(d, i); if (c > top) { top = c; base = d; } }
     if (!top) return {};
-    auto s = std::make_shared<Save>(); s->base = base; s->version = b[5]; s->zeni = v.w(u64(44 + base)); s->medals = v.w(u64(48 + base));
+    auto s = std::make_shared<Save>(); s->base = base; s->version = b[5]; s->zeni = v.w(u64(44 + base)); s->medals = v.w(u64(48 + base)); if (!s->medals && s->version >= 41) s->medals = v.w(u64(96 + base));   // the newest versions keep them at the second place, and 0 at the first (save version 41: 646 -> 665 -> 676, each time a quest paid)
     // parallel quests past the 192nd live in the late part: 24-byte records of type 1, ids following on
     constexpr u64 More = 530120, MoreLen = 25392; int lt = 0;
     for (int d : {base, base - 0x90, base + 8, base - 8}) { int c = 0; for (int i = 0; i < 8; ++i) if (good(base, i)) for (int k = 0; k < 6; ++k) { u64 o = More + u64(i) * MoreLen + u64(k) * 24 + u64(s64(d)); u32 id = v.w(o + 4); c += v.w(o) == 1 && id >= 190 && id < 400 && v.w(o + 8) < 8 && v.w(o + 12) < 8; } if (c > lt) { lt = c; s->late = d; } }
