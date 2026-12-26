@@ -10,7 +10,13 @@ static struct {
     std::shared_ptr<Job> job; std::shared_ptr<ModGot> got; std::string job_tid, job_mod, job_file;
 } g_md;
 static std::map<std::string, SDL_Texture *> g_md_tex; static std::shared_ptr<std::atomic<int>> g_md_pics = std::make_shared<std::atomic<int>>(0);   // pictures still on their way
-static std::string mods_nup(const Game &g) { return !g.nup.empty() ? g.nup : g.is_nup ? g.base : std::string(); }
+// Where a mod's tools read the game's own files (which files it has): the built .nup, a direct build's list, a .nup of the user's, else its .nsp / .xci as they are
+static std::string mods_nup(const Game &g) {
+    if (!g.nup.empty()) return g.nup; if (!g.direct_manifest.empty() && is_file(g.direct_manifest)) return g.direct_manifest; if (g.is_nup) return g.base;
+    auto raw = [](const std::string &p) { const std::string l = lower(p); return l.ends_with(".nsp") || l.ends_with(".xci"); }; if (!raw(g.base)) return "";
+    std::string s = "nsp:" + g.base; for (auto &u : g.updates) if (u.version == g.version && raw(u.path) && u.path != g.base) { s += "|" + u.path; break; }
+    return s;
+}
 static std::string days_ago(long long t) { long long d = ((long long)time(nullptr) - t) / 86400; if (t <= 0) return ""; auto n = [](long long k, const char *w) { return std::to_string(k) + " " + w + (k == 1 ? "" : "s") + " ago"; }; return d < 1 ? "today" : d < 60 ? n(d, "day") : d < 730 ? n(d / 30, "month") : n(d / 365, "year"); }
 static std::string short_count(long n) { char b[32]; if (n >= 1000000) snprintf(b, sizeof b, "%.1fM", n / 1e6); else if (n >= 10000) snprintf(b, sizeof b, "%ldK", n / 1000); else snprintf(b, sizeof b, "%ld", n); return b; }
 static void mods_pics(std::vector<std::string> u) { u.erase(std::remove(u.begin(), u.end(), std::string()), u.end()); if (u.empty()) return; auto c = g_md_pics; ++*c; std::thread([c, u] { for (size_t i = 0; i < u.size(); i += 4) mod_pics({u.begin() + (long)i, u.begin() + (long)std::min(u.size(), i + 4)}); --*c; }).detach(); }

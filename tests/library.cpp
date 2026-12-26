@@ -209,7 +209,8 @@ static void test_mods(const std::string &base) {   // pnl_mods.py against a site
     ModList l = mod_list("6", "popular", 1, ""); check(l.why.empty() && l.cards.size() == 2 && l.cards[0].name == "A Mod" && l.cards[0].likes == 4 && l.cards[1].mature && l.cards[1].pic.empty() && l.hidden == 1 && !l.more, "a list without what the site hides");
     write_file(base + "/mk.py", R"~(import zipfile, hashlib, json, sys
 api, tid = sys.argv[1:]
-packs = {1: {'atmosphere/contents/' + tid + '/romfs/a.bin': 'A', 'atmosphere/contents/' + tid[:-4] + '1001/romfs/dlc.bin': 'D', 'readme.txt': 'r'}, 2: {'One/romfs/a.bin': '1', 'Two/romfs/a.bin': '2', 'Two/exefs/x.ips': 'p'}, 3: {'movie3.cpk': 'M'}, 4: {'01000000000000F2/romfs/a.bin': 'o'}, 5: {'x/romfs/skyline/plugins/p.nro': 'n'}, 6: {'romfs/a.bin': 'bad sum'}, 7: {'../evil/romfs/a': 'e'}}
+packs = {1: {'atmosphere/contents/' + tid + '/romfs/a.bin': 'A', 'atmosphere/contents/' + tid[:-4] + '1001/romfs/dlc.bin': 'D', 'readme.txt': 'r'}, 2: {'One/romfs/a.bin': '1', 'Two/romfs/a.bin': '2', 'Two/exefs/x.ips': 'p'}, 3: {'movie3.cpk': 'M'}, 4: {'01000000000000F2/romfs/a.bin': 'o'}, 5: {'x/romfs/skyline/plugins/p.nro': 'n'}, 6: {'romfs/a.bin': 'bad sum'}, 7: {'../evil/romfs/a': 'e'}, 9: {'romfs/a.bin': 'main', 'Alt/romfs/a.bin': 'alt'}, 10: {'Mod/Red/data/a.bin': 'r', 'Mod/Blue/data/a.bin': 'b'}, 11: {'mods/Jump.pchtxt': 'j', 'mods/Run.pchtxt': 'r'}, 12: {'0123456789ABCDEF.txt': '[a]', 'ReadMe.txt': 'x'}, 13: {'100% save/file0': 's'}}
+inner = {'10x.zip': {'romfs/a.bin': 'ten'}, '20x.zip': {'romfs/a.bin': 'twenty'}}
 files = []
 for i, c in packs.items():
     p = f'{api}/f{i}.zip'
@@ -217,21 +218,39 @@ for i, c in packs.items():
         for n, t in c.items(): z.writestr(n, t)
     b = open(p, 'rb').read(); files.append({'_idRow': i, '_sFile': f'f{i}.zip', '_nFilesize': len(b), '_sDownloadUrl': 'file://' + p, '_sMd5Checksum': 'x' if i == 6 else hashlib.md5(b).hexdigest(), '_sAvState': 'done', '_sAvResult': 'clean', '_sAnalysisResult': 'ok'})
     open(f'{api}/File_{i}_RawFileList.json', 'w').write('\n'.join(c))
+import io
+with zipfile.ZipFile(f'{api}/f14.zip', 'w') as z:
+    for n, c in inner.items():
+        k = io.BytesIO()
+        with zipfile.ZipFile(k, 'w') as y:
+            for m, t in c.items(): y.writestr(m, t)
+        z.writestr(n, k.getvalue())
+b = open(f'{api}/f14.zip', 'rb').read(); files.append(dict(files[0], _idRow=14, _sFile='f14.zip', _nFilesize=len(b), _sDownloadUrl=f'file://{api}/f14.zip', _sMd5Checksum=hashlib.md5(b).hexdigest())); open(f'{api}/File_14_RawFileList.json', 'w').write('10x.zip/romfs/a.bin\n20x.zip/romfs/a.bin')
 files.append(dict(files[0], _idRow=8, _sFile='v.zip', _sAvResult='virus')); open(f'{api}/File_8_RawFileList.json', 'w').write('romfs/a.bin')
 json.dump({'_sName': "Tom's: Mod", '_aSubmitter': {'_sName': 'Tom'}, '_tsDateModified': 50, '_sText': 'Hi<br><b>you</b>&amp;<script>x</script><li>one', '_aFiles': files}, open(f'{api}/Mod_7_ProfilePage.json', 'w'))
 )~"); check(run_capture({"/usr/bin/python3", "-I", base + "/mk.py", api, tid}, {}, o) == 0, o.c_str());
     ModPage p = mod_page("7", tid, ""); auto v = [&](const char *id) { for (auto &f : p.files) if (f.id == id) return f; return ModFile(); }; check(p.why.empty() && p.author == "Tom" && p.text == "Hi\nyou&\n• one", (p.why + p.text).c_str());
     check(v("1").verdict == "ok" && v("2").verdict == "code" && v("2").parts.size() == 2 && v("3").verdict == "unsure" && v("4").verdict == "no" && v("5").verdict == "no" && v("8").verdict == "no", "which files fit");
+    check(v("9").parts.size() == 2 && v("10").verdict == "unsure" && v("11").verdict == "code" && v("11").parts.size() == 2 && v("12").verdict == "ok" && v("13").verdict == "no" && v("14").verdict == "ok" && v("14").parts.size() == 2, "files without a romfs folder");
     auto get = [&](const char *f, const char *part, const char *old) { auto g = std::make_shared<ModGot>(); auto j = mod_get(tid, "7", f, part, "", old, g); while (!j->done) usleep(20000); return *g; }; const std::string root = P.data + "/mods/" + tid + "/";
     ModGot g = get("1", "", ""); check(g.name == "Toms Mod" && read_file(root + "Toms Mod/romfs/a.bin") == "A" && !is_file(root + "Toms Mod/romfs/dlc.bin") && mod_sources(tid).size() == 1 && mod_sources(tid)[0].file == "1", (g.name + g.why).c_str()); mod_enable(tid, "Toms Mod", false);
     g = get("2", "Two", ""); check(g.name == "Toms Mod - Two" && read_file(root + g.name + "/romfs/a.bin") == "2" && is_file(root + g.name + "/exefs/x.ips") && g.same.size() == 1 && g.same[0] == "Toms Mod", (g.name + g.why).c_str()); g = get("2", "Nope", ""); check(g.name.empty() && !g.why.empty(), "a version that is not there");
     g = get("1", "", "Toms Mod"); check(g.name == "Toms Mod" && mods_of(tid).size() == 2 && !mods_of(tid)[0].enabled, "in place of the old one, its switch kept");
-    for (const char *f : {"3", "4", "5", "6", "7", "8", "99"}) { g = get(f, "", ""); check(g.name.empty() && !g.why.empty(), f); } check(mods_of(tid).size() == 2 && !is_dir(P.data + "/mods/evil") && !is_dir(P.data + "/mods/" + tid + "/evil"), "nothing left behind"); check(run_capture({"sh", "-c", "ls -A \"$1\" | grep -c '^\\.get' ", "sh", root}, {}, o) == 1, "no half downloads");
+    { auto had = mods_of(tid).size(); auto one = [&](const char *f, const char *part, const char *file, const char *text) { ModGot q = get(f, part, ""); check(!q.name.empty() && read_file(root + q.name + "/" + file) == text, (std::string(f) + part + ": " + q.name + q.why).c_str()); if (!q.name.empty()) mod_remove(tid, q.name); };
+      one("9", "", "romfs/a.bin", "main"); one("9", "Alt", "romfs/a.bin", "alt"); one("11", "mods/Run.pchtxt", "exefs/Run.pchtxt", "r"); one("12", "", "cheats/0123456789ABCDEF.txt", "[a]"); one("14", "20x.zip", "romfs/a.bin", "twenty"); g = get("14", "", ""); check(g.name.empty() && !g.why.empty(), "which of them"); check(mods_of(tid).size() == had, "removed again"); }
+    for (const char *f : {"10", "13", "3", "4", "5", "6", "7", "8", "99"}) { g = get(f, "", ""); check(g.name.empty() && !g.why.empty(), f); } check(mods_of(tid).size() == 2 && !is_dir(P.data + "/mods/evil") && !is_dir(P.data + "/mods/" + tid + "/evil"), "nothing left behind"); check(run_capture({"sh", "-c", "ls -A \"$1\" | grep -c '^\\.get' ", "sh", root}, {}, o) == 1, "no half downloads");
     check(run_capture({"/usr/bin/python3", "-c", R"~(import sys; sys.path.insert(0, sys.argv[1]); import pnl_mods as m
 g = {x.lower(): x for x in ('movie.cpk', 'Data/Char/a.bin', 'Data/Char/b.bin', 'Data/Map/c.bin', 'Other/b.bin')}
-assert m.place(['movie3.cpk', 'readme.txt'], g) == {'movie3.cpk': 'movie3.cpk'}, 1
-assert m.place(['My mod/data/char/A.bin', 'My mod/data/char/new.bin'], g) == {'My mod/data/char/A.bin': 'Data/Char/a.bin', 'My mod/data/char/new.bin': 'Data/char/new.bin'}, 2
-assert m.place(['x/c.bin'], g) == {'x/c.bin': 'Data/Map/c.bin'} and m.place(['b.bin'], g) == {} and m.place(['zzz.exe'], g) == {} and m.place(['a.bin'], {}) == {}, 3
+def one(paths, game=g): q, left = m.loose(paths, game); assert len(q) < 2, q; return ({a: b.partition('/')[2] for a, b in q[0][2].items()} if q else {}), left
+assert one(['movie3.cpk', 'readme.txt'])[0] == {'movie3.cpk': 'movie3.cpk'}, 1
+assert one(['My mod/data/char/A.bin', 'My mod/data/char/new.bin'])[0] == {'My mod/data/char/A.bin': 'Data/Char/a.bin', 'My mod/data/char/new.bin': 'Data/char/new.bin'}, 2
+assert one(['x/c.bin'])[0] == {'x/c.bin': 'Data/Map/c.bin'} and one(['b.bin'])[0] == {} and one(['zzz.exe'])[0] == {} and one(['a.bin'], {})[0] == {}, 3
+assert one(['Other/Else/c.bin'])[0] == {}, 'its folders say otherwise'
+q, _ = m.loose(['Red/data/char/a.bin', 'Blue/data/char/a.bin'], g); assert [f for f, _, _ in q] == ['Blue', 'Red'] and q[1][2] == {'Red/data/char/a.bin': 'romfs/Data/Char/a.bin'}, q
+assert len(m.loose(['One/data/char/a.bin', 'Two/data/map/c.bin'], g)[0]) == 1, 'one mod in two folders'
+t = {x: x for x in ('arc/data.trpfd', 'arc/data.trpfs')}; assert one(['M/arc/data.trpfd', 'M/world/a.bin'], t) == ({'M/arc/data.trpfd': 'arc/data.trpfd', 'M/world/a.bin': 'world/a.bin'}, 0) and one(['world/a.bin'], t)[0] == {}, 'trpfd'
+p = {x: x for x in ('root_000.pkz', 'movie/a.webm')}
+assert one(['TakeIt/core/x.dat', 'z_TakeIt.pkz'], p) == ({'z_TakeIt.pkz': 'z_TakeIt.pkz'}, 1) and one(['a/pl.dat'], p)[0] == {} and '.pkz' in m.judge('a.zip', ['a/pl.dat'], '0100000000000001', p)[1], 'pkz'
 assert m.score('Bayonetta 2', 'Bayonetta 3') == 0 and m.score('Diablo III: Eternal Collection', 'Diablo III') >= 90 and m.score('STORY OF SEASONS: Grand Bazaar', 'Story of Seasons') < 90 and m.score('Pokemon Sword', 'Pokemon Sword & Shield') >= 90 and m.score('Xenoverse 2', 'Xenoverse 2 (PS4)') == 0, 4)~", src + "/builder"}, {}, o) == 0, o.c_str()); unsetenv("PNL_MODS_API");
 }
 static void test_journal(const std::string &base) {   // journal.cpp: copies of a save as the game saves, the newest 10 and the kept ones, the last session's figures

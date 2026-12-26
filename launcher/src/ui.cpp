@@ -559,6 +559,7 @@ static void draw_cover(ImDrawList *dl, const Game &g, ImVec2 a, ImVec2 b, float 
 static void companions_open(const std::string &tid);   // (below)
 static void kits_open(const std::string &tid);
 static void mods_open(const Game &g);
+static std::string mods_nup(const Game &g);   // ui_mods.inc
 static std::atomic<int> g_kshare{0}; static std::string g_kshare_out, g_kshare_why; static int g_kshare_n = 0;   // 1: making it, 2: done
 static void kit_share_start(const Game &g) { if (g_kshare) return; g_kshare = 1; std::thread([g] { g_kshare_why.clear(); g_kshare_out = kit_share(g, g_kshare_why, g_kshare_n); g_kshare = 2; }).detach(); }
 static bool g_jo_read = true;   // screen_journal reads its files again
@@ -2190,9 +2191,9 @@ static void screen_game_settings() {
               confirm("Remove " + nm + "?", "The mod's files are deleted from Peanuts Native's mods folder. Your original download is not touched.", "Remove", [tid, nm] {
                   mod_remove(tid, nm); LIB.refresh_builds(); }); });
       }
-      std::string gnup = !g.nup.empty() ? g.nup : g.is_nup ? g.base : std::string();
+      std::string gnup = mods_nup(g);
       if (!aw_mode(g) && !(g.cat && g.cat->s2)) link_row("Get mods", "Look through the mods other players made, and install one from here", w, [g] { mods_open(g); });
-      link_row("Add a mod or cheats", "A mod folder, .zip, .7z or .rar (romfs / exefs / cheats / atmosphere/contents/" + g.tid + "/...), or a cheat file (.txt). CTGP Deluxe: add the download as it is", w, [tid, gnup] {
+      link_row("Add a mod or cheats", "A mod folder, .zip, .7z or .rar (romfs / exefs / cheats / atmosphere/contents/" + g.tid + "/...), loose game files, or a cheat file (.txt). CTGP Deluxe: add the download as it is", w, [tid, gnup] {
           browse("Choose a mod folder, .zip, .7z, .rar or cheat .txt", home() + "/Downloads", false, {".zip", ".7z", ".rar", ".txt", "/"}, [tid, gnup](const std::string &p) {
               std::string why, note; std::string got = mod_import(tid, p, why, gnup, &note);
               if (got.empty()) message("Not added", why);

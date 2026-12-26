@@ -139,12 +139,38 @@ NOTES = ('.txt', '.md', '.url', '.pdf', '.rtf', '.docx', '.jpg', '.jpeg', '.png'
 TID = re.compile(r'0100[0-9A-Fa-f]{12}')
 
 
-def game_files(nup_path):
-    """The files of the game's RomFS (its newest update with one, over the base): lower case path -> path. {} without a built game"""
-    if not nup_path or nup_path == '-' or not Path(nup_path).is_file(): return {}
+class Direct:
+    """The RomFS of a game kept as its own .nsp / .xci files: src is a direct build's nsp-direct.tsv, or nsp:<base>|<update>"""
+    def __init__(self, src):
+        eng = Path(__file__).resolve().parent; sys.path.insert(0, str(eng / 'dm' / 'peanuts'))
+        if os.environ.get('NX_KEYS'): os.environ.setdefault('DM_NX_KEYS', os.environ['NX_KEYS'])
+        if os.environ.get('NX_IMPORTER'): os.environ.setdefault('DM_NXIMPORT_LIB', str(Path(os.environ['NX_IMPORTER']).parent.parent / 'lib' / 'libnximport.so'))
+        import nsp_romfs
+        self.m = nsp_romfs; self.h = nsp_romfs._NspHandle(src if src.startswith('nsp:') else nsp_romfs.parse_manifest(src).romfs_spec(), None)
+
+    def files(self):
+        out, todo = {}, [('', 0)]
+        while todo:
+            at, k = todo.pop()
+            for n, c in self.h.children(k):
+                if self.h.entry_raw(c).is_dir: todo.append((at + n + '/', c))
+                else: out[(at + n).lower()] = at + n
+        return out
+
+    def open(self, path): return self.m._NspFile(self.h, self.h.find(path), None)
+
+
+def is_direct(src): return bool(src) and (str(src).startswith('nsp:') or Path(src).name == 'nsp-direct.tsv')
+
+
+def game_files(src):
+    """The files of the game's RomFS (its newest update with one, over the base): lower case path -> path. {} when the game cannot be read (compressed and not built)"""
+    if not src or src == '-': return {}
     try:
+        if is_direct(src): return Direct(str(src)).files()
+        if not Path(src).is_file(): return {}
         sys.path.insert(0, str(Path(__file__).resolve().parent / 'dm' / 'tools')); import nup
-        n = nup.Nup(str(nup_path)); out = {}
+        n = nup.Nup(str(src)); out = {}
         ups = sorted((p for p in n.packages if p.kind == nup.UPDATE and p.romfs != nup.NONE), key=lambda p: p.version)
         for sel in ['base'] + ([f'update/{ups[-1].version}'] if ups else []):
             try: root = n.node(sel + '/romfs')
@@ -161,33 +187,79 @@ def game_files(nup_path):
         print(f'note=the game file could not be read: {type(e).__name__}: {cell(e)}'); return {}
 
 
-def place(paths, game):
-    """Files without a romfs folder: where they go in the game, by the game's own files. {path: place}, {} when that is not sure"""
-    data = [p for p in paths if not p.lower().endswith(NOTES) or p.lower() in game]
-    if not data or not game: return {}
-    roots = sorted({'/'.join(p.split('/')[:i]) for p in data for i in range(len(p.split('/')))}, key=lambda r: (r.count('/') if r else -1, r))
-    best, hit = None, 0
-    for r in roots:   # the folder that stands for the RomFS: most of what is under it is in the game
-        pre = r + '/' if r else ''
-        n = sum(p.startswith(pre) and p[len(pre):].lower() in game for p in data)
-        if n > hit: best, hit = pre, n
-    if best is not None and hit * 2 >= len(data) and all(p.startswith(best) for p in data):
-        tops = {}
-        for q in game.values(): tops.setdefault(q.split('/')[0].lower(), q.split('/')[0])
-        out = {}
-        for p in data:
-            q = p[len(best):]; out[p] = game.get(q.lower()) or '/'.join([tops.get(q.split('/')[0].lower(), q.split('/')[0])] + q.split('/')[1:])
-        return out
-    names = {}
-    for q in game.values(): names.setdefault(q.rsplit('/', 1)[-1].lower(), []).append(q)
-    out = {}
-    for p in data:   # one by one: a name the game has once, or the next number of a numbered file at the top (movie3.cpk beside movie.cpk)
-        b = p.rsplit('/', 1)[-1]; hits = names.get(b.lower(), [])
-        if len(hits) == 1: out[p] = hits[0]; continue
-        m = re.fullmatch(r'(.*?)\d*(\.\w+)', b.lower())
-        if not hits and m and m[1] and any('/' not in q and re.fullmatch(re.escape(m[1]) + r'\d*' + re.escape(m[2]), q) for q in game): out[p] = b; continue
-        return {}
-    return out if len(set(out.values())) == len(out) else {}
+IPS = re.compile(r'[0-9A-Fa-f]{16,64}\.ips(32)?', re.I)
+CHEAT = re.compile(r'[0-9A-Fa-f]{16}(?:[0-9A-Fa-f]{16,48})?\.txt', re.I)
+def leaf(p): return p.rsplit('/', 1)[-1]
+def folder(p): return p.rsplit('/', 1)[0] if '/' in p else ''
+def junk(p): return leaf(p).lower() in ('desktop.ini', 'thumbs.db', '.ds_store') or '__macosx/' in p.lower() or leaf(p).startswith('._')
+
+
+def loose(paths, game):
+    """Files without a romfs / exefs / cheats folder: where each goes, by the game's own files and by what patch and cheat files are called.
+    -> ([(the version's folder or file, its kinds, {path: place})], files left out). More than one: versions of the mod to choose from. []: not sure"""
+    paths = [p for p in paths if not junk(p)]
+    cheats = {p: 'cheats/' + leaf(p) for p in paths if CHEAT.fullmatch(leaf(p))}
+    ips = {p: f'exefs_patches/{leaf(folder(p)) or "patch"}/{leaf(p)}' for p in paths if IPS.fullmatch(leaf(p))}
+    pch = [p for p in paths if p.lower().endswith('.pchtxt')] if not ips else []
+    for m in (cheats, ips):
+        if len({x.lower() for x in m.values()}) < len(m): return [], len(paths)   # two files for one place: which one is not known
+    data = [p for p in paths if p not in cheats and not p.lower().endswith(('.pchtxt', '.ips', '.ips32')) and (not p.lower().endswith(NOTES) or p.lower() in game)]
+    exts = {os.path.splitext(q)[1] for q in game}; tops = {}; names = {}; deep = {os.path.splitext(q)[1] for q in game if '/' in q}
+    for q in game.values():
+        if '/' in q: tops.setdefault(q.split('/')[0].lower(), q.split('/')[0])
+        names.setdefault(leaf(q).lower(), []).append(q)
+    at = {}   # the folder that stands for the RomFS -> {path: place}
+    rest = []
+    for p in data:
+        c = p.split('/')
+        for i in range(len(c)):
+            q = game.get('/'.join(c[i:]).lower())
+            if q: at.setdefault('/'.join(c[:i]), {})[p] = q; break
+        else: rest.append(p)
+    left = []; sure = len(data) - len(rest)
+    for f, m in at.items():   # a mod with its own list of the game's big archive (Pokemon Scarlet / Violet): the list names its other files, which stay where they are beside it
+        if 'arc/data.trpfd' in (q.lower() for q in m.values()):
+            for p in [p for p in rest if p.startswith(f + '/' if f else '')]: m[p] = p[len(f) + 1 if f else 0:]; rest.remove(p); sure += 1
+    for p in rest:   # new files: beside known ones, in a folder the game has
+        for f in sorted((f for f in at if not f or p.startswith(f + '/')), key=len, reverse=True):
+            q = p[len(f) + 1 if f else 0:]
+            if q.split('/')[0].lower() in tops and '/' in q: at[f][p] = '/'.join([tops[q.split('/')[0].lower()]] + q.split('/')[1:]); break
+        else: left.append(p)
+    rest, left = left, []
+    for p in rest:   # one by one: a name the game has once, the next number of a numbered file at the top (movie3.cpk beside movie.cpk), a kind of archive kept only at the top
+        b = leaf(p); hits = names.get(b.lower(), []); m = re.fullmatch(r'(.*?)\d*(\.\w+)', b.lower()); e = os.path.splitext(b.lower())[1]
+        if len(hits) == 1 and (p.count('/') < 2 or leaf(folder(p)).lower() == leaf(folder(hits[0])).lower()): at.setdefault(folder(p), {})[p] = hits[0]; sure += 1   # (its own folders do not say otherwise)
+        elif not hits and m and m[1] and any('/' not in q and re.fullmatch(re.escape(m[1]) + r'\d*' + re.escape(m[2]), q) for q in game): at.setdefault(folder(p), {})[p] = b; sure += 1
+        elif not hits and e in ('.pkz', '.cpk', '.pak') and e in exts and e not in deep: at.setdefault(folder(p), {})[p] = b; sure += 1
+        else: left.append(p)
+    if at and all(p.lower().endswith(NOTES) for m in at.values() for p in m): at = {}   # a readme the game has too is no mod
+    if at and game and any(os.path.splitext(p.lower())[1] in exts for p in left) and len(left) > sure: return [], len(left)   # most of it is not known
+    sets = []
+    for f in sorted(at): sets.append((f, {'romfs'}, {p: 'romfs/' + q for p, q in at[f].items()}))
+    merged = {}
+    for _, _, m in sets: merged.update(m)
+    if len({x.lower() for x in merged.values()}) == len(merged): sets = [('', {'romfs'}, merged)] if merged else []   # no two of them for one place: one mod in several folders
+    elif any(len({x.lower() for x in m.values()}) < len(m) for _, _, m in sets): return [], len(paths)
+    if pch and not sets:
+        if len(pch) > 1 and not any(re.search(r'\d+\.[\dx]', p) for p in pch): sets = [(p, {'exefs'}, {p: 'exefs/' + leaf(p)}) for p in pch]   # one patch each, not one for each version of the game
+        else: sets = [('', {'exefs'}, {p: f'exefs/{i} {leaf(p)}' if len(pch) > 1 else 'exefs/' + leaf(p) for i, p in enumerate(pch)})]
+    elif pch: left += pch
+    if cheats or ips:
+        more = {**cheats, **ips}; kinds = ({'cheats'} if cheats else set()) | ({'exefs_patches'} if ips else set())
+        sets = [(f, k | kinds, {**m, **more}) for f, k, m in sets] or [('', kinds, more)]
+    return sets, len(left)
+
+
+def not_a_mod(name, paths, game):
+    """What a file without a place is, when it can be told: the words, or None"""
+    data = [p for p in paths if not junk(p) and not p.lower().endswith(NOTES)]; low = [p.lower() for p in data]
+    if paths and not data and any(p.lower().endswith(('.ini', '.reg')) for p in paths): return 'Made for a computer'
+    if paths and not data: return 'Only a note or a link in it: the mod itself is on another site'
+    if any(p.endswith(('.exe', '.dll', '.x2m', '.asi', '.ct', '.fx', '.fxh', '.bat')) for p in low): return 'Made for a computer'
+    if re.search(r'(?<![a-z])(100|save|saves|savefile|savedata|userdata)(?![a-z])', re.sub(r'[_\W]', ' ', name.lower())) and re.search('sav|userdata', name.lower()) or any(re.search(r'(^|/)(jksv|[^/]*save ?(file|data|game)?s?)/|\.save$|(^|/)(userdata\.dat|svdt|save\.meta)$', p) for p in low): return 'A saved game, not a mod'
+    if 'arc/data.trpfd' in game and any('/' in p for p in low): return "Its files belong inside the game's one big archive (data.trpfs). They have to be merged with a tool for that (Trinity) first: look for a file of this mod with a romfs folder and a data.trpfd in it"
+    if low and all(p.endswith(('.dat', '.dtt', '.eff', '.est')) for p in low) and any(q.endswith('.pkz') and '/' not in q for q in game): return "Loose parts of the game's .pkz archives. They have to be packed first: look for a file of this mod with a .pkz in it"
+    return None
 
 
 def parts_of(paths, tid):
@@ -218,9 +290,17 @@ def judge(name, paths, tid, game):
         if kinds & {'exefs', 'exefs_patches'}: return 'code', "Fits. It changes the game's code, so the game is built again after", parts
         return 'ok', 'Fits this game' if kinds != {'cheats'} else 'Cheats for this game', parts
     if other: return 'no', 'Made for another game or another region of it', []
-    if place(paths, game): return 'placed', 'Fits. Its files are put where the game has them', []
-    if any(p.endswith(('.exe', '.dll', '.x2m', '.asi')) for p in low): return 'no', 'Made for a computer', []
-    return 'unsure', "It does not say where its files go in the game" if game or not paths else 'It has no romfs folder. Build the game first, then its place can be looked up', []
+    ids = {y.upper() for p in paths for y in p.split('/')[:-1] if TID.fullmatch(y)}
+    if ids and tid not in ids: return 'no', 'Made for another game or another region of it', []
+    sets, _ = loose(paths, game)
+    if sets:
+        kinds = set().union(*(k for _, k, _ in sets)); parts = [(f, k) for f, k, _ in sets]
+        if kinds & {'exefs', 'exefs_patches'}: return 'code', "Fits. It changes the game's code, so the game is built again after", parts
+        return ('ok', 'Cheats for this game', parts) if kinds == {'cheats'} else ('placed', 'Fits. Its files are put where the game has them', parts)
+    what = not_a_mod(name, paths, game)
+    if what: return 'no', what, []
+    if not paths: return 'unsure', 'The site does not say what is in it', []
+    return 'unsure', "It does not say where its files go in the game" if game else "Its files have no romfs folder, and your game's own files could not be read to find their place. Build the game first, then look here again", []
 
 
 def text_of(s, most=1800):
@@ -269,6 +349,13 @@ def cmd_page(mod, tid, nup_path):
 
 
 # ---------- get one ----------
+def inner(un):
+    """Archives inside the archive (one for each version, often): opened where they are, each a folder of its name, as the site lists them"""
+    import pnl_tool
+    for z in sorted(q for q in un.rglob('*') if q.is_file() and q.suffix.lower() in ('.zip', '.7z', '.rar'))[:24]:
+        t = z.with_name(z.name + '.open'); t.mkdir(); pnl_tool.unpack(z, t); z.unlink(); t.rename(z)
+
+
 def cmd_get(mod, fid, tid, mods, nup_path, part, old):
     import pnl_tool
     if not mod.isdigit() or not fid.isdigit(): raise Bad('not a mod')
@@ -292,14 +379,16 @@ def cmd_get(mod, fid, tid, mods, nup_path, part, old):
         with open(src, 'rb') as i:
             while b := i.read(1 << 20): h.update(b)
         if want and h.hexdigest() != want: raise Bad('The download arrived damaged. Try again.')
-        print('phase=Unpacking', flush=True); un = Path(tmp) / 'x'; un.mkdir(); pnl_tool.unpack(src, un); src.unlink()
+        print('phase=Unpacking', flush=True); un = Path(tmp) / 'x'; un.mkdir(); pnl_tool.unpack(src, un); src.unlink(); inner(un)
         paths = [str(q.relative_to(un)) for q in un.rglob('*') if q.is_file()]
         game = {} if parts_of(paths, tid)[0] else game_files(nup_path); v, why, parts = judge(name, paths, tid, game)
         if v in ('no', 'unsure'): raise Bad(why + '.')
-        frm = un
-        if v == 'placed':
-            frm = Path(tmp) / 'p'
-            for a, b in place(paths, game).items(): t = frm / 'romfs' / b; t.parent.mkdir(parents=True, exist_ok=True); os.replace(un / a, t)
+        frm = un; part = '' if part == '-' else part
+        if not parts_of(paths, tid)[0]:
+            frm = Path(tmp) / 'p'; sets, left = loose(paths, game); pick = next((m for f, _, m in sets if f == part), None) if len(sets) > 1 else sets[0][2]
+            if pick is None: raise Bad('Choose one of the versions in this file.')
+            for a, b in pick.items(): t = frm / b; t.parent.mkdir(parents=True, exist_ok=True); os.replace(un / a, t)
+            if left: print(f"warning: {left} of its files have no place in the game and were left out")
         elif len(parts) > 1:
             if part not in [q for q, _ in parts]: raise Bad('Choose one of the versions in this file.')
             frm = un / part if part else un
@@ -312,7 +401,7 @@ def cmd_get(mod, fid, tid, mods, nup_path, part, old):
         else:   # an Atmosphere tree: what is of other titles (the game's DLC) stays out
             for q in [q for q in un.rglob('*') if q.is_dir() and TID.fullmatch(q.name) and q.name.upper() != tid]: shutil.rmtree(q, ignore_errors=True); print('warning: the part for the DLC was left out')
         print('phase=Installing', flush=True)
-        title = ' '.join(re.sub(r'[^A-Za-z0-9 ._()+-]', ' ', ''.join(c for c in unicodedata.normalize('NFKD', cell(d.get('_sName'))) if not unicodedata.combining(c)).replace("'", '')).split()).strip(' .-_') or 'Mod'; title += (' - ' + part.rsplit('/', 1)[-1]) if len(parts) > 1 and part and part != '-' else ''; title = title[:90]
+        title = ' '.join(re.sub(r'[^A-Za-z0-9 ._()+-]', ' ', ''.join(c for c in unicodedata.normalize('NFKD', cell(d.get('_sName'))) if not unicodedata.combining(c)).replace("'", '')).split()).strip(' .-_') or 'Mod'; title += (' - ' + part.rsplit('/', 1)[-1]) if len(parts) > 1 and part else ''; title = title[:90]
         keep = sys.stdout; import io; sys.stdout = cap = io.StringIO()
         try: pnl_tool.import_mod(tid, str(frm), str(root), title, None if nup_path == '-' else nup_path)
         finally: sys.stdout = keep

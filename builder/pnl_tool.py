@@ -16,7 +16,7 @@
       The title of a .nup the launcher found in the games folder: lines "title <id>", "app <id>", "version <n>", "name <text>", "addons <n>".
   pnl_tool.py catalog <games.json> <out.tsv>
       The supported games (peanuts/games.json) as tab-separated rows for the launcher: title ID, name, builds (display=number,...), companion.
-  pnl_tool.py import-mod <title id> <mod folder, .zip, .7z or .rar> <mods folder> [name] [--game <game .nup>]
+  pnl_tool.py import-mod <title id> <mod folder, .zip, .7z or .rar> <mods folder> [name] [--game <game .nup, nsp-direct.tsv or nsp:base|update>]
       A mod the game's profile has a port for (dm/games/<id>/mod_ports, e.g. CTGP Deluxe) is installed as the port lays it out (Java: modport.jar).
       A mod (Atmosphère / Eden / yuzu layout: romfs, exefs, exefs_patches, cheats, at any depth) copied into <mods folder>/<name>/ with those folders
       at its top. Prints "name=<name>" and "kinds=<romfs,exefs,...>".
@@ -531,11 +531,17 @@ def find_port(tid, root):
 def game_files_for_port(recipe, root, game_nup, out):
     """The files of the game's RomFS the port reads (the archives its rows edit, message archives for songs, gamefile rows, the extra tracks' sound
     banks), out of the game's .nup (its newest update with a RomFS, else the base) into out at their RomFS paths. False: no game file to read"""
-    import nup
-    if not game_nup or not Path(game_nup).is_file(): return False
-    n = nup.Nup(str(game_nup))
-    upd = max((p for p in n.packages if p.kind == nup.UPDATE and p.romfs != nup.NONE), key=lambda p: p.version, default=None)
-    sel = f'update/{upd.version}' if upd else 'base'
+    import nup, pnl_mods
+    direct = None
+    if pnl_mods.is_direct(game_nup):   # a direct build, or a game not built yet: out of its .nsp / .xci
+        try: direct = pnl_mods.Direct(str(game_nup))
+        except Exception as e: print(f'note=the game file could not be read: {e}'); return False
+        sel = 'its .nsp'
+    else:
+        if not game_nup or not Path(game_nup).is_file(): return False
+        n = nup.Nup(str(game_nup))
+        upd = max((p for p in n.packages if p.kind == nup.UPDATE and p.romfs != nup.NONE), key=lambda p: p.version, default=None)
+        sel = f'update/{upd.version}' if upd else 'base'
     rows, files = _recipe_rows(recipe), _mod_files(root)
     want = set()
     edits = [_glob(c[1]) for c in rows if c[0] in ('text', 'texture', 'newtexture', 'frame', 'pane', 'textpane', 'member') and len(c) > 1]
@@ -549,11 +555,13 @@ def game_files_for_port(recipe, root, game_nup, out):
             b = c[4]; want |= {f'Course/{b}/Course_{b}.barslist', f'Course/{b}/Course_{b}.bars', f'Course/{b}/Course.bars'}
     got = 0
     for w in sorted(want):
-        try: k = n.node(f'{sel}/romfs/{w}')
-        except FileNotFoundError: continue
-        if n.is_dir(k): continue
+        try:
+            if direct: k = direct.h.find(w); folder = direct.h.entry_raw(k).is_dir
+            else: k = n.node(f'{sel}/romfs/{w}'); folder = n.is_dir(k)
+        except (FileNotFoundError, NotADirectoryError): continue
+        if folder: continue
         t = Path(out) / w; t.parent.mkdir(parents=True, exist_ok=True)
-        with n.open(k) as f, open(t, 'wb') as o:
+        with (direct.open(w) if direct else n.open(k)) as f, open(t, 'wb') as o:
             while True:
                 b = f.read(1 << 20)
                 if not b: break
@@ -697,6 +705,24 @@ def import_mod(tid, src, dest_root, name=None, game_nup=None):
             bag = Path(tmp) / '.loose' / 'cheats'; bag.mkdir(parents=True)
             for p in loose: shutil.copyfile(p, bag / p.name)
             found['cheats'] = bag
+        if not found:   # loose files: their place is looked up in the game's own files
+            import pnl_mods
+            if src.is_file(): pnl_mods.inner(root)
+            paths = [str(q.relative_to(root)) for q in sorted(root.rglob('*')) if q.is_file()][:200000]
+            parts, _ = pnl_mods.parts_of(paths, tid)   # folders inside an archive that was in the archive
+            if len(parts) == 1:
+                for d in (root / parts[0][0]).iterdir():
+                    if d.is_dir() and d.name.lower() in kinds_wanted: found[d.name.lower()] = d
+            else:
+                game = pnl_mods.game_files(game_nup); sets, left = pnl_mods.loose(paths, game) if not parts else ([(f, k, {}) for f, k in parts], 0)
+                if len(sets) > 1: fail(f'it holds {len(sets)} versions of the mod: ' + ', '.join(f or 'the main one' for f, _, _ in sets[:8]) + '. Unpack it and add the folder of the one you want')
+                if not sets:
+                    what = pnl_mods.not_a_mod(src.name, paths, game)
+                    fail(what[0].lower() + what[1:] if what else "it does not say where its files go in the game (no romfs, exefs or cheats folder), and they are not files this game has" if game else "it has no romfs, exefs or cheats folder, and the game's own files could not be read to find the place of what is in it. Build the game first, then add it again")
+                bag = Path(tmp) / '.loose'
+                for a, b in sets[0][2].items(): t = bag / b; t.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(root / a, t)
+                for d in bag.iterdir(): found[d.name] = d
+                if left: print(f'warning: {left} of its files have no place in the game and were left out')
         if not found:
             fail('no romfs, exefs or cheats folder in it. A mod has one of these, for example MyMod/romfs/... or atmosphere/contents/' + tid + '/romfs/...')
         # a mod the game's profile has a port for (CTGP Deluxe for Mario Kart 8 Deluxe): installed as the port lays it out, without its code
