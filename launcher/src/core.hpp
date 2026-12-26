@@ -441,4 +441,9 @@ std::string best_fix(const std::string &tid, const std::string &key);
 std::vector<std::string> best_env(const std::string &tid);
 void best_use(const std::string &tid); bool best_can_undo(const std::string &tid); void best_undo(const std::string &tid);
 void best_keep(const std::string &tid); int best_kept(const std::string &tid); void best_kept_use(const std::string &tid);
+// ---------- the frontend folder: a .nutshell file for each built game (frontend.cpp, Android) ----------
+struct FrontendState { int games = 0; std::string problem; };
+std::string frontend_file_name(const std::string &name, const std::string &tid);
+FrontendState frontend_sync(const std::string &dir, const std::vector<Game> &games, bool whole);
+int frontend_clear(const std::string &dir);   // how many of this app's files it took out, -1: the folder could not be read
 }  // namespace pn

@@ -83,6 +83,7 @@ public final class SetupActivity extends Activity {
         skip.setOnClickListener(v -> { asked = true; step(); });
         go.setOnClickListener(v -> ask());
     }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); }
     @Override protected void onResume() { super.onResume(); Droid.whole(this); left = false; step(); }
     @Override public void onWindowFocusChanged(boolean on) { super.onWindowFocusChanged(on); if (on) Droid.whole(this); }
 
@@ -116,6 +117,7 @@ public final class SetupActivity extends Activity {
     private void open() {
         if (left) return; left = true;
         Intent i = new Intent(this, LauncherActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION); if (getIntent().getExtras() != null) i.putExtras(getIntent().getExtras());
+        if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) i.removeExtra("play");   // opened from the list of recent apps: not the frontend's game again
         startActivity(i); overridePendingTransition(0, 0); finish();
     }
 

@@ -22,9 +22,11 @@ public final class LauncherActivity extends SDLActivity {
         Droid.again(); Droid.whole(this);
         nativeReady(Droid.class);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (saved == null) play(getIntent());   // (not once more when Android makes this screen again)
         link(getIntent());
     }
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); link(i); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); play(i); link(i); }
+    private static void play(Intent i) { if (i != null && (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) { Droid.play(i.getStringExtra("play")); i.removeExtra("play"); } }
     @Override protected void onResume() { super.onResume(); Droid.front = this; Droid.whole(this); Droid.gameFront(this); }
     @Override public void onWindowFocusChanged(boolean on) { super.onWindowFocusChanged(on); if (on) Droid.whole(this); }
     static native void nativeReady(Class<?> droid);

@@ -41,6 +41,11 @@
                 <data android:scheme="peanutsnative" />
             </intent-filter>
         </activity>
+        <!-- Emulator frontends: a .nutshell file of the frontend folder (launcher/src/frontend.cpp), or a title ID. The two names are those of Peanuts Native's own Android app
+             (its LAUNCHERS.md), without intent filters as there: Android 15 holds an explicit intent against a filter where there is one, and some frontends send no action -->
+        <activity android:name=".FrontendActivity" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity-alias android:name="org.peanutsnative.port.Launch" android:targetActivity=".FrontendActivity" android:exported="true" />
+        <activity-alias android:name="dev.peanuts.launch.LaunchActivity" android:targetActivity=".FrontendActivity" android:exported="true" />
         <activity android:name=".GameActivity" android:exported="false" android:process=":game" android:launchMode="singleTask" android:taskAffinity="org.peanutsnative.port.game" android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale|colorMode" />
         <activity android:name=".BottomActivity" android:exported="false" android:process=":bottom" android:launchMode="singleInstance" android:taskAffinity="org.peanutsnative.port.bottom"

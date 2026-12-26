@@ -32,3 +32,21 @@ for d in $(adb shell dumpsys SurfaceFlinger --display-id | grep -oE 'Display [0-
 game() { local n=$1 lib=$2 r=$D/cache/r-$1; adb shell am force-stop $P; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=library'" >/dev/null; sleep 6; adb shell "mkdir -p $D/files/pack-$n; cd $D/cache; printf 'env PNL_ENGINE_LIB=%s\0env PNL_TITLE=Test\0env APPDIR=$A\0log %s\0result %s\0pack %s\0' '$lib' '$D/files/home/$n.log' '$r' '$D/files/pack-$n' > spec-$n; chown -R $U:$U spec-$n $D/files/pack-$n; restorecon -R $D/cache $D/files/pack-$n"
   adb shell am start -n $P/.GameActivity --es spec "$D/cache/spec-$n" | tail -1; sleep 2; shot "g-$n-start"; sleep 12; shot "g-$n"; echo "engine $n: result $(adb shell cat "$r" 2>&1 | tr -d '\r'), over: $(adb shell ls "$r.over" 2>&1 | tr -d '\r')"; adb shell "tail -20 $D/files/home/$n.log"; }
 { game peanuts ""; S2=$(adb shell "ls $A/usr/lib/cherry/nxhost_generic" 2>/dev/null | tr -d '\r'); [ -z "$S2" ] || game switch2 "$S2"; } > "$O/games.txt" 2>&1; cat "$O/games.txt"
+
+# A frontend: the folder gets a .nutshell file for a built game, and starting that file by the exported name starts the game, then goes back to where it was started (the home screen here)
+{ T=0100000000010000; F=/sdcard/pnlfe; CF=$H/config/peanuts-native; adb shell am force-stop $P; adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow; adb shell settings delete global overlay_display_devices >/dev/null
+  K=$F/builds/$T/$T-work/android-pack; adb shell "mkdir -p $F/games $F/switch $K; echo 'header_key = 00' > $F/prod.keys; echo x > $F/builds/$T/test.nup; echo 'old 0' > $F/builds/$T/.pnl-built; printf 'title_id\t$T\nversion\t0\nromfs\ttest.nup:base/romfs\n' > $K/pack.tsv; echo other > $F/switch/other.nutshell
+    mkdir -p $CF; printf 'keys=$F/prod.keys\ngames_dir=$F/games\nbuilds_dir=$F/builds\nfrontend_dir=$F/switch\nupdate_check=0\n' > $CF/settings.ini; chown -R $U:$U $H/config; restorecon -R $H/config"
+  adb shell am start -n $P/.SetupActivity --ez skip_access true >/dev/null; for i in $(seq 1 40); do adb shell "ls $F/switch" | grep -q "$T" && break; sleep 1; done; sleep 2; shot f-library
+  N=$(adb shell "ls $F/switch" | tr -d '\r' | grep "$T"); echo "files: $(adb shell "ls $F/switch" | tr -d '\r' | tr '\n' '|')"; adb shell "cat '$F/switch/$N'"; [ -n "$N" ] && echo "ok   frontend file written" || echo "FAIL frontend file written"
+  top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | tr -d '\r'; }
+  fe() { local what=$1; shift; adb shell input keyevent HOME; sleep 2; adb logcat -c; adb shell "am start -n $P/$*" | tail -1; local g=0 i   # (a question about little memory: Enter plays anyway)
+    for i in $(seq 1 45); do adb logcat -d | grep -qE "(START|Displayed|wm_create_activity).*GameActivity" && { g=1; break; }; [ $i = 20 ] && { shot "f-$what-wait"; adb shell input keyevent ENTER; }; sleep 1; done
+    sleep 12; shot "f-$what-after"; local m; m=$(top); for i in 1 2 3 4; do case "$m" in *$P*) adb shell input keyevent ENTER; sleep 3; m=$(top);; esac; done
+    case "$g $m" in "1 "*$P*) echo "FAIL frontend $what: did not go back: $m";; "1 "*) echo "ok   frontend $what: game started, then back to $m";; *) echo "FAIL frontend $what: the game did not start: $m";; esac; }
+  fe warm "dev.peanuts.launch.LaunchActivity -e game '$F/switch/$N'"
+  adb shell am force-stop $P; fe cold "$P.Launch -a android.intent.action.VIEW -d 'file://$F/switch/$(printf %s "$N" | sed 's/ /%20/g; s/\[/%5B/g; s/\]/%5D/g')'"
+  adb shell "cp '$F/switch/$N' $F/renamed.nutshell"; fe renamed "dev.peanuts.launch.LaunchActivity -e game $F/renamed.nutshell"
+  adb shell input keyevent HOME; sleep 1; adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e game $F/switch/other.nutshell" >/dev/null; sleep 3; case "$(top)" in *$P*) echo "FAIL frontend other file: $(top)";; *) echo "ok   frontend other file: not started";; esac
+  adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e title_id 01007EF00011E000" >/dev/null; sleep 8; shot f-notbuilt
+  adb logcat -d | grep -E "FATAL|AndroidRuntime" | head; } > "$O/frontend.txt" 2>&1; cat "$O/frontend.txt"; adb shell rm -rf /sdcard/pnlfe

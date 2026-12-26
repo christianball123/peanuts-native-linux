@@ -82,6 +82,9 @@ bool open_url(const std::string &url) {
 static void call_s(const char *name, const std::string &s) { JNIEnv *e; if (!ready(e)) return; jmethodID id = m(e, name, "(Ljava/lang/String;)V"); if (!id) return; jstring a = js(e, s); e->CallStaticVoidMethod(g_cls, id, a); threw(e); e->DeleteLocalRef(a); }
 void hold(const std::string &t) { call_s("hold", t); }
 void copy_text(const std::string &t) { call_s("copyText", t); }
+void to_back() { call_s("toBack", ""); }
+void toast(const std::string &t) { call_s("toast", t); }
+std::string take_play() { JNIEnv *e; if (!ready(e)) return ""; static jmethodID id = nullptr; if (!id) id = m(e, "takePlay", "()Ljava/lang/String;"); if (!id) return ""; std::string r = jstr(e, (jstring)e->CallStaticObjectMethod(g_cls, id)); return threw(e) ? "" : r; }
 std::string install_apk(const std::string &path) {
     JNIEnv *e; if (!ready(e)) return "Android did not answer"; jmethodID id = m(e, "installApk", "(Ljava/lang/String;)Ljava/lang/String;"); if (!id) return "installApk is missing";
     jstring a = js(e, path); std::string r = jstr(e, (jstring)e->CallStaticObjectMethod(g_cls, id, a)); if (threw(e)) r = "Android refused the file"; e->DeleteLocalRef(a); return r;

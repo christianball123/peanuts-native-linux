@@ -194,6 +194,15 @@ public final class Droid {
     }
     static void copy(InputStream in, OutputStream out) throws IOException { byte[] b = new byte[1 << 17]; int n; while ((n = in.read(b)) > 0) out.write(b, 0, n); }
 
+    // ---------- games a frontend starts (FrontendActivity) ----------
+    private static String wanted;
+    static synchronized void play(String tid) { if (tid != null && tid.matches("[0-9A-F]{16}")) wanted = tid; }
+    /** The title ID to start, once; "" none */
+    public static synchronized String takePlay() { String w = wanted; wanted = null; return w == null ? "" : w; }
+    /** The launcher goes behind the app it was started from */
+    public static void toBack(String unused) { Activity a = front; if (a != null) a.runOnUiThread(() -> a.moveTaskToBack(true)); }
+    public static void toast(String t) { Activity a = front; if (a != null) a.runOnUiThread(() -> android.widget.Toast.makeText(app, t, android.widget.Toast.LENGTH_LONG).show()); }
+
     public static void copyText(String t) {
         Activity a = front; if (a == null) return;
         a.runOnUiThread(() -> ((ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Peanuts Native", t)));

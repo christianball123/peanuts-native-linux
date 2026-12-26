@@ -307,7 +307,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place, Mods, ModPage, ModFind, Drivers };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Frontend, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place, Mods, ModPage, ModFind, Drivers };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -326,7 +326,7 @@ static std::string g_job_tid;              // the game it builds
 static std::string g_message, g_message_title;
 static std::string g_log_path, g_log_text;
 static std::function<void()> g_steam_run;   // waiting for Steam to close (a job)
-static pid_t g_play_pid = -1; static std::string g_play_log; static double g_play_start = 0; static std::string g_play_name;
+static pid_t g_play_pid = -1; static std::string g_play_log; static double g_play_start = 0; static std::string g_play_name, g_play_tid;
 static SDL_Window *W;
 static bool g_focus_first = true;          // put the controller's cursor on the first item of a new screen
 static std::vector<Mii> g_miis; static int g_mii_at = -1; static bool g_miis_loaded = false; static std::string g_mii_section = "Profile";
@@ -920,7 +920,7 @@ static void play_begin(const Game &g) {
     low_stop(); std::string err;
     pid_t pid = play_start(g, g_play_log, err);
     if (pid < 0) { message("The game could not start", err); return; }
-    snd(Snd::Play); snd_playing(true); g_snd = Snd::None; g_play_pid = pid; g_play_start = ImGui::GetTime(); g_play_name = g.name;   // (its caller hides the window: the game takes the screen, and the launcher comes back when it ends)
+    snd(Snd::Play); snd_playing(true); g_snd = Snd::None; g_play_pid = pid; g_play_start = ImGui::GetTime(); g_play_name = g.name; g_play_tid = g.tid;   // (its caller hides the window: the game takes the screen, and the launcher comes back when it ends)
 }
 // Add to Steam: straight away when Steam is closed; in Desktop Mode it can close Steam first (a job: Steam takes a few seconds to go)
 static void add_to_steam(const std::vector<Game> &games) {
@@ -1043,6 +1043,7 @@ static void screen_game() {
             if (big_button("Play", bw, true)) start_play(g);
             focus_here();
             if (!kAndroid && big_button(steam_has(g) ? "Update Steam shortcut" : "Add to Steam", bw)) add_to_steam({g});
+            if (kAndroid && C.get("frontend_dir").empty() && big_button("Export to frontend", bw)) { go(Screen::Frontend); g_focus_first = true; }
             if (big_button("Game settings", bw)) { go(Screen::GameSettings); g_focus_first = true; }
             if (big_button("Build again", bw)) check_open(g, false);
             { std::string q = C.get("quit_combo", "1");
@@ -1367,6 +1368,45 @@ static void driver_import_ask() {
         C.set("gpu_driver", v); message("Driver imported", "Games use " + name + " from the next time you play.\n\nIf a game does not start or looks wrong with it, choose another one under Graphics driver."); });
 }
 
+// ---------- the frontend folder (Android): a .nutshell file for each built game, and the games a frontend starts ----------
+static const bool kFrontend = kAndroid || getenv("PNL_DEMO_FRONTEND");
+static std::mutex g_fe_mu, g_fe_one; static FrontendState g_fe_state; static bool g_fe_ran = false; static int g_fe_gen = -1;
+static FrontendState frontend_state(bool &ran) { std::lock_guard<std::mutex> l(g_fe_mu); ran = g_fe_ran; return g_fe_state; }
+static void frontend_poll() {   // after a scan or a build: the folder holds what the list holds
+    if (!kAndroid || getenv("PNL_DEMO") || LIB.scanning || LIB.generation == 0 || LIB.generation == g_fe_gen) return; g_fe_gen = LIB.generation;
+    std::string dir = C.get("frontend_dir"); if (dir.empty()) return; bool whole; { std::lock_guard<std::mutex> l(LIB.mu); whole = LIB.scan_error.empty(); }
+    std::thread([dir, whole, games = LIB.snapshot()] { std::lock_guard<std::mutex> one(g_fe_one); if (C.get("frontend_dir") != dir) return; FrontendState s = frontend_sync(dir, games, whole); std::lock_guard<std::mutex> l(g_fe_mu); g_fe_state = s; g_fe_ran = true; }).detach();
+}
+static void frontend_set(const std::string &dir) {   // "": off. The files in the folder before go
+    std::string old = C.get("frontend_dir"); C.set("frontend_dir", dir); { std::lock_guard<std::mutex> l(g_fe_mu); g_fe_ran = false; } g_fe_gen = -1;
+    if (!old.empty() && old != dir) std::thread([old] { std::lock_guard<std::mutex> one(g_fe_one); if (C.get("frontend_dir") != old) frontend_clear(old); }).detach();
+}
+static void frontend_pick() { std::string at = C.get("frontend_dir"); if (at.empty()) at = C.get("games_dir");
+    browse("Choose your frontend's Switch folder", at, true, {}, [](const std::string &p) { frontend_set(p); }); }
+static std::string frontend_line() {
+    bool ran; FrontendState s = frontend_state(ran); if (!s.problem.empty() && ran) return s.problem;
+    return !ran ? "Adding your games…" : s.games == 0 ? "No built games yet. Each one is added when its build is done" : s.games == 1 ? "1 game is in the folder" : std::to_string(s.games) + " games are in the folder";
+}
+#ifdef __ANDROID__
+// A frontend's game: started at once when it is built, else its page. When it is over (or was not started after all) the frontend comes back
+static std::string g_fe_ask; static bool g_fe_run = false;
+static void frontend_play_poll() {
+    if (std::string t = droid::take_play(); !t.empty()) { g_fe_ask = t; g_fe_run = false; }
+    if (g_fe_run) { if (g_play_pid <= 0 && !g_lp_n && !g_message_open && cur() != Screen::Who) { g_fe_run = false; droid::to_back(); } return; }
+    if (g_fe_ask.empty() || g_lp_n || cur() == Screen::Prepare || !engine_ok()) return;
+    Game g; if (!find_game(g_fe_ask, g)) { g.tid = g_fe_ask; g.cat = CAT.find(g.tid); g.name = g.cat ? g.cat->name : g.tid; refresh_build(g); if (!g.built_version.empty()) g.version = (uint32_t)strtoul(g.built_version.c_str(), nullptr, 10); }
+    if (!g.pack_dir.empty()) {
+        g_fe_ask.clear(); if (moving(g.tid)) return;
+        g_message_open = false; g_confirm = nullptr; if (cur() == Screen::Who) { g_who_then = nullptr; back(); }
+        g_fe_run = true; start_play(g); return;
+    }
+    if (LIB.scanning || (LIB.generation == 0 && cur() == Screen::Library)) return;   // the list is not read yet
+    std::string tid = g_fe_ask; g_fe_ask.clear();
+    if (find_game(tid, g)) { g_sel_tid = tid; go(Screen::Game); g_focus_first = true; message("Not built yet", g.name + " has no build on this device. Build it here first, then start it from your frontend."); }
+    else message("Game not found", "The frontend asked for a game (" + tid + ") that is not in your games list.");
+}
+#endif
+
 // ---------- Settings › Online play: the Rustendo account ----------
 static void rustendo_settings(float w) {
     section("Online play (Rustendo)");
@@ -1459,6 +1499,7 @@ static void screen_settings() {
       link_row("Players", v.size() > 1 ? n : "Share this handheld: each player gets saves of their own", w, [] { go(Screen::Players); g_focus_first = true; }); }
     section("Miis");
     link_row("Your Miis", "Make Miis that games list as the console's own (Mario Kart, Tomodachi Life, ...)", w, [] { g_miis_loaded = false; go(Screen::Miis); g_focus_first = true; });
+    if (kFrontend) { section("Frontends"); link_row("Export to frontend", C.get("frontend_dir").empty() ? "Start your built games from ES-DE, Daijisho, Cocoon and others, by .nutshell files" : frontend_line(), w, [] { go(Screen::Frontend); g_focus_first = true; }); }
     if (!kAndroid) section("Steam");
     if (!kAndroid) link_row("Add all built games to Steam", steam_users().empty() ? "Steam is not set up on this handheld" : "Shortcuts with artwork, so they can be played from Game Mode", w, [] {
         std::vector<Game> ready; for (auto &g : LIB.snapshot()) if (g.state == GameState::Ready) ready.push_back(g);
@@ -2575,6 +2616,25 @@ static void storage_run(std::function<std::string()> first = nullptr) {   // fir
         for (size_t k = 1; k < roots.size(); k++) for (auto &b : storage_read(roots[k]).builds) if (std::none_of(i.builds.begin(), i.builds.end(), [&](auto &x) { return x.first == b.first; })) i.builds.push_back(b);
         std::sort(i.builds.begin(), i.builds.end(), [](auto &a, auto &b) { return a.second > b.second; }); { std::lock_guard<std::mutex> l(g_sto_mu); g_sto = i; if (first) g_sto_say = say; } if (first) g_sto_refresh = true; g_sto_state = 2; }).detach();
 }
+static const char FE_PLAYER[] = "org.peanutsnative.port/dev.peanuts.launch.LaunchActivity";
+static void screen_frontend() {
+    topbar("Frontends"); float w = page_begin("frontend"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    auto say = [](const char *t) { ImGui::PushFont(F_REG, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextWrapped("%s", t); ImGui::PopStyleColor(); ImGui::PopFont(); ImGui::Dummy(ImVec2(0, px(6))); };
+    say("Start your built games from a frontend such as ES-DE, Daijisho or Cocoon. Peanuts Native keeps a small .nutshell file for each built game in a folder you pick, and adds new games by itself. Quit a game and you are back in the frontend.");
+    std::string dir = C.get("frontend_dir");
+    link_row(dir.empty() ? "Export to frontend" : "Folder", dir.empty() ? "Pick the Switch folder your frontend looks in" : dir, w, [] { frontend_pick(); }); focus_here();
+    if (!dir.empty()) {
+        detail_row("Games", frontend_line(), w);
+        link_row("Stop exporting", "Takes the .nutshell files out of the folder. Your games and saves stay", w, [] { confirm("Stop exporting?", "The .nutshell files Peanuts Native made are taken out of the folder, so your frontend no longer lists these games. Your games, builds and saves stay.", "Stop", [] { frontend_set(""); }); });
+    }
+    section("In your frontend");
+    say("1. Rescan its Switch games.\n2. If it does not start them with this app, add a player (or emulator) of your own with the line below and the file type nutshell. A frontend that already knows Peanuts Native knows the official app, not this one.");
+    auto copy = [w](const char *name, const std::string &t) { ImGui::PushID(name); link_row(name, t, w, [t] { ImGui::SetClipboardText(t.c_str()); message("Copied", t); }); ImGui::PopID(); };
+    copy("Copy for Daijisho and others", std::string("-n ") + FE_PLAYER + " -e game {file.path}");
+    copy("Copy for Pegasus", std::string("am start -n ") + FE_PLAYER + " -e game \"{file.path}\"");
+    copy("Copy the app's address (ES-DE)", FE_PLAYER);
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) back(); hints({{"A", "Select"}, {"B", "Back"}});
+}
 static void screen_drivers() {
     topbar("Graphics drivers"); float w = page_begin("drivers"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
     ImGui::PushFont(F_REG, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM));
@@ -3076,6 +3136,7 @@ int main(int argc, char **argv) {
             if (!strcmp(sc, "x-dlc")) go(Screen::Dlc); if (!strncmp(sc, "x-mod", 5)) { if (const char *n = getenv("PNL_DEMO_NAME")) q.name = n; if (const char *t = getenv("PNL_DEMO_TID")) g_sel_tid = q.tid = t; mods_open(q); if (const char *i = getenv("PNL_DEMO_MOD")) mods_go(i); if (!strcmp(sc, "x-modfind")) { mods_word_open(false); g_md.typed = "linkle"; } } if (!strcmp(sc, "x-check")) check_open(q, false); if (!strcmp(sc, "x-place")) place_open(q.tid); if (!strcmp(sc, "x-find")) { find_open(); g_find = "a"; } if (!strcmp(sc, "x-show")) go(Screen::Show); if (!strcmp(sc, "x-gshelves")) go(Screen::GameShelves); if (!strcmp(sc, "x-name")) { shelf_new_open(""); g_shelf_new = "rainy days"; } if (!strcmp(sc, "x-game")) go(Screen::Game); if (!strcmp(sc, "x-play")) { if (const char *t = getenv("PNL_DEMO_TID")) { q.tid = t; q.cat = CAT.find(t); if (q.cat) q.name = q.cat->name; refresh_build(q); g_sel_tid = t; } go(Screen::Game); start_play_go(q); } if (!strcmp(sc, "x-launch")) { g_lp_game = q; g_lp_n = -1000; } }
         if (sc && !strcmp(sc, "storage")) go(Screen::Storage);
         if (sc && !strcmp(sc, "drivers")) drivers_open();
+        if (sc && !strcmp(sc, "frontend")) { if (const char *d = getenv("PNL_DEMO_FRONTEND")) { C.kv["frontend_dir"] = d; g_fe_state = {5, ""}; g_fe_ran = true; } go(Screen::Frontend); }
         if (sc && !strcmp(sc, "shots")) { g_sel_tid = LIB.games[0].tid; go(Screen::Shots); }
         if (sc && !strcmp(sc, "shot")) { g_sel_tid = LIB.games[0].tid; g_shots = shots_of(g_sel_tid); go(Screen::Shot); }
         if (sc && !strcmp(sc, "covers")) { C.kv["library_view"] = "covers"; g_cov_tid = LIB.games[std::min<size_t>(3, LIB.games.size() - 1)].tid; }
@@ -3132,6 +3193,9 @@ int main(int argc, char **argv) {
                 }
             }
             while (SDL_PollEvent(&e)) if (e.type == SDL_EVENT_QUIT) quit = true;
+#ifdef __ANDROID__
+            if (g_play_pid > 0) if (std::string t = droid::take_play(); !t.empty() && t != g_play_tid) droid::toast(g_play_name + " is still running. Quit it first to start another game.");
+#endif
             if (g_play_pid > 0) { SDL_Delay(100); continue; }
         }
         while (SDL_PollEvent(&e)) {
@@ -3143,6 +3207,9 @@ int main(int argc, char **argv) {
         }
         if (SDL_GetWindowFlags(W) & SDL_WINDOW_MINIMIZED) { if (kAndroid && g_low.map) low_stop(); if (kAndroid) { take_finished_build(); queue_tick(); } SDL_Delay(50); continue; }   // (Android: another app in front; a row of builds goes on)
         if (kAndroid) build_hold();
+#ifdef __ANDROID__
+        frontend_play_poll();
+#endif
         int ww, wh; SDL_GetRenderOutputSize(R, &ww, &wh);
         if (wh != last_h && wh > 0) {
             last_h = wh; S = std::max(0.6f, wh / 1080.f);
@@ -3165,7 +3232,7 @@ int main(int argc, char **argv) {
             restore_id = g_stack.size() < depth ? return_to[cur()] : 0;
             depth = g_stack.size();
         }
-        take_finished_build(); queue_tick(); report_poll(); cheats_poll(); companions_poll(); kits_poll(); mods_poll();
+        take_finished_build(); queue_tick(); frontend_poll(); report_poll(); cheats_poll(); companions_poll(); kits_poll(); mods_poll();
         switch (cur()) {
         case Screen::Prepare: screen_prepare(); break;
         case Screen::Setup: screen_setup(); break;
@@ -3188,6 +3255,7 @@ int main(int argc, char **argv) {
         case Screen::Queue: screen_queue(); break;
         case Screen::Storage: screen_storage(); break;
         case Screen::Drivers: screen_drivers(); break;
+        case Screen::Frontend: screen_frontend(); break;
         case Screen::Shots: screen_shots(); break;
         case Screen::Shot: screen_shot(); break;
         case Screen::Buttons: screen_buttons(); break;
