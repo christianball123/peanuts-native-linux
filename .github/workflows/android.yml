@@ -69,7 +69,7 @@ jobs:
   emulator:   # "[test run <id>]" in a commit's message: only this job, with the package that run built
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || contains(github.event.head_commit.message, '[test run ')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -81,10 +81,8 @@ jobs:
       - name: a run on Android 13
         timeout-minutes: 55
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL "$ANDROID_HOME"/ndk; df -h / /mnt | cat
-          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64' 'build-tools;35.0.1' >/dev/null || true
-          BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.1 bash android/emulator.sh out/PeanutsNative-android-unsigned.apk shots
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q adb apksigner default-jre-headless >/dev/null; df -h / | cat
+          bash android/emulator.sh out/PeanutsNative-android-unsigned.apk shots
       - name: the pictures and logs, in this log too
         if: always()
         run: python3 -m pip install -q --break-system-packages pillow; python3 android/shots_log.py shots
