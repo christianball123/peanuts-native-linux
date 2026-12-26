@@ -15,6 +15,9 @@ public final class LauncherActivity extends SDLActivity {
         Droid.init(this); Droid.front = this; Droid.environment(this);
         String env = getIntent().getStringExtra("env"); if (env != null && Droid.testing())   // (android/emulator_run.sh)
             for (String l : env.split("\n")) { int k = l.indexOf('='); if (k > 0) Droid.set(l.substring(0, k), l.substring(k + 1)); }   // a test run
+        String run = getIntent().getStringExtra("run"); if (run != null && Droid.testing())   // a command as the app itself, under its rules: into files/home/run.log
+            try { java.io.File h = new java.io.File(getFilesDir(), "home"); new ProcessBuilder("/system/bin/sh", "-c", run + "; echo run over $?").redirectErrorStream(true).redirectOutput(new java.io.File(h, "run.log")).start(); }
+            catch (java.io.IOException e) { android.util.Log.e(Droid.TAG, "run", e); }
         super.onCreate(saved); if (mBrokenLibraries) return;
         Droid.whole(this);
         nativeReady(Droid.class);

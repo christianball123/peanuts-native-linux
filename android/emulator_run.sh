@@ -9,10 +9,13 @@ adb shell dumpsys activity activities | grep -E "mResumed|topResumed" | head -4
 
 # The build tools, as the app's user with the app's own environment (Droid.environment)
 H=$(adb shell "ls -d $D/files/home" | tr -d '\r'); LIBS=$(adb shell "dirname \$(ls -d /data/app/*/$P*/lib/arm64/libSDL3.so)" | tr -d '\r')
-app() { timeout 300 adb shell "su $U env -i APPDIR=$A HOME=$H TMPDIR=$D/cache LD_LIBRARY_PATH=$A/usr/lib:$A/usr/python/lib:$LIBS PATH=$A/usr/bin:$A/usr/python/bin:$A/usr/lib/jre/bin:/system/bin XDG_DATA_HOME=$H/data XDG_CONFIG_HOME=$H/config PNL_LIBDIR=$LIBS ANDROID_ROOT=/system ANDROID_DATA=/data SSL_CERT_FILE=$A/usr/share/peanuts-native/cacert.pem PYTHONPATH= $*" 2>&1; }
-t() { echo "--- $*"; app "$@" | tail -25; }
-{ adb push "$(dirname "$0")/tools/check.py" /data/local/tmp/check.py >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/check.py
-  t python3 /data/local/tmp/check.py; t spirv-val --version; t 7zz i; t curl -sS -o /dev/null -w '%{http_code}' https://api.github.com/zen; t nximport_cli --help; t java -cp $A/usr/share/peanuts-native/modport.jar dev.peanuts.mods.PnlModPort; } > "$O/tools.txt"; cat "$O/tools.txt"
+# (started by the launcher itself: with the app's rules, SELinux and seccomp, where Android has them on)
+{ echo "Android $(adb shell getprop ro.build.version.release), SELinux $(adb shell getenforce)"
+  adb push "$(dirname "$0")/tools/check.py" /data/local/tmp/check.py >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/check.py; adb shell rm -f $H/run.log
+  R="export PATH=\$APPDIR/usr/python/bin:\$APPDIR/usr/lib/dotnet:\$PATH; id -Z; cd \$TMPDIR; python3 /data/local/tmp/check.py; for c in 'spirv-val --version' '7zz i' 'curl -sS -o /dev/null -w %{http_code} https://api.github.com/zen' nximport_cli 'sh \$APPDIR/usr/lib/jre/bin/java -cp \$APPDIR/usr/share/peanuts-native/modport.jar dev.peanuts.mods.PnlModPort'; do echo; echo --- \$c; eval \$c 2>&1 | tail -12; done"
+  printf '%s' "$R" > "$T/run.sh"; adb push "$T/run.sh" /data/local/tmp/run.sh >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/run.sh
+  adb shell am force-stop $P; sleep 1; adb shell "am start -n $P/.LauncherActivity --es run '. /data/local/tmp/run.sh'" >/dev/null
+  for i in $(seq 1 150); do adb shell "grep -q 'run over' $H/run.log" && break; sleep 2; done; adb shell cat $H/run.log; } > "$O/tools.txt" 2>&1; cat "$O/tools.txt"
 
 # Pages of the launcher with sample games
 page() { local n=$1; shift; adb shell am force-stop $P; sleep 1; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=$n${1:+\\n$1}'" >/dev/null; sleep 7; shot "p-$n"; }

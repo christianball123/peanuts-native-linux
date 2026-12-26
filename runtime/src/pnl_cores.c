@@ -94,6 +94,9 @@ static void place(uint64_t dt) {
 // ---- where the busy threads' code is ----
 static void hot_close(int i) { if (g_hot[i].m) munmap(g_hot[i].m, (1 + HPAGES) * (size_t)sysconf(_SC_PAGESIZE)); if (g_hot[i].tid) close(g_hot[i].fd); memset(&g_hot[i], 0, sizeof g_hot[i]); }
 static void hot_open(int i, pid_t tid) {
+#ifdef __ANDROID__   // an app may not use perf there, and the call itself can end the process (seccomp)
+    (void)i; (void)tid; g_hot_off = 1; return;
+#endif
     struct perf_event_attr a; memset(&a, 0, sizeof a); a.size = sizeof a; a.type = PERF_TYPE_SOFTWARE; a.config = PERF_COUNT_SW_TASK_CLOCK;
     a.sample_period = 10000000; a.sample_type = PERF_SAMPLE_IP; a.exclude_kernel = 1; a.exclude_hv = 1;
     int fd = (int)syscall(SYS_perf_event_open, &a, tid, -1, -1, PERF_FLAG_FD_CLOEXEC);
