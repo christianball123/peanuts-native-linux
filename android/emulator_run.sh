@@ -22,7 +22,7 @@ H=$(adb shell "ls -d $D/files/home" | tr -d '\r'); LIBS=$(adb shell "dirname \$(
 
 # Pages of the launcher with sample games
 page() { local n=$1; shift; adb shell am force-stop $P; sleep 1; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=$n${1:+\\n$1}'" >/dev/null; sleep 7; shot "p-$n"; }
-for n in library ready game gsettings settings covers cheats companions kits storage players miis miiedit buttons browser build amiibo journal setup message; do page $n; done
+for n in library ready game gsettings settings covers cheats companions kits storage players miis miiedit buttons browser build amiibo journal setup message drivers; do page $n; done
 
 # The bottom screen: a second display, as the Thor's
 adb shell settings put global overlay_display_devices 1240x1080/320; sleep 4; adb shell am force-stop $P; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=library'" >/dev/null; sleep 10; shot b-top

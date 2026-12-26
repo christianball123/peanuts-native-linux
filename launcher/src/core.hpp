@@ -311,6 +311,12 @@ bool player_ask();                                   // whether to ask "Who's pl
 extern const std::vector<std::pair<std::string, std::string>> GAME_LANGUAGES;   // (code, name)
 std::string system_lang_code();
 std::string game_language_supported(const std::string &code, uint32_t nacp_flags);   // the console's code for $LANG / $LC_ALL / $LC_MESSAGES, "" when it has none
+struct GpuDriver { std::string value, name, about; bool turnip; };   // one the player imported (Android)
+std::vector<GpuDriver> gpu_drivers();
+std::string gpu_driver_dir(const std::string &value);
+bool gpu_driver_turnip(const std::string &value);
+std::string gpu_driver_import(const std::string &zip, std::string &name, std::string &warn, std::string &why);
+bool gpu_driver_delete(const std::string &value);
 std::string companion_import(const std::string &zip, std::string &why);
 void companion_autoimport();
 bool amiibo_on(const std::string &tid);   // the game's amiibo switch (on by default for a game AmiiboAPI lists)   // .dsmod.zip files in the games / updates folders: imported on each scan

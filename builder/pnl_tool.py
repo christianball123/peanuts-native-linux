@@ -25,6 +25,9 @@
   pnl_tool.py pchtxt <file.pchtxt> <out folder>
       An IPSwitch text patch (yuzu / Eden: exefs/*.pchtxt) as the IPS32 file Atmosphère and the builder read: <out folder>/<its @nsobid>.ips, from its
       @enabled blocks (offsets plus @flag offset_shift; values as the bytes written, or "text"). Prints "ips=<path> records=<n>".
+  pnl_tool.py driver-import <driver .zip> <drivers folder>
+      Android: a GPU driver package (meta.json with "libraryName", and that library: what Eden and others take) copied into <drivers folder>/<id>/.
+      Prints "id=<id>", "name=<name>" and, for a build known to draw wrongly on the Thor, "warn=<text>".
   pnl_tool.py import-dsmod <file.dsmod.zip> <companions folder>
   pnl_tool.py companions-list <table to write>
   pnl_tool.py companion-get <title id> <address> <sha256 or ""> <companions folder>
@@ -1124,6 +1127,67 @@ def save_import(tid, data, src, device_src=None):
     print(f'files={n}')
     if b: print(f'backup={b}')
 
+# Builds that draw wrongly on the Thor's Adreno 740 (Mesa's commit): Peanuts Native's own list (android: KnownDrivers.java)
+BAD_DRIVERS = {'c5ef4bdfab': 'Turnip 27.0.0-R3 is known to draw a striped picture and broken menus on the Thor. Turnip 27.0.0-R2 or another one works.'}
+
+
+def driver_import(zpath, dest_root):
+    import hashlib, re, zipfile
+    try: z = zipfile.ZipFile(zpath)
+    except (OSError, zipfile.BadZipFile): fail('This file is not a .zip, or it is damaged. Download it again.')
+    with z:
+        files = [i for i in z.infolist() if not i.is_dir() and not any(p.startswith(('.', '__MACOSX')) for p in i.filename.replace('\\', '/').split('/'))]
+        parts = lambda i: i.filename.replace('\\', '/').split('/')
+        metas = sorted((i for i in files if parts(i)[-1].lower() == 'meta.json'), key=lambda i: len(parts(i)))
+        if not metas:
+            if any(parts(i)[-1] == 'module.prop' for i in files): fail('This is a Magisk module, not a driver package. Look for the version of this driver made for emulators (a .zip with a meta.json in it).')
+            if any(i.filename.lower().endswith('.zip') for i in files): fail('This .zip holds other .zip files. Unpack it first, then choose the driver you want.')
+            fail('This is not a driver package: there is no meta.json in it. Choose the .zip as you downloaded it.')
+        if len(metas) > 1 and len(parts(metas[0])) == len(parts(metas[1])): fail('This .zip holds several drivers. Unpack it first, then choose one.')
+        top = parts(metas[0])[:-1]; mine = [i for i in files if parts(i)[:len(top)] == top and i is not metas[0]]
+        if len(mine) > 256 or sum(i.file_size for i in mine) > 512 << 20 or metas[0].file_size > 1 << 20: fail('This .zip is too big to be a driver package.')
+        if any(i.flag_bits & 1 for i in files): fail('This .zip has a password. Unpack it and pack it again without one.')
+        try:
+            m = json.loads(z.read(metas[0]).decode('utf-8-sig')); assert isinstance(m, dict)
+        except Exception: fail("The package's meta.json cannot be read: the .zip is damaged, or it is not a driver package.")
+        text = lambda k: ' '.join(''.join(c if c.isprintable() else ' ' for c in str(m.get(k) or '')).split())
+        lib = str(m.get('libraryName') or '').strip(); names = [parts(i)[-1] for i in mine]
+        if not re.fullmatch(r'[A-Za-z0-9._+-]{1,200}', lib) or lib not in names: fail('The package names ' + (f'"{text("libraryName")}" as its driver, which is not in the .zip.' if lib else 'no driver file in its meta.json.'))
+        if len(set(names)) != len(names): fail('This .zip has two files of the same name in different folders: not a driver package.')
+        try: data = {parts(i)[-1]: z.read(i) for i in mine}
+        except Exception: fail('The .zip is damaged. Download it again.')
+    so = data[lib]
+    if so[:4] != b'\x7fELF' or len(so) < 64: fail(f'{lib} is not a driver.')
+    if so[4] != 2 or so[18:20] != b'\xb7\0': fail("This driver is made for another kind of processor, not the Thor's (64-bit ARM).")
+    if b'HMI\0' not in so: fail('This driver is not made for Android (a Turnip for desktop Linux, perhaps). Look for the Android one.')
+    try: need = int(m.get('minApi') or 0)
+    except (TypeError, ValueError): need = 0
+    have = int(os.environ.get('PNL_ANDROID_API') or 0)   # the launcher says it
+    if have and need > have: fail(f"This driver needs a newer Android (API {need}; this one is {have}).")
+    turnip = b'FD_DEV_FEATURES' in so or b'turnip' in so.lower()
+    name = text('name') or Path(zpath).stem; ver = text('driverVersion')
+    if len(name) > 60: name = name[:59].rstrip() + '\u2026'
+    say = [x for x in ('Turnip' if turnip else "Qualcomm's or another maker's", 'version ' + ver[:60] if ver and ver not in name else '', text('author') and 'by ' + text('author')[:40]) if x]
+    ident = (re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')[:40] or 'driver') + '-' + hashlib.sha256(so).hexdigest()[:8]
+    root = Path(dest_root); dst, tmp, old = root / ident, root / '.new', root / '.old'
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        for d in (tmp, old): shutil.rmtree(d, ignore_errors=True)
+        tmp.mkdir()
+        for n, b in data.items():
+            if n.lower() not in ('meta.json', 'driver.txt'): (tmp / n).write_bytes(b)
+        (tmp / 'meta.json').write_text(json.dumps({'schemaVersion': 1, 'name': name, 'driverVersion': ver[:200], 'libraryName': lib}, indent=2) + '\n')   # what the engine reads: small, one key a line
+        (tmp / 'driver.txt').write_text(f"{name}\n{', '.join(say)}\n{'turnip' if turnip else 'other'}\n", encoding='utf-8')
+        if dst.exists(): dst.rename(old)
+        tmp.rename(dst); shutil.rmtree(old, ignore_errors=True)
+    except OSError as e:
+        shutil.rmtree(tmp, ignore_errors=True); fail(f'The driver could not be kept: {e.strerror or e}.')
+    everything = json.dumps(m).lower().encode() + so
+    for h, t in BAD_DRIVERS.items():
+        if h.encode() in everything: print('warn=' + t)
+    print('id=' + ident); print('name=' + name)
+
+
 def save_export(tid, data, out):
     """A zip of the save: <tid>/ (the files, as Eden keeps them) and <tid>_device/ when there is a device save. out: a .zip, or an emulator's save folder"""
     import zipfile
@@ -1416,6 +1480,7 @@ def main():
     if len(a) == 5 and a[0] == 's2-launch' and a[4] == 'generic': return s2_launch(a[1], a[2], a[3], True)
     if len(a) == 5 and a[0] == 'aw-profile': return aw_profile(*a[1:])
     if len(a) == 3 and a[0] == 'catalog': return catalog(a[1], a[2])
+    if len(a) == 3 and a[0] == 'driver-import': return driver_import(a[1], a[2])
     if len(a) == 3 and a[0] == 'import-dsmod': return import_dsmod(a[1], a[2])
     if len(a) in (2, 3) and a[0] == 'companions-list': return companions_list(*a[1:])
     if len(a) == 5 and a[0] == 'companion-get': return companion_get(*a[1:])

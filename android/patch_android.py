@@ -18,6 +18,9 @@ GUARDS = [
     ("dm/gfx/vk_android/vka_present.c", "#ifdef PEANUTS_LINUX   // PNL: the game window's surface, made by SDL"),
 ]
 EDITS = [
+    # A Turnip whose file is not called vulkan.ad0… (ours, and many packages') gets the Adreno 740's texture hint too: without it the picture may flicker
+    ("dm/gfx/vk_android/vka_driver.c", 'static void *driver_open(void) {\n', 'static int pnl_turnip(const char *dir, const char *name) {   // PNL: Turnip by what is in it (the variable it reads), as packages call the file what they like\n    if (!strncmp(name, "vulkan.ad0", 10)) return 1;\n    char p[1300]; snprintf(p, sizeof p, "%s%s", dir, name); int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;\n    static char buf[1 << 18]; size_t keep = 0; int hit = 0; ssize_t n;\n    while (!hit && (n = read(fd, buf + keep, sizeof buf - keep)) > 0) { size_t len = keep + (size_t)n; hit = memmem(buf, len, "FD_DEV_FEATURES", 15) != NULL; keep = len < 15 ? len : 15; memmove(buf, buf + len - keep, keep); }\n    close(fd); return hit;\n}\nstatic void *driver_open(void) {\n'),
+    ("dm/gfx/vk_android/vka_driver.c", '    if (!strncmp(name, "vulkan.ad0", 10)) ubwc_hint();', '    if (pnl_turnip(dir, name)) ubwc_hint();'),
     # Android's struct addrinfo has BSD's field order: the typed form (nn::socket::AddrInfo) is the one to turn round, as upstream does
     ("dm/peanuts/net/pn_net.c", "        if (!typed) { void *ad = o->ai_addr;", "        if (typed) { void *ad = o->ai_addr;"),
     ("dm/peanuts/net/pn_net.c", "if (sk_getaddrinfo_(name, NULL, NULL, (void **)&ai, 1)) {", "if (sk_getaddrinfo_(name, NULL, NULL, (void **)&ai, 0)) {"),

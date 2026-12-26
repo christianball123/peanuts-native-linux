@@ -83,6 +83,9 @@ open(p, 'w', encoding='utf-8').write(s.replace('malloc_trim(0);', 'mallopt(M_PUR
 import glob, os
 d = os.path.relpath(os.path.dirname(glob.glob(f'{C}/dm/third_party/*/aw_companion.h')[0]), C)
 edit(f'{d}/CMakeLists.txt', ('  set(runtime_kind SHARED)\n', '  set(runtime_kind STATIC)\n'), ('  target_link_options(aw_companion PRIVATE -fexperimental-library)\n', '  target_link_options(aw_companion PUBLIC -fexperimental-library)\n'))
+# every Turnip gets the Adreno 740's texture hint (android/patch_android.py has the same)
+edit('dm/gfx/vk_android/vka_driver.c', ('static void *driver_open(void) {\n', 'static int pnl_turnip(const char *dir, const char *name) {   // PNL: Turnip by what is in it (the variable it reads), as packages call the file what they like\n    if (!strncmp(name, "vulkan.ad0", 10)) return 1;\n    char p[1300]; snprintf(p, sizeof p, "%s%s", dir, name); int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;\n    static char buf[1 << 18]; size_t keep = 0; int hit = 0; ssize_t n;\n    while (!hit && (n = read(fd, buf + keep, sizeof buf - keep)) > 0) { size_t len = keep + (size_t)n; hit = memmem(buf, len, "FD_DEV_FEATURES", 15) != NULL; keep = len < 15 ? len : 15; memmove(buf, buf + len - keep, keep); }\n    close(fd); return hit;\n}\nstatic void *driver_open(void) {\n'),
+     ('    if (!strncmp(name, "vulkan.ad0", 10)) ubwc_hint();', '    if (pnl_turnip(dir, name)) ubwc_hint();'))
 # Unreal games' shaders, as the Linux port does: read from the archives the Peanuts build decoded (DM_UE_SHADERS), and a line that says so where there are none
 # (the launcher knows it). The branches for the phone decode them with a host program of the engine's own app, which this port does not have
 edit('dm/gfx/tools/shader_split.py',

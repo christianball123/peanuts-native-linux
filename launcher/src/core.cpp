@@ -1335,7 +1335,7 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     { std::string drv = C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system"));
       std::string icd = P.share + "/turnip/" + drv + "/freedreno_icd.json";
       if (kAndroid) {   // the hooks that load it are beside the app's own libraries, not beside the host's
-          if (std::string dd = P.share + "/turnip/" + drv; drv != "system" && is_file(dd + "/meta.json")) { env.push_back("DM_VK_DRIVER=" + dd); env.push_back("DM_VK_HOOKDIR=" + droid_libs()); } }
+          if (std::string dd = gpu_driver_dir(drv); !dd.empty()) { env.push_back("DM_VK_DRIVER=" + dd); env.push_back("DM_VK_HOOKDIR=" + droid_libs()); } }
       else if (drv != "system" && is_file(icd)) { env.push_back("VK_DRIVER_FILES=" + icd); env.push_back("VK_ICD_FILENAMES=" + icd); } }
     // Cherry's Linux notes (linux/README.md): no swap on a 12 GB handheld: the texture cache held at 2300 MB; a cache prune that does not hold a frame for a second
     { long pages = sysconf(_SC_PHYS_PAGES), psz = sysconf(_SC_PAGE_SIZE);
@@ -1496,7 +1496,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // Pokémon fine; DM_VK_GPL=0 fixed it on the Thor). Whole pipelines instead, on Linux by default; "DM_VK_GPL=1" in a game's extra environment turns them back on
     // Android: only with a Turnip driver chosen; with Qualcomm's own (the default there) the engine's defaults, which its Android app plays with. The uncached pools are for
     // the mainline kernel's driver alone: Android's has a coherent cached type
-    const bool turnip = !kAndroid || C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system")) != "system";
+    const bool turnip = !kAndroid || gpu_driver_turnip(C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system")));
     if (!aw && turnip) env.push_back("DM_VK_GPL=0");
     // The game's GPU pools in uncached memory, every game: on the Thor (Turnip, mainline msm) the "coherent" CPU-cached memory type is not coherent, and what
     // the GPU and the game write reached the other one stale (Mystery Dungeon DX: spikes and torn text; Kirby's Return to Dream Land Deluxe: its shader programs'
@@ -1610,7 +1610,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // A game's own choice wins over Settings'. The loader reads only the bundled manifest, whose library path is relative to it
     { std::string drv = C.game(g.tid, "gpu_driver", C.get("gpu_driver", "system"));
       std::string icd = P.share + "/turnip/" + drv + "/freedreno_icd.json";
-      if (kAndroid) { if (std::string dd = P.share + "/turnip/" + drv; drv != "system" && is_file(dd + "/meta.json")) env.push_back("DM_VK_DRIVER=" + dd); }   // loaded in place of the system's (libadrenotools)
+      if (kAndroid) { if (std::string dd = gpu_driver_dir(drv); !dd.empty()) env.push_back("DM_VK_DRIVER=" + dd); }   // loaded in place of the system's (libadrenotools)
       else if (drv != "system" && is_file(icd)) { env.push_back("VK_DRIVER_FILES=" + icd); env.push_back("VK_ICD_FILENAMES=" + icd); } }
     // Per game, found on the Thor (ArmadaOS, Mesa 26.3 Turnip); a game's extra environment comes later and wins
     // Mario Golf: Super Rush draws parts of a course once, while it loads, and only reads them from then on: with the background builds 6,000 draws of a load were skipped and
@@ -1941,6 +1941,43 @@ std::string system_lang_code() {
     if (lang == "pt") return region == "br" ? "pt-BR" : "pt";
     if (lang == "zh") return region == "tw" || region == "hk" || region == "mo" ? "zh-Hant" : "zh-Hans";
     return "";
+}
+
+// ---------- GPU drivers of the player's own (Android): <data>/drivers/<id>, unpacked from the .zip by pnl_tool.py driver-import. The setting "gpu_driver" is "custom:<id>" ----------
+static std::string own_drivers() { return P.data + "/drivers"; }
+std::vector<GpuDriver> gpu_drivers() {
+    std::vector<GpuDriver> out; if (!kAndroid && !getenv("PNL_DEMO")) return out;
+    std::vector<std::string> names; if (DIR *d = opendir(own_drivers().c_str())) { while (dirent *e = readdir(d)) names.push_back(e->d_name); closedir(d); }
+    for (auto &n : names) {
+        std::string d = own_drivers() + "/" + n; if (n[0] == '.' || !is_file(d + "/meta.json") || !is_file(d + "/driver.txt")) continue;
+        auto l = split(read_file(d + "/driver.txt"), '\n'); if (l.size() < 3 || l[0].empty()) continue;
+        out.push_back({"custom:" + n, l[0], l[1], trim(l[2]) == "turnip"});
+    }
+    std::sort(out.begin(), out.end(), [](const GpuDriver &a, const GpuDriver &b) { return lower(a.name) < lower(b.name); });
+    return out;
+}
+std::string gpu_driver_dir(const std::string &v) {   // where the engine finds it; "" for the system's own, and for one that is gone
+    if (v.empty() || v == "system" || v.find('/') != std::string::npos) return "";
+    std::string d = v.rfind("custom:", 0) == 0 ? own_drivers() + "/" + v.substr(7) : P.share + "/turnip/" + v;
+    return is_file(d + "/meta.json") ? d : "";
+}
+bool gpu_driver_turnip(const std::string &v) {
+    std::string d = gpu_driver_dir(v); if (d.empty()) return false; if (v.rfind("custom:", 0) != 0) return true;
+    auto l = split(read_file(d + "/driver.txt"), '\n'); return l.size() >= 3 && trim(l[2]) == "turnip";
+}
+std::string gpu_driver_import(const std::string &zip, std::string &name, std::string &warn, std::string &why) {   // its setting's value, "" and why when it is refused
+    std::string out, id; auto env = tool_env();
+#ifdef __ANDROID__
+    env.push_back("PNL_ANDROID_API=" + std::to_string(android_get_device_api_level()));
+#endif
+    int rc = run_capture({P.python, P.engine + "/pnl_tool.py", "driver-import", zip, own_drivers()}, env, out);
+    for (auto &l : split(out, '\n')) { if (l.rfind("id=", 0) == 0) id = trim(l.substr(3)); if (l.rfind("name=", 0) == 0) name = trim(l.substr(5)); if (l.rfind("warn=", 0) == 0) warn = trim(l.substr(5)); if (l.rfind("error: ", 0) == 0) why = l.substr(7); }
+    if (rc || id.empty()) { if (why.empty()) why = trim(out); return ""; }
+    return "custom:" + id;
+}
+bool gpu_driver_delete(const std::string &v) {
+    std::string d = gpu_driver_dir(v), o; if (d.empty() || v.rfind("custom:", 0) != 0) return false;
+    return run_capture({"rm", "-rf", "--", d}, {}, o) == 0 && !is_dir(d);
 }
 
 std::string companion_import(const std::string &zip, std::string &why) {

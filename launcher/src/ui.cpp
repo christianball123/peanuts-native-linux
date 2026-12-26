@@ -307,7 +307,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place, Mods, ModPage, ModFind };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place, Mods, ModPage, ModFind, Drivers };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -1346,6 +1346,27 @@ static void section(const char *t, bool first = false) { if (!first) ImGui::Dumm
     { ImVec2 p = ImGui::GetCursorScreenPos(); float h = ImGui::GetTextLineHeight(); grad_rect(ImGui::GetWindowDrawList(), ImVec2(p.x + px(2), p.y + px(3)), ImVec2(p.x + px(7), p.y + h - px(3)), px(3)); ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(20)); }
     ImGui::TextUnformatted(t); ImGui::PopStyleColor(); ImGui::PopFont(); }
 
+// ---------- the graphics driver: the system's, the app's two, and on Android the player's own (a .zip as Eden and others take) ----------
+static const bool kDrivers = kAndroid || getenv("PNL_DEMO_DRIVERS");
+static std::vector<GpuDriver> g_drv; static bool g_drv_new = true;   // read again after an import or a delete
+static std::string short_name(const std::string &n, size_t most) { size_t i = 0, c = 0; while (i < n.size() && c < most) { i++; while (i < n.size() && ((unsigned char)n[i] & 0xC0) == 0x80) i++; c++; } return i >= n.size() ? n : trim(n.substr(0, i)) + "…"; }
+static void driver_row(float w) {
+    if (g_drv_new && kDrivers) g_drv = gpu_drivers(); g_drv_new = false;
+    std::vector<std::pair<std::string, std::string>> o = {{"system", kAndroid ? "The Thor's own" : "ArmadaOS's"}};
+    for (const char *d : {"stable", "newest"}) { std::string ver = trim(read_file(P.share + "/turnip/" + d + "/VERSION")); if (!ver.empty()) o.push_back({d, std::string(d[0] == 's' ? "Stable " : "Newest ") + ver}); }
+    for (auto &d : g_drv) o.push_back({d.value, short_name(d.name, 34)});
+    std::string v = C.get("gpu_driver", "system");
+    if (o.size() > 1 && choice_row("Graphics driver", kAndroid ? "The GPU driver games use. Try another if models stretch or the picture flickers: the Thor's own is Qualcomm's, Stable is Turnip from Mesa's newest release, Newest its development version, and your own follow" : "The Turnip GPU driver games use. Try another if models stretch or the picture flickers: Stable is Mesa's newest release, Newest its development version", o, v, w)) C.set("gpu_driver", v);
+}
+static void drivers_open() { g_drv_new = true; go(Screen::Drivers); g_focus_first = true; }
+static void driver_import_ask() {
+    browse("Choose a driver .zip", downloads(), false, {".zip"}, [](const std::string &p) {
+        std::string name, warn, why, v = gpu_driver_import(p, name, warn, why); g_drv_new = true;
+        if (v.empty()) { message("Not imported", why); return; }
+        if (!warn.empty()) { confirm("Use this driver?", name + " is imported, but not in use.\n\n" + warn, "Use it anyway", [v] { C.set("gpu_driver", v); }); return; }
+        C.set("gpu_driver", v); message("Driver imported", "Games use " + name + " from the next time you play.\n\nIf a game does not start or looks wrong with it, choose another one under Graphics driver."); });
+}
+
 // ---------- Settings › Online play: the Rustendo account ----------
 static void rustendo_settings(float w) {
     section("Online play (Rustendo)");
@@ -1421,10 +1442,8 @@ static void screen_settings() {
     if (toggle_row("Motion controls", "The controller's gyro, and the Thor's own motion sensor, for games that use it", C.on("gyro", true), w)) C.set("gyro", C.on("gyro", true) ? "0" : "1");
     if (toggle_row("Rumble", nullptr, C.on("rumble", true), w)) C.set("rumble", C.on("rumble", true) ? "0" : "1");
     if (toggle_row("Background shader builds", "Smoother start; a few effects may pop in late the first time", C.on("pso_async", true), w)) C.set("pso_async", C.on("pso_async", true) ? "0" : "1");
-    { std::vector<std::pair<std::string, std::string>> o = {{"system", kAndroid ? "The Thor's own" : "ArmadaOS's"}};
-      for (const char *d : {"stable", "newest"}) { std::string ver = trim(read_file(P.share + "/turnip/" + d + "/VERSION")); if (!ver.empty()) o.push_back({d, std::string(d[0] == 's' ? "Stable " : "Newest ") + ver}); }
-      std::string v = C.get("gpu_driver", "system");
-      if (o.size() > 1 && choice_row("Graphics driver", kAndroid ? "The GPU driver games use. Try another if models stretch or the picture flickers: the Thor's own is Qualcomm's, Stable is Turnip from Mesa's newest release, Newest its development version" : "The Turnip GPU driver games use. Try another if models stretch or the picture flickers: Stable is Mesa's newest release, Newest its development version", o, v, w)) C.set("gpu_driver", v); }
+    driver_row(w);
+    if (kDrivers) link_row("Your own drivers", g_drv.empty() ? "Import a GPU driver from a .zip: a Turnip or Qualcomm's" : std::to_string(g_drv.size()) + (g_drv.size() == 1 ? " driver" : " drivers") + " imported. Add or delete one", w, [] { drivers_open(); });
     { std::string v = C.get("display", "0");
       if (choice_row("Screen", "Which display games open on (the Thor's top screen is the first)", {{"0", "First"}, {"1", "Second"}}, v, w)) C.set("display", v); }
     if (!kAndroid && toggle_row("Play in a window", "For Desktop Mode; F11 switches while playing", C.on("windowed", false), w)) C.set("windowed", C.on("windowed", false) ? "0" : "1");
@@ -2556,6 +2575,23 @@ static void storage_run(std::function<std::string()> first = nullptr) {   // fir
         for (size_t k = 1; k < roots.size(); k++) for (auto &b : storage_read(roots[k]).builds) if (std::none_of(i.builds.begin(), i.builds.end(), [&](auto &x) { return x.first == b.first; })) i.builds.push_back(b);
         std::sort(i.builds.begin(), i.builds.end(), [](auto &a, auto &b) { return a.second > b.second; }); { std::lock_guard<std::mutex> l(g_sto_mu); g_sto = i; if (first) g_sto_say = say; } if (first) g_sto_refresh = true; g_sto_state = 2; }).detach();
 }
+static void screen_drivers() {
+    topbar("Graphics drivers"); float w = page_begin("drivers"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    ImGui::PushFont(F_REG, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM));
+    ImGui::TextWrapped("The driver draws every game's picture. You can add your own: the .zip packages made for Android emulators (Turnip or Qualcomm's) work here. The Thor's GPU is an Adreno 740, so pick one for Adreno 7xx. Nothing on the Thor itself is changed.");
+    ImGui::PopStyleColor(); ImGui::PopFont(); ImGui::Dummy(ImVec2(0, px(6)));
+    link_row("Import a driver", "Choose its .zip as you downloaded it", w, [] { driver_import_ask(); }); focus_here();
+    section("In use"); driver_row(w);
+    section("Your drivers"); std::string v = C.get("gpu_driver", "system");
+    if (g_drv.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextUnformatted("None yet."); ImGui::PopStyleColor(); }
+    for (auto d : std::vector<GpuDriver>(g_drv)) { ImGui::PushID(d.value.c_str()); link_row(short_name(d.name, 60).c_str(), (d.value == v ? "In use · " : "") + d.about, w, [d] {
+        confirm("Delete this driver?", d.name + (C.get("gpu_driver", "system") == d.value ? "\n\nIt is in use: games go back to the Thor's own driver." : "\n\nYou can import it again from its .zip."), "Delete", [d] {
+            if (!gpu_driver_delete(d.value)) { message("Not deleted", "The driver's files could not be deleted."); return; }
+            if (C.get("gpu_driver", "system") == d.value) C.set("gpu_driver", "system"); g_drv_new = true; }); }); ImGui::PopID(); }
+    if (g_drv_new) g_drv = gpu_drivers();
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) back(); hints({{"A", "Select"}, {"B", "Back"}});
+}
+
 static void screen_storage() {
     topbar("Storage");
     if (g_sto_state == 0) storage_run();
@@ -3039,6 +3075,7 @@ int main(int argc, char **argv) {
         if (sc && !strncmp(sc, "x-", 2)) { Game &q = LIB.games[0]; g_sel_tid = q.tid; std::string b = q.tid.substr(0, 12); for (int k = 1; k < 9; k++) { GameFile f; char t[20]; snprintf(t, sizeof t, "%016llX", strtoull(q.tid.c_str(), nullptr, 16) + 0x1000 + k); f.title = t; f.path = std::string("/games/x [") + t + "].nsp"; f.version = 0; f.size = 104857600ull * k; q.dlc_files.push_back(f); q.dlcs.push_back(f.path); } q.broken.push_back("/games/Broken pack [" + q.tid.substr(0, 12) + "].nsp"); q.new_dlc = 3; q.pack_dir = "/"; q.build_dir = "/tmp/x/" + q.tid;
             if (!strcmp(sc, "x-dlc")) go(Screen::Dlc); if (!strncmp(sc, "x-mod", 5)) { if (const char *n = getenv("PNL_DEMO_NAME")) q.name = n; if (const char *t = getenv("PNL_DEMO_TID")) g_sel_tid = q.tid = t; mods_open(q); if (const char *i = getenv("PNL_DEMO_MOD")) mods_go(i); if (!strcmp(sc, "x-modfind")) { mods_word_open(false); g_md.typed = "linkle"; } } if (!strcmp(sc, "x-check")) check_open(q, false); if (!strcmp(sc, "x-place")) place_open(q.tid); if (!strcmp(sc, "x-find")) { find_open(); g_find = "a"; } if (!strcmp(sc, "x-show")) go(Screen::Show); if (!strcmp(sc, "x-gshelves")) go(Screen::GameShelves); if (!strcmp(sc, "x-name")) { shelf_new_open(""); g_shelf_new = "rainy days"; } if (!strcmp(sc, "x-game")) go(Screen::Game); if (!strcmp(sc, "x-play")) { if (const char *t = getenv("PNL_DEMO_TID")) { q.tid = t; q.cat = CAT.find(t); if (q.cat) q.name = q.cat->name; refresh_build(q); g_sel_tid = t; } go(Screen::Game); start_play_go(q); } if (!strcmp(sc, "x-launch")) { g_lp_game = q; g_lp_n = -1000; } }
         if (sc && !strcmp(sc, "storage")) go(Screen::Storage);
+        if (sc && !strcmp(sc, "drivers")) drivers_open();
         if (sc && !strcmp(sc, "shots")) { g_sel_tid = LIB.games[0].tid; go(Screen::Shots); }
         if (sc && !strcmp(sc, "shot")) { g_sel_tid = LIB.games[0].tid; g_shots = shots_of(g_sel_tid); go(Screen::Shot); }
         if (sc && !strcmp(sc, "covers")) { C.kv["library_view"] = "covers"; g_cov_tid = LIB.games[std::min<size_t>(3, LIB.games.size() - 1)].tid; }
@@ -3150,6 +3187,7 @@ int main(int argc, char **argv) {
         case Screen::PhotoCut: screen_photo_cut(); break;
         case Screen::Queue: screen_queue(); break;
         case Screen::Storage: screen_storage(); break;
+        case Screen::Drivers: screen_drivers(); break;
         case Screen::Shots: screen_shots(); break;
         case Screen::Shot: screen_shot(); break;
         case Screen::Buttons: screen_buttons(); break;

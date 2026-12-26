@@ -20,6 +20,26 @@ def translator():
                 "x=g['XlateLib']('libdmsh_xlate.so') if 'cherry' in os.getcwd() else None; print(g['check_translator'](x) if x else g['check_translator']())"
             q = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env={**os.environ, 'PATH': os.environ['APPDIR'] + '/usr/lib/dotnet:' + os.environ['PATH'], **({'XLATE': 'libdmsh_xlate.so', 'SPIRV_VAL': 'libSPIRV-Tools-shared.so'} if 'cherry' in r else {}), 'WORK': os.environ['TMPDIR']}); out.append((r[len(T):], q.returncode, (q.stdout + q.stderr)[-500:]))
     return out
+def driver():   # a package made from the app's own Turnip, imported where the launcher looks for the player's
+    import zipfile; d = os.environ['APPDIR'] + '/usr/share/peanuts-native/turnip/stable'; z = os.environ['TMPDIR'] + '/drv.zip'; data = os.environ['XDG_DATA_HOME'] + '/peanuts-native/drivers'
+    with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as q:
+        for f in ('meta.json', 'libvulkan_freedreno.so'): q.write(d + '/' + f, 'My Turnip/' + f)
+    r = subprocess.run([sys.executable, os.environ['APPDIR'] + '/usr/share/peanuts-native/engine/pnl_tool.py', 'driver-import', z, data], capture_output=True, text=True); os.unlink(z)
+    assert r.returncode == 0 and 'id=Turnip-stable-' in r.stdout, r.stdout + r.stderr[-300:]; return r.stdout.split()
+def drivers_load():   # as the engine loads them (vka_driver.c): each in a process of its own; Vulkan's loader must have taken it, which its place in the process' maps shows
+    import glob; r = {}
+    code = """import ctypes, os, sys
+lib, d = os.environ['PNL_LIBDIR'], sys.argv[1]
+a = ctypes.CDLL(lib + '/libnxadreno.so'); f = a.adrenotools_open_libvulkan; f.restype = ctypes.c_void_p; f.argtypes = [ctypes.c_int, ctypes.c_int] + [ctypes.c_char_p] * 5 + [ctypes.c_void_p]
+h = f(2, 1, None, (lib + '/').encode(), (d + '/').encode(), b'libvulkan_freedreno.so', None, None)
+if not h: print('not opened'); sys.exit(1)
+dl = ctypes.CDLL(None); dl.dlsym.restype = ctypes.c_void_p; dl.dlsym.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+v = ctypes.c_uint32(0); n = ctypes.c_uint32(0)
+rc = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p)(dl.dlsym(h, b'vkEnumerateInstanceExtensionProperties'))(None, ctypes.addressof(n), None)
+print('rc', rc, 'extensions', n.value, 'mapped', any(d in l for l in open('/proc/self/maps')))"""
+    for d in sorted(glob.glob(os.environ['APPDIR'] + '/usr/share/peanuts-native/turnip/*') + glob.glob(os.environ['XDG_DATA_HOME'] + '/peanuts-native/drivers/*')):
+        q = subprocess.run([sys.executable, '-c', code, d], capture_output=True, text=True); r[os.path.basename(d)] = (q.returncode, (q.stdout + q.stderr[-300:]).strip())
+    return r
 def hosts():   # unpacked from one stream (android/apk.sh, SetupActivity): each an ELF, marked as a program
     import hashlib; d = os.environ['APPDIR'] + '/usr/lib/cherry/'; r = []
     for f in sorted(os.listdir(d)):
@@ -46,6 +66,8 @@ if __name__ == '__main__':
         try: __import__(p); print('has ', p)
         except ImportError: print('no  ', p)
     try_('switch 2 programs', lambda: hosts())
+    try_('own driver, imported', lambda: driver())
+    try_('drivers load', lambda: drivers_load())
     try_('translator', translator)
     try_('translator, many times', lambda: many(600 if os.uname().release.endswith('azure') else 150))
     junk = os.environ['TMPDIR'] + '/junk.nup'; open(junk, 'wb').write(b'x' * 5000)
