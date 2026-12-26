@@ -60,6 +60,7 @@ public final class GameActivity extends SDLActivity implements SurfaceHolder.Cal
         f.delete();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onCreate(saved); loaded = !mBrokenLibraries; if (!loaded) return;
+        Droid.whole(this);
         mSurface.getHolder().addCallback(this);   // after SDL's own: the engine draws into the same surface
         nativeRotation(getWindowManager().getDefaultDisplay().getRotation());
         startForegroundService(new Intent(this, GameHold.class));
@@ -79,7 +80,8 @@ public final class GameActivity extends SDLActivity implements SurfaceHolder.Cal
     @Override protected void onPause() { if (loaded) nativeLifecycle(0); super.onPause(); }
     @Override protected void onStop() { if (loaded) nativeLifecycle(1); super.onStop(); }
     @Override protected void onStart() { super.onStart(); if (loaded) nativeLifecycle(2); }
-    @Override protected void onResume() { super.onResume(); Droid.front = this; if (loaded) nativeLifecycle(3); }
+    @Override protected void onResume() { super.onResume(); Droid.front = this; Droid.whole(this); if (loaded) nativeLifecycle(3); }
+    @Override public void onWindowFocusChanged(boolean on) { super.onWindowFocusChanged(on); if (on) Droid.whole(this); }
     @Override public void setOrientationBis(int w, int h, boolean resizable, String hint) { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); }
 
     static native void nativeSurface(Surface s);

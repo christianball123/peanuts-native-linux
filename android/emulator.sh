@@ -27,6 +27,6 @@ adb install -g "$T/a.apk" || exit 1; adb shell appops set $P MANAGE_EXTERNAL_STO
 adb shell settings put secure immersive_mode_confirmations confirmed
 [ ! -f "$(dirname "$0")/emulator_run.sh" ] || . "$(dirname "$0")/emulator_run.sh"
 adb shell "cd /data/data/$P/files && ls -la . app/usr app/usr/bin home 2>&1; find home -name '*.log' | head" > "$O/files.txt"
-mkdir -p "$O/logs"; for f in $(adb shell "find /data/data/$P/files/home /data/data/$P/cache -name '*.log' -size -4000k" | tr -d '\r'); do adb pull -q "$f" "$O/logs/$(echo "$f" | tr / _)" >/dev/null 2>&1; done
+mkdir -p "$O/logs"; for f in $(adb shell "find /data/data/$P/files/home /data/data/$P/cache -name '*.log' -size -4000k" | tr -d '\r'); do adb pull "$f" "$O/logs/$(echo "$f" | tr / _)" >/dev/null 2>&1; done
 grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|PeanutsNative|SDL/|avc: denied.*peanutsnative" "$O/logcat.txt" | head -150 | cut -c1-240
 adb shell dumpsys SurfaceFlinger | grep -iE 'GLES:|vulkan' | head -3; [ -n "${ANDROID_SERIAL:-}" ] && docker rm -f droid >/dev/null || adb emu kill >/dev/null 2>&1; exit 0

@@ -16,8 +16,12 @@ def translator():
         if 'vk_android_build.py' in f:
             code = f"import os,sys; os.chdir({r!r}); sys.path.insert(0,'.'); src=''.join(open('vk_android_build.py')).split(\"\\nif __name__ != '__main__'\")[0]; g={{'__name__':'m','__file__':os.path.abspath('vk_android_build.py')}}; exec(compile(src,'v','exec'),g); " + \
                 "x=g['XlateLib']('libdmsh_xlate.so') if 'cherry' in os.getcwd() else None; print(g['check_translator'](x) if x else g['check_translator']())"
-            q = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env={**os.environ, 'XLATE': 'libdmsh_xlate.so' if 'cherry' in r else os.environ['APPDIR'] + '/usr/bin/dotnet', 'WORK': os.environ['TMPDIR']}); out.append((r[len(T):], q.returncode, (q.stdout + q.stderr)[-500:]))
+            q = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env={**os.environ, 'PATH': os.environ['APPDIR'] + '/usr/lib/dotnet:' + os.environ['PATH'], **({'XLATE': 'libdmsh_xlate.so', 'SPIRV_VAL': 'libSPIRV-Tools-shared.so'} if 'cherry' in r else {}), 'WORK': os.environ['TMPDIR']}); out.append((r[len(T):], q.returncode, (q.stdout + q.stderr)[-500:]))
     return out
+def tool(*a):
+    d = os.environ['XDG_DATA_HOME'] + '/peanuts-native/engine'
+    if not os.path.isdir(d): d = os.environ['APPDIR'] + '/usr/share/peanuts-native/engine'
+    q = subprocess.run([sys.executable, d + '/pnl_tool.py', *a], capture_output=True, text=True, timeout=120); return a[0], 'rc', q.returncode, (q.stdout + q.stderr)[-300:]
 if __name__ == '__main__':
     print(sys.version, sys.platform, os.cpu_count(), os.uname().machine)
     for k in ('fork', 'spawn'): try_('Pool ' + k, lambda: pool(k))
@@ -28,3 +32,5 @@ if __name__ == '__main__':
         try: __import__(p); print('has ', p)
         except ImportError: print('no  ', p)
     try_('translator', translator)
+    junk = os.environ['TMPDIR'] + '/junk.nup'; open(junk, 'wb').write(b'x' * 5000)
+    for a in (('companions-list', os.environ['APPDIR'] + '/usr/share/peanuts-native/companions/companions.tsv'), ('probe-nup', junk), ('save-backups', '0100000000010000', os.environ['TMPDIR']), ('no-such-command',)): try_('pnl_tool', lambda: tool(*a))

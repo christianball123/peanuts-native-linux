@@ -75,6 +75,13 @@ public final class Droid {
     // ---------- called by native code ----------
     /** Starts the game process with a run's file (its environment, pack and log: pnl_droid.cpp). "" or why not */
     /** Whether adb allowed a test's settings (setprop debug.peanuts.test 1): any app can send the launcher an intent, none can set this */
+    /** The whole screen: no status or navigation bar, and the window under where they were (they show for a moment on a swipe) */
+    static void whole(Activity a) {
+        android.view.Window w = a.getWindow(); w.setDecorFitsSystemWindows(false); w.getDecorView();   // (makes the view, without which there is no controller)
+        android.view.WindowManager.LayoutParams p = w.getAttributes(); p.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS; w.setAttributes(p);
+        android.view.WindowInsetsController c = w.getInsetsController(); if (c == null) return;
+        c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(android.view.WindowInsets.Type.systemBars());
+    }
     static boolean testing() {
         try (java.io.InputStream i = new ProcessBuilder("/system/bin/getprop", "debug.peanuts.test").start().getInputStream()) { return i.read() == '1'; } catch (IOException e) { return false; }
     }

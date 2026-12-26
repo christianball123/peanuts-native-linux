@@ -77,11 +77,12 @@ public final class SetupActivity extends Activity {
         go = button("Allow access", 0xFF7A5CFF); skip = button("Not now", 0x33FFFFFF); LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(48 * d)); gap.setMargins(Math.round(8 * d), 0, Math.round(8 * d), 0);
         row.addView(go, gap); row.addView(skip, gap); go.setVisibility(View.GONE); skip.setVisibility(View.GONE);
         root.addView(col, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)); setContentView(root);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        Droid.whole(this);
         skip.setOnClickListener(v -> { asked = true; step(); });
         go.setOnClickListener(v -> ask());
     }
-    @Override protected void onResume() { super.onResume(); left = false; step(); }
+    @Override protected void onResume() { super.onResume(); Droid.whole(this); left = false; step(); }
+    @Override public void onWindowFocusChanged(boolean on) { super.onWindowFocusChanged(on); if (on) Droid.whole(this); }
 
     private void step() {
         if (unpacking || left) return;

@@ -16,12 +16,14 @@ public final class LauncherActivity extends SDLActivity {
         String env = getIntent().getStringExtra("env"); if (env != null && Droid.testing())   // (android/emulator_run.sh)
             for (String l : env.split("\n")) { int k = l.indexOf('='); if (k > 0) Droid.set(l.substring(0, k), l.substring(k + 1)); }   // a test run
         super.onCreate(saved); if (mBrokenLibraries) return;
+        Droid.whole(this);
         nativeReady(Droid.class);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         link(getIntent());
     }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); link(i); }
-    @Override protected void onResume() { super.onResume(); Droid.front = this; Droid.gameFront(this); }
+    @Override protected void onResume() { super.onResume(); Droid.front = this; Droid.whole(this); Droid.gameFront(this); }
+    @Override public void onWindowFocusChanged(boolean on) { super.onWindowFocusChanged(on); if (on) Droid.whole(this); }
     static native void nativeReady(Class<?> droid);
     @Override public void setOrientationBis(int w, int h, boolean resizable, String hint) { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); }
     private void link(Intent i) { if (i != null && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) onNativeDropFile(i.getData().toString()); }
