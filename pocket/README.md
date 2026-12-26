@@ -7,7 +7,7 @@ the bottom one. An unofficial version of [Pocket Native](https://github.com/whov
 - the 3DS's bottom screen, with touch, in a window on the Thor's second screen (in Game Mode through `armada-run-bottom`)
 - the gamepad and its motion sensors through SDL, so Steam Input works
 - **Add to Steam** on each game's page
-- **Import from Azahar**: the saves, extra data and Miis of all your games at once
+- **Import from Azahar**: saves, updates, DLC, mods, texture packs, cheats, Miis and keys of all your games at once, and the games installed there
 - one AppImage
 
 ## Using it
@@ -25,8 +25,10 @@ the bottom one. An unofficial version of [Pocket Native](https://github.com/whov
 | Keyboard | arrows, Z X A S (B A Y X), Q W (L R), 1 2 (ZL ZR), I J K L (circle pad), Enter, Backspace, Esc (menu) |
 
 **From Azahar:** once your games are added, Settings > Storage > *Import from Azahar* finds Azahar's folder (Citra's, Lime3DS's and RetroArch's too; or
-pick it) and copies its saves, extra data and Miis for them. Azahar's files are only read. A save it replaces is kept in the game's folder in `saves` as
-`savedata-…-before-import`. Pressed again, it brings only what changed in Azahar since. The two don't stay in step by themselves, and nothing goes back to Azahar.
+pick it) and copies, for the games here, its saves, extra data, updates, DLC, mods, texture packs and cheats, and its Miis, console keys (`aes_keys.txt`)
+and your 3DS name. A game with a new update is built again. Games installed in Azahar are listed in **Add games** and bring all of that along when added.
+Azahar's files are only read, never moved. A save it replaces is kept in the game's folder in `saves` as `savedata-…-before-import`; a mod or texture
+pack you put in here yourself stays. Not brought over: save states, Azahar's settings and buttons, and updates or DLC it keeps compressed. Pressed again, it brings only what changed in Azahar since. The two don't stay in step by themselves, and nothing goes back to Azahar.
 
 Saves are in `~/Pocket Armada/saves`. To update, replace the AppImage; games stay. `POCKET_ARMADA_BOTTOM=0` keeps both screens on the top one and
 `POCKET_ARMADA_HOME=<folder>` moves everything elsewhere, both as environment variables (Steam launch options: `POCKET_ARMADA_BOTTOM=0 %command%`).

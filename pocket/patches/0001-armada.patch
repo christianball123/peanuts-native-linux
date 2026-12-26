@@ -1,3 +1,15 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 4ab2728..c0a2e4b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2516,6 +2516,7 @@ dependencies = [
+  "toml",
+  "zakuro-common",
+  "zakuro-core",
++ "zakuro-fs",
+  "zakuro-gpu",
+ ]
+ 
 diff --git a/engine/gpu/src/bottom.rs b/engine/gpu/src/bottom.rs
 new file mode 100644
 index 0000000..b1e377e
@@ -1441,22 +1453,39 @@ index 0000000..2ca16a7
 +        .as_ref()
 +        .map_err(Clone::clone)
 +}
+diff --git a/frontend/Cargo.toml b/frontend/Cargo.toml
+index 8b7f953..4a68070 100644
+--- a/frontend/Cargo.toml
++++ b/frontend/Cargo.toml
+@@ -8,6 +8,7 @@ license.workspace = true
+ [dependencies]
+ zakuro-common.workspace = true
+ zakuro-core.workspace = true
++zakuro-fs.workspace = true
+ log.workspace = true
+ env_logger = "0.11"
+ libc = "0.2"
 diff --git a/frontend/src/azahar.rs b/frontend/src/azahar.rs
 new file mode 100644
-index 0000000..f934be2
+index 0000000..0da05ea
 --- /dev/null
 +++ b/frontend/src/azahar.rs
-@@ -0,0 +1,477 @@
-+//! what Azahar, and Citra before it, keep of the games here: their saves,
-+//! extra data and Miis, found and copied in for every game at once. Nothing
-+//! of theirs is written to.
+@@ -0,0 +1,683 @@
++//! what Azahar, and Citra before it, keep: saves, extra data, updates, DLC,
++//! mods, texture packs and cheats of the games here, the Miis, the player's
++//! name and the console's keys, found and copied in for every game at once,
++//! and the games installed there to add. Nothing of theirs is written to.
 +
 +use std::path::{Path, PathBuf};
 +use std::time::SystemTime;
 +
 +use zakuro_core::folders::{self, Folders};
 +
-+use crate::installed::{self, place};
++use crate::installed::{self, place, Found};
++
++pub mod titles;
++
++use titles::Put;
 +
 +/// the play coins' and the Miis' extra data, shared by all games.
 +const SHARED: &str = "00000000F000000B";
@@ -1519,6 +1548,27 @@ index 0000000..f934be2
 +        games.iter().filter_map(|game| under(game, &["data", "00000001"])).flat_map(times).max()
 +    }
 +
++    /// the folders with its cheats, mods, packs and keys: the one the card is
++    /// in, and its usual one where its settings put the card elsewhere.
++    fn users(&self, home: &Path) -> Vec<PathBuf> {
++        let mut users: Vec<PathBuf> = self.card.ancestors().nth(4).map(Path::to_owned).into_iter().collect();
++        let (places, settings) = usual(home);
++        // each app's settings are listed as its place is, then those kept in the place
++        for (at, folder) in settings.iter().enumerate() {
++            let place = &places[at % places.len()];
++            let moved = std::fs::read_to_string(folder.join("qt-config.ini")).ok().and_then(|settings| Azahar::at(&moved_card(&settings)?));
++            if !users.contains(place) && place.is_dir() && moved.is_some_and(|moved| moved.card == self.card) {
++                users.push(place.clone());
++            }
++        }
++        users
++    }
++
++    /// the games installed in it that aren't built here.
++    pub fn games(&self, folders: &Folders) -> Vec<Found> {
++        titles::games(folders, &self.card)
++    }
++
 +    /// the console's Mii parts, where its system files were put in.
 +    fn mii_parts(&self) -> Option<Vec<u8>> {
 +        let content = under(self.nand.as_ref()?, &["00000000000000000000000000000000", "title", "0004009b", "00010202", "content"])?;
@@ -1532,12 +1582,19 @@ index 0000000..f934be2
 +    find_in(&PathBuf::from(std::env::var_os("HOME")?), Path::new("/run/media"))
 +}
 +
-+fn find_in(home: &Path, media: &Path) -> Option<PathBuf> {
++/// where Azahar and those before it keep their files, and as many folders
++/// their settings can be in twice over.
++fn usual(home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
 +    const NAMES: [&str; 5] = ["azahar-emu", "azahar", "azahar-plus", "lime3ds-emu", "citra-emu"];
 +    let apps = [("org.azahar_emu.Azahar", "azahar-emu"), ("io.github.lime3ds.Lime3DS", "lime3ds-emu"), ("org.citra_emu.citra", "citra-emu")].map(|(app, name)| (home.join(".var/app").join(app), name));
-+    let mut places: Vec<PathBuf> = NAMES.iter().map(|name| home.join(".local/share").join(name)).chain(apps.iter().map(|(app, name)| app.join("data").join(name))).collect();
-+    // its own settings can put the card elsewhere
++    let places: Vec<PathBuf> = NAMES.iter().map(|name| home.join(".local/share").join(name)).chain(apps.iter().map(|(app, name)| app.join("data").join(name))).collect();
 +    let settings: Vec<PathBuf> = NAMES.iter().map(|name| home.join(".config").join(name)).chain(apps.iter().map(|(app, name)| app.join("config").join(name))).chain(places.iter().map(|place| place.join("config"))).collect();
++    (places, settings)
++}
++
++fn find_in(home: &Path, media: &Path) -> Option<PathBuf> {
++    let (mut places, settings) = usual(home);
++    // its own settings can put the card elsewhere
 +    places.extend(settings.iter().filter_map(|folder| moved_card(&std::fs::read_to_string(folder.join("qt-config.ini")).ok()?)));
 +    // RetroArch's core and EmuDeck keep it some folders down, an AppImage's
 +    // own folder is beside it
@@ -1698,6 +1755,41 @@ index 0000000..f934be2
 +        Ok(came)
 +    }
 +
++    /// a mod or texture pack in its folder here. Another there, or one changed
++    /// here since, stays.
++    fn load(&self, name: &str, from: &Path, target: &Path) -> Result<Came, String> {
++        let text = |error: std::io::Error| error.to_string();
++        let files = installed::files(from).map_err(text)?;
++        if files.is_empty() {
++            return Ok(Came::Nothing);
++        }
++        // packs are big, their files' names, sizes and times tell them apart
++        let mut listed: Vec<String> = files.iter().map(|file| {
++            let meta = std::fs::metadata(from.join(file)).ok();
++            let time = meta.as_ref().and_then(|meta| meta.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |time| time.as_secs());
++            format!("{} {} {time}", file.display(), meta.map_or(0, |meta| meta.len()))
++        }).collect();
++        listed.sort();
++        let print = format!("{:016x}", zakuro_core::mods::hash(listed.join("\n").as_bytes()));
++        let noted = self.folders.saves(self.id).join(BROUGHT);
++        let notes = std::fs::read_to_string(&noted).unwrap_or_default();
++        let before = notes.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
++        if before == Some(&print) || before.is_none() && target.exists() {
++            return Ok(Came::Already);
++        }
++        let off = target.join("off").is_file();
++        if !place(from, &files, target, None, self.say)? {
++            return Ok(Came::Stopped);
++        }
++        if off {
++            std::fs::write(target.join("off"), b"").map_err(text)?;
++        }
++        let notes: String = notes.lines().filter(|line| line.rsplit_once(' ').is_none_or(|(of, _)| of != name)).map(|line| format!("{line}\n")).collect();
++        std::fs::create_dir_all(self.folders.saves(self.id)).map_err(text)?;
++        std::fs::write(&noted, format!("{notes}{name} {print}\n")).map_err(text)?;
++        Ok(Came::New)
++    }
++
 +    /// the Miis made on the console, into the shared extra data the engine
 +    /// makes on its own otherwise.
 +    fn miis(&self, from: &Path) -> std::io::Result<bool> {
@@ -1726,26 +1818,91 @@ index 0000000..f934be2
 +    }
 +}
 +
-+/// the Mii parts for every game here and those built later.
-+fn put_mii_parts(folders: &Folders, parts: &[u8]) -> std::io::Result<()> {
++/// the Mii parts for every game here and those built later, whether any had
++/// others.
++fn put_mii_parts(folders: &Folders, parts: &[u8]) -> std::io::Result<bool> {
++    let mut new = false;
 +    let work = folders.root().join(folders::WORK);
 +    std::fs::create_dir_all(&work)?;
 +    std::fs::write(work.join("mii_parts.dat"), parts)?;
 +    for sysdata in [folders.games(), folders.download_play()].iter().flat_map(|games| folders_in(games)).map(|game| game.join("sysdata")).filter(|dir| dir.is_dir()) {
-+        std::fs::write(sysdata.join("CFL_Res.dat"), parts)?;
++        if !std::fs::read(sysdata.join("CFL_Res.dat")).is_ok_and(|here| here == parts) {
++            std::fs::write(sysdata.join("CFL_Res.dat"), parts)?;
++            new = true;
++        }
 +        let _ = std::fs::remove_file(sysdata.join("CFL_Res.placeholder.dat"));
 +    }
-+    Ok(())
++    Ok(new)
 +}
 +
-+/// everything there is in the folder for the games here, and what the app says
-+/// of it. A game that fails leaves the others to go on.
-+pub fn import(folders: &Folders, from: &Path, say: &dyn Fn(String) -> bool) -> Result<String, String> {
++/// what an import brought, for the player and the app.
++#[derive(Default)]
++struct Brought {
++    saves: usize,
++    already: usize,
++    updates: usize,
++    dlc: usize,
++    mods: usize,
++    textures: usize,
++    cheats: usize,
++    miis: bool,
++    keys: bool,
++    failed: usize,
++    /// why updates or DLC stayed out.
++    refused: Option<&'static str>,
++    /// games to build again, for the update or DLC to go in.
++    builds: Vec<String>,
++}
++
++impl Brought {
++    fn said(&self) -> String {
++        let many = |count: usize, one: &str, more: &str| (count > 0).then(|| format!("{count} {}", if count == 1 { one } else { more }));
++        let kinds = [
++            many(self.saves, "save", "saves"),
++            many(self.updates, "update", "updates"),
++            many(self.dlc, "DLC", "DLC"),
++            many(self.mods, "mod", "mods"),
++            many(self.textures, "texture pack", "texture packs"),
++            many(self.cheats, "cheat", "cheats"),
++            self.miis.then(|| "Miis".to_owned()),
++            self.keys.then(|| "keys".to_owned()),
++        ];
++        kinds.into_iter().flatten().collect::<Vec<_>>().join(", ")
++    }
++}
++
++/// everything there is in the folder for the games here, or for the one named,
++/// and what the app says of it. A game that fails leaves the others to go on.
++/// Lines to say with `== build` name the games to build again, one with
++/// `== name` the player's.
++pub fn import(folders: &Folders, id: &str, from: &Path, say: &dyn Fn(String) -> bool) -> Result<String, String> {
++    import_in(&std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(), folders, id, from, say)
++}
++
++fn import_in(home: &Path, folders: &Folders, only: &str, from: &Path, say: &dyn Fn(String) -> bool) -> Result<String, String> {
 +    let azahar = Azahar::at(from).ok_or("No Azahar files in that folder")?;
++    let users = azahar.users(home);
++    let nand = azahar.nand.clone().or_else(|| users.iter().map(|user| user.join("nand")).find(|nand| nand.is_dir()));
++    let azahar = Azahar { nand, ..azahar };
++    let in_users = |names: &[&str]| users.iter().find_map(|user| under(user, names));
 +    let games = installed::list(folders, "");
-+    let games: Vec<_> = games.iter().filter(|game| game.id.len() == 16).collect();
++    let games: Vec<_> = games.iter().filter(|game| game.id.len() == 16 && (only.is_empty() || game.id == only)).collect();
++    let mut brought = Brought::default();
++    // first, what comes after can need them
++    let keys = folders.root().join("aes_keys.txt");
++    if let Some(theirs) = in_users(&["sysdata", "aes_keys.txt"]).filter(|_| !keys.exists()) {
++        match std::fs::copy(&theirs, &keys) {
++            Ok(_) => brought.keys = true,
++            Err(error) => {
++                log::error!("the keys did not come over, {error}");
++                brought.failed += 1;
++            }
++        }
++    }
++    if let Some(name) = azahar.nand.as_deref().and_then(titles::console_name) {
++        say(format!("== name {name}"));
++    }
 +    let shared = azahar.nand.as_ref().and_then(|nand| under(nand, &["data", "00000000000000000000000000000000", "extdata", "00048000", "F000000B", "user"]));
-+    let (mut came, mut already, mut failed, mut miis) = (0, 0, 0, false);
 +    for game in &games {
 +        let bringing = Bringing { folders, id: &game.id, say };
 +        let mut parts: Vec<(String, PathBuf, Option<PathBuf>)> = Vec::new();
@@ -1758,49 +1915,87 @@ index 0000000..f934be2
 +                parts.push((format!("extdata/{id:016X}"), user, Some(extra.join("metadata"))));
 +            }
 +        }
++        // none of the next ones would fit either where one did not
++        let failed = |what: &str, error: String, brought: &mut Brought| {
++            log::error!("{what} of {} did not come over from Azahar, {error}", game.id);
++            brought.failed += 1;
++            if error.starts_with("Needs ") { Err(error) } else { Ok(()) }
++        };
 +        let mut results = Vec::new();
 +        for (name, from, metadata) in parts {
 +            match bringing.bring(&name, &from, metadata) {
 +                Ok(Came::Stopped) => return Ok("Stopped".to_owned()),
 +                Ok(result) => results.push(result),
-+                Err(error) => {
-+                    log::error!("{name} of {} did not come over from Azahar, {error}", game.id);
-+                    // the next ones would not fit either
-+                    if error.starts_with("Needs ") {
-+                        return Err(error);
-+                    }
-+                    failed += 1;
-+                }
++                Err(error) => failed(&name, error, &mut brought)?,
 +            }
 +        }
-+        came += results.contains(&Came::New) as usize;
-+        already += (!results.contains(&Came::New) && results.contains(&Came::Already)) as usize;
++        brought.saves += results.contains(&Came::New) as usize;
++        brought.already += (!results.contains(&Came::New) && results.contains(&Came::Already)) as usize;
 +        if let Some(shared) = &shared {
-+            miis |= bringing.miis(shared).unwrap_or_else(|error| {
++            brought.miis |= bringing.miis(shared).unwrap_or_else(|error| {
 +                log::error!("the Miis did not come over for {}, {error}", game.id);
 +                false
 +            });
 +        }
++        if let Some(file) = in_users(&["cheats", &format!("{}.txt", game.id)]) {
++            match crate::cheats::bring(folders, &game.id, &file) {
++                Ok(added) => brought.cheats += added,
++                Err(error) => failed("the cheats", error.to_string(), &mut brought)?,
++            }
++        }
++        let program = u64::from_str_radix(&game.id, 16).unwrap_or_default();
++        let a_mod = in_users(&["load", "mods", &game.id]).filter(|from| zakuro_core::mods::root(from, program).is_some());
++        let pack = in_users(&["load", "textures", &game.id]);
++        for (name, from, target) in [("mod", a_mod, folders.mods(&game.id).join("Azahar")), ("textures", pack, folders.textures(&game.id))] {
++            let Some(from) = from.filter(|from| from.is_dir()) else { continue };
++            match bringing.load(name, &from, &target) {
++                Ok(Came::Stopped) => return Ok("Stopped".to_owned()),
++                Ok(Came::New) if name == "mod" => brought.mods += 1,
++                Ok(Came::New) => brought.textures += 1,
++                Ok(_) => {}
++                Err(error) => failed(name, error, &mut brought)?,
++            }
++        }
++        // a Download Play child is built with its game
++        if game.plays() {
++            for high in [titles::UPDATES, titles::DLC] {
++                match titles::put(folders, &azahar.card, high, &game.id, say) {
++                    Ok(Put::Stopped) => return Ok("Stopped".to_owned()),
++                    Ok(Put::Waits) if high == titles::UPDATES => brought.updates += 1,
++                    Ok(Put::Waits) => brought.dlc += 1,
++                    Ok(Put::Refused(why)) => brought.refused = Some(why),
++                    Ok(Put::Nothing) => {}
++                    Err(error) => failed("an update or DLC", error, &mut brought)?,
++                }
++            }
++            if titles::waits(folders, &game.id) {
++                brought.builds.push(game.id.clone());
++            }
++        }
 +    }
 +    if let Some(parts) = azahar.mii_parts() {
 +        match put_mii_parts(folders, &parts) {
-+            Ok(()) => miis = true,
++            Ok(new) => brought.miis |= new,
 +            Err(error) => log::error!("the Mii parts did not come over, {error}"),
 +        }
 +    }
-+    let count = |games: usize| format!("{games} game{}", if games == 1 { "" } else { "s" });
-+    let mut said = match (came, already) {
-+        (0, 0) if games.is_empty() => "Add your games first".to_owned(),
-+        (0, 0) => "No saves for the games here".to_owned(),
-+        (0, _) => "Nothing new since last time".to_owned(),
-+        _ => format!("Saves for {} imported", count(came)),
++    let said = brought.said();
++    let mut said = match said.is_empty() {
++        _ if games.is_empty() => match azahar.games(folders).len() {
++            0 => "Add your games first".to_owned(),
++            count => format!("Its {count} game{} can be added in Add games", if count == 1 { "" } else { "s" }),
++        },
++        false => format!("Imported {said}"),
++        true if brought.already > 0 => "Nothing new since last time".to_owned(),
++        true => "Nothing for the games here".to_owned(),
 +    };
-+    if failed > 0 {
-+        said = format!("{said}, {failed} failed, see log.txt");
-+    } else if miis && came > 0 {
-+        said += ", Miis too";
++    if brought.failed > 0 {
++        said = format!("{} failed, see log.txt. {said}", brought.failed);
++    } else if let Some(why) = brought.refused {
++        said = format!("An update or DLC is {why}. {said}");
 +    }
 +    log::info!("from Azahar in {}: {said}", from.display());
++    brought.builds.iter().for_each(|id| _ = say(format!("== build {id}")));
 +    Ok(said)
 +}
 +
@@ -1839,11 +2034,11 @@ index 0000000..f934be2
 +    fn a_game_s_save_extra_data_and_miis_come_over_once() {
 +        let (dir, folders) = card("azahar");
 +        let theirs = azahar(&dir.join("azahar-emu"));
-+        let import = || import(&folders, &dir.join("azahar-emu"), &|_| true);
++        let import = || import_in(&dir.join("home"), &folders, "", &dir.join("azahar-emu"), &|_| true);
 +        let user = folders.saves(ONE).join("user");
 +        let main = user.join("savedata").join(ONE).join("main");
 +        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
-+        assert_eq!(import().unwrap(), "Saves for 1 game imported, Miis too");
++        assert_eq!(import().unwrap(), "Imported 1 save, Miis");
 +        // with no start of the game before, its size and all
 +        assert_eq!((read(&main), std::fs::read(user.join("savedata").join(format!("{ONE}.format"))).unwrap()), ("azahar's".into(), vec![7; 16]));
 +        assert_eq!(read(&user.join("extdata/000000000000AA01/list")), "extra");
@@ -1856,9 +2051,44 @@ index 0000000..f934be2
 +        assert_eq!(read(&main), "played here");
 +        // and one played on there comes, the one here kept
 +        std::fs::write(theirs.join("00000001/main"), "played there").unwrap();
-+        assert_eq!(import().unwrap(), "Saves for 1 game imported");
++        assert_eq!(import().unwrap(), "Imported 1 save");
 +        assert_eq!((read(&main), read(&folders.saves(ONE).join(format!("savedata-{ONE}-before-import/main")))), ("played there".into(), "played here".into()));
 +        assert_eq!(read(&theirs.join("00000001/main")), "played there");
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
++    #[test]
++    fn all_there_is_for_a_game_comes_over() {
++        let (dir, folders) = card("azahar-all");
++        // the card moved, the rest in the usual folder
++        let (home, moved) = (dir.join("home"), dir.join("moved"));
++        azahar(&moved);
++        let user = home.join(".local/share/azahar-emu");
++        write(home.join(".config/azahar-emu/qt-config.ini"), format!("use_custom_storage=true\nsdmc_directory={}/sdmc/\n", moved.display()));
++        write(user.join("sysdata/aes_keys.txt"), "slot0x2CKeyX=1");
++        write(user.join(format!("cheats/{ONE}.txt")), "[Max money]\n*citra_enabled\n08123456 0098967F\n");
++        write(user.join(format!("load/mods/{ONE}/romfs/file")), "modded");
++        write(user.join(format!("load/mods/{TWO}/readme.txt")), "no mod");
++        write(user.join(format!("load/textures/{ONE}/tex1_8x8_1_0.png")), "pack");
++        write(user.join(format!("load/textures/{TWO}/tex1_8x8_1_0.png")), "theirs");
++        write(folders.textures(TWO).join("own.png"), "own");
++        titles::tests::install(&moved.join("sdmc/Nintendo 3DS").join(NONE).join(NONE), titles::UPDATES, ONE, 3, &[(0x400, true)]);
++        let lines = std::cell::RefCell::new(Vec::new());
++        let import = |id: &str| import_in(&home, &folders, id, &moved, &|line| { lines.borrow_mut().push(line); true });
++        assert_eq!(import(TWO).unwrap(), "Imported Miis, keys");
++        assert_eq!(import("").unwrap(), "Imported 1 save, 1 update, 1 mod, 1 texture pack, 1 cheat, Miis");
++        assert_eq!(lines.borrow().iter().filter(|line| line.starts_with("== ")).collect::<Vec<_>>(), [&format!("== build {ONE}")]);
++        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
++        let mods = folders.mods(ONE).join("Azahar");
++        assert_eq!((read(folders.root().join("aes_keys.txt")), read(mods.join("romfs/file"))), ("slot0x2CKeyX=1".into(), "modded".into()));
++        assert!(read(folders.cheats(ONE)).contains("*citra_enabled") && !folders.mods(TWO).join("Azahar").exists());
++        assert!(folders.textures(ONE).join("tex1_8x8_1_0.png").is_file());
++        assert_eq!(installed::files(&folders.textures(TWO)).unwrap(), [PathBuf::from("own.png")]);
++        // a newer mod comes, off as the one here is
++        write(mods.join("off"), "");
++        write(user.join(format!("load/mods/{ONE}/romfs/file")), "modded more");
++        assert_eq!(import("").unwrap(), "Imported 1 update, 1 mod");
++        assert!(mods.join("off").is_file() && read(mods.join("romfs/file")) == "modded more");
 +        std::fs::remove_dir_all(dir).unwrap();
 +    }
 +
@@ -1924,6 +2154,426 @@ index 0000000..f934be2
 +        assert_eq!((mii_parts(&[]), mii_parts(&[0x28; 64]), mii_parts(&title[..0x1500])), (None, None, None));
 +    }
 +}
+diff --git a/frontend/src/azahar/titles.rs b/frontend/src/azahar/titles.rs
+new file mode 100644
+index 0000000..fe86c37
+--- /dev/null
++++ b/frontend/src/azahar/titles.rs
+@@ -0,0 +1,390 @@
++//! what is installed in Azahar: games, their updates and DLC. A game is
++//! added from its own file there. An update or DLC, kept there in a file for
++//! each part, is made one .cia again, for the recompiler to put in.
++
++use std::io::{Read, Seek, SeekFrom, Write};
++use std::path::{Path, PathBuf};
++
++use zakuro_core::folders::Folders;
++use zakuro_fs::cia::Cia;
++use zakuro_fs::extras::title_of;
++
++use super::{child, folders_in, under};
++use crate::installed::{self, Found};
++
++/// where updates and DLC wait for the recompiler, which knows it by the same
++/// name (recompiler/src/update.rs).
++const WAITING: &str = "azahar";
++const HEADER: usize = 0x2020;
++
++pub const GAMES: &str = "00040000";
++pub const UPDATES: &str = "0004000e";
++pub const DLC: &str = "0004008c";
++
++/// one content of an installed title, by its number and size in the title's
++/// list, and its file where there is one.
++struct Content {
++    index: u16,
++    size: u64,
++    file: Option<PathBuf>,
++}
++
++/// an installed title: its list of contents as it is, and what that says.
++pub struct Title {
++    tmd: Vec<u8>,
++    pub version: u16,
++    contents: Vec<Content>,
++}
++
++fn number(bytes: &[u8], at: usize, size: usize) -> Option<u64> {
++    Some(bytes.get(at..at.checked_add(size)?)?.iter().fold(0, |value, &byte| value << 8 | byte as u64))
++}
++
++impl Title {
++    /// the title with this number, of the newest list there is with its first
++    /// content there.
++    pub fn at(card: &Path, high: &str, id: &str) -> Option<Title> {
++        let content = under(card, &["title", high, id.get(8..)?, "content"])?;
++        let mut lists: Vec<PathBuf> = std::fs::read_dir(&content).ok()?.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("tmd"))).collect();
++        lists.sort();
++        let wanted = u64::from_str_radix(&format!("{high}{}", &id[8..]), 16).ok()?;
++        lists.iter().rev().filter_map(|list| Title::read(&content, &std::fs::read(list).ok()?, wanted)).find(|title| title.contents.iter().any(|content| content.file.is_some()))
++    }
++
++    fn read(folder: &Path, tmd: &[u8], wanted: u64) -> Option<Title> {
++        let body = match number(tmd, 0, 4)? {
++            0x10000 | 0x10003 => 0x240,
++            0x10001 | 0x10004 => 0x140,
++            0x10002 | 0x10005 => 0x80,
++            _ => return None,
++        };
++        if number(tmd, body + 0x4C, 8)? != wanted {
++            return None;
++        }
++        let count = number(tmd, body + 0x9E, 2)? as usize;
++        let contents = (0..count).map(|i| {
++            let record = body + 0x9C4 + i * 0x30;
++            let (id, size) = (number(tmd, record, 4)?, number(tmd, record + 8, 8)?);
++            let name = format!("{id:08x}.app");
++            // a DLC's are one folder down
++            let file = child(folder, &name).or_else(|| child(&child(folder, "00000000")?, &name)).filter(|file| file.is_file());
++            Some(Content { index: number(tmd, record + 4, 2)? as u16, size, file })
++        });
++        let contents = contents.collect::<Option<Vec<Content>>>()?;
++        Some(Title { tmd: tmd.get(..body + 0x9C4 + count * 0x30)?.to_vec(), version: number(tmd, body + 0x9C, 2)? as u16, contents })
++    }
++
++    /// how many of its contents are there.
++    pub fn there(&self) -> usize {
++        self.contents.iter().filter(|content| content.file.is_some()).count()
++    }
++
++    /// the file of the game itself.
++    pub fn game(&self) -> Option<&Path> {
++        self.contents.iter().find(|content| content.index == 0)?.file.as_deref()
++    }
++
++    fn size(&self) -> u64 {
++        self.contents.iter().filter(|content| content.file.is_some()).map(|content| content.size.next_multiple_of(64)).sum()
++    }
++
++    /// what keeps it from being put in, in words for the player.
++    fn refused(&self, whole: bool, keys: bool) -> Option<&'static str> {
++        if whole && self.there() < self.contents.len() {
++            return Some("not all there");
++        }
++        for content in &self.contents {
++            let Some(file) = &content.file else { continue };
++            let mut head = [0; 0x200];
++            if std::fs::File::open(file).and_then(|mut file| file.read_exact(&mut head)).is_err() {
++                return Some("damaged");
++            }
++            if head.starts_with(b"Z3DS") {
++                return Some("compressed");
++            }
++            if std::fs::metadata(file).map_or(0, |meta| meta.len()) != content.size || &head[0x100..0x104] != b"NCCH" {
++                return Some("damaged");
++            }
++            if head[0x18F] & 4 == 0 && !keys {
++                return Some("encrypted");
++            }
++        }
++        None
++    }
++
++    /// writes it as a .cia. No ticket goes with it, its contents are not
++    /// encrypted with a title's key once installed. false when say stopped it.
++    fn pack(&self, to: &Path, say: &dyn Fn(String) -> bool) -> std::io::Result<bool> {
++        let mut out = std::io::BufWriter::new(std::fs::File::create(to)?);
++        let mut header = vec![0u8; HEADER];
++        header[..4].copy_from_slice(&(HEADER as u32).to_le_bytes());
++        header[0x10..0x14].copy_from_slice(&(self.tmd.len() as u32).to_le_bytes());
++        header[0x18..0x20].copy_from_slice(&self.size().to_le_bytes());
++        for content in self.contents.iter().filter(|content| content.file.is_some()) {
++            header[0x20 + content.index as usize / 8] |= 0x80 >> (content.index % 8);
++        }
++        let fill = |out: &mut std::io::BufWriter<std::fs::File>| -> std::io::Result<()> {
++            let at = out.stream_position()?;
++            out.write_all(&[0; 64][..(at.next_multiple_of(64) - at) as usize])
++        };
++        out.write_all(&header)?;
++        fill(&mut out)?;
++        out.write_all(&self.tmd)?;
++        fill(&mut out)?;
++        let megabytes = self.size().div_ceil(1 << 20).max(1);
++        let (mut done, mut piece) = (0u64, vec![0u8; 4 << 20]);
++        for content in &self.contents {
++            let Some(file) = &content.file else { continue };
++            let mut file = std::fs::File::open(file)?.take(content.size);
++            loop {
++                let read = file.read(&mut piece)?;
++                if read == 0 {
++                    break;
++                }
++                out.write_all(&piece[..read])?;
++                done += read as u64;
++                if !say(format!("copied {} of {megabytes}", (done >> 20).min(megabytes))) {
++                    return Ok(false);
++                }
++            }
++            fill(&mut out)?;
++        }
++        out.flush()?;
++        out.get_ref().sync_all()?;
++        Ok(true)
++    }
++}
++
++/// what came of a game's update or DLC.
++#[derive(Debug, PartialEq)]
++pub enum Put {
++    Waits,
++    /// there is none, or the one here is as good.
++    Nothing,
++    Refused(&'static str),
++    Stopped,
++}
++
++/// the update or DLC of a game here put where the recompiler takes it, if it
++/// is newer than the one the game has.
++pub fn put(folders: &Folders, card: &Path, high: &str, id: &str, say: &dyn Fn(String) -> bool) -> Result<Put, String> {
++    let update = high == UPDATES;
++    let Some(title) = Title::at(card, high, id) else { return Ok(Put::Nothing) };
++    let here = folders.rom(id).with_extension(if update { "update.3ds" } else { "dlc.cia" });
++    if let Some((_, version)) = title_of(&here) {
++        // DLC is bought in parts under one version
++        let more = !update && version == title.version && parts_in(&here) < title.there();
++        if version >= title.version && !more {
++            return Ok(Put::Nothing);
++        }
++    }
++    let keys = folders.root().join("aes_keys.txt").is_file();
++    if let Some(why) = title.refused(update, keys) {
++        log::warn!("the {} v{} of {id} in Azahar is {why}, left out", if update { "update" } else { "DLC" }, title.version);
++        return Ok(Put::Refused(why));
++    }
++    let waiting = folders.root().join(WAITING);
++    let text = |error: std::io::Error| error.to_string();
++    std::fs::create_dir_all(&waiting).map_err(text)?;
++    // once here, and once more as the recompiler opens it
++    let needs = title.size() * 2 + (64 << 20);
++    if installed::free(&waiting).is_some_and(|free| free < needs) {
++        return Err(format!("Needs {} free", installed::size_text(needs)));
++    }
++    let to = waiting.join(format!("{id}.{}.cia", if update { "update" } else { "dlc" }));
++    let part = to.with_extension("part");
++    let packed = title.pack(&part, say);
++    if !matches!(packed, Ok(true)) {
++        let _ = std::fs::remove_file(&part);
++    }
++    if !packed.map_err(text)? {
++        return Ok(Put::Stopped);
++    }
++    std::fs::rename(part, to).map_err(text)?;
++    Ok(Put::Waits)
++}
++
++/// how many of its contents a DLC's .cia holds.
++fn parts_in(cia: &Path) -> usize {
++    let mut head = Vec::new();
++    let read = std::fs::File::open(cia).and_then(|file| file.take(1 << 20).read_to_end(&mut head));
++    read.ok().and_then(|_| Cia::contents(&head).ok()).map_or(0, |contents| contents.iter().filter(|content| content.offset.is_some()).count())
++}
++
++/// the games installed there that aren't built here, each by its own file.
++pub fn games(folders: &Folders, card: &Path) -> Vec<Found> {
++    let mut found = Vec::new();
++    for folder in under(card, &["title", GAMES]).iter().flat_map(|games| folders_in(games)) {
++        let low = folder.file_name().unwrap_or_default().to_string_lossy().to_uppercase();
++        let id = format!("{GAMES}{low}");
++        if id.len() != 16 || folders.game(&id).join("title.so").is_file() && folders.rom(&id).is_file() {
++            continue;
++        }
++        // a file cut short is not one to read a name from
++        let whole = Title::at(card, GAMES, &id).filter(|title| title.refused(false, true).is_none_or(|why| why == "compressed"));
++        let Some(path) = whole.and_then(|title| Some(title.game()?.to_owned())) else { continue };
++        let (name, icon) = zakuro_core::loader::name_and_icon(&path).unwrap_or_default();
++        let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
++        found.push(Found { name: name.unwrap_or_else(|| format!("{id} in Azahar")), icon, id: Some(id), size, path });
++    }
++    found
++}
++
++/// whether a game's file is one of Azahar's own, which is never moved.
++pub fn is_theirs(rom: &Path) -> bool {
++    rom.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("app"))
++}
++
++/// a game's name on the console, from its settings.
++pub fn console_name(nand: &Path) -> Option<String> {
++    let file = under(nand, &["data", "00000000000000000000000000000000", "sysdata", "00010017", "00000000", "config"])?;
++    let mut data = Vec::new();
++    let mut open = std::fs::File::open(file).ok()?;
++    open.seek(SeekFrom::Start(0)).ok()?;
++    open.take(1 << 20).read_to_end(&mut data).ok()?;
++    let word = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
++    let blocks = word(0)? as usize & 0xFFFF;
++    let block = (0..blocks).map(|i| 4 + i * 12).find(|&at| word(at) == Some(0x000A_0000))?;
++    let at = word(block + 4)? as usize;
++    let letters: Vec<u16> = data.get(at..at.checked_add(20)?)?.chunks_exact(2).map(|two| u16::from_le_bytes([two[0], two[1]])).take_while(|&letter| letter != 0).collect();
++    let name = String::from_utf16(&letters).ok()?.trim().to_owned();
++    // the names emulators give it
++    let given = ["", "citra", "azahar", "lime3ds", "player"].contains(&name.to_lowercase().as_str());
++    (!given && !name.contains(char::is_control)).then_some(name)
++}
++
++/// whether an update or DLC still waits for the recompiler.
++pub fn waits(folders: &Folders, id: &str) -> bool {
++    ["update", "dlc"].iter().any(|kind| folders.root().join(WAITING).join(format!("{id}.{kind}.cia")).is_file())
++}
++
++#[cfg(test)]
++pub mod tests {
++    use super::*;
++    use crate::installed::tests::{card, ONE, TWO};
++
++    /// one decrypted content, of an id.
++    fn content(id: u64, size: usize) -> Vec<u8> {
++        let mut data = vec![5u8; size];
++        data[..0x200].fill(0);
++        data[0x100..0x104].copy_from_slice(b"NCCH");
++        data[0x118..0x120].copy_from_slice(&id.to_le_bytes());
++        data[0x18F] = 4;
++        data
++    }
++
++    /// a title installed on the card, with files for the contents that say so.
++    pub fn install(card: &Path, high: &str, id: &str, version: u16, contents: &[(usize, bool)]) -> PathBuf {
++        let whole = u64::from_str_radix(&format!("{high}{}", &id[8..]), 16).unwrap();
++        let mut tmd = vec![0u8; 0x140 + 0x9C4 + contents.len() * 0x30];
++        tmd[..4].copy_from_slice(&0x10004u32.to_be_bytes());
++        tmd[0x140 + 0x4C..][..8].copy_from_slice(&whole.to_be_bytes());
++        tmd[0x140 + 0x9C..][..2].copy_from_slice(&version.to_be_bytes());
++        tmd[0x140 + 0x9E..][..2].copy_from_slice(&(contents.len() as u16).to_be_bytes());
++        let folder = card.join("title").join(high).join(id[8..].to_lowercase()).join("content");
++        let files = if high == DLC { folder.join("00000000") } else { folder.clone() };
++        std::fs::create_dir_all(&files).unwrap();
++        for (i, (size, there)) in contents.iter().enumerate() {
++            let record = &mut tmd[0x140 + 0x9C4 + i * 0x30..];
++            record[..4].copy_from_slice(&(i as u32 + 0x1A).to_be_bytes());
++            record[4..6].copy_from_slice(&(i as u16).to_be_bytes());
++            // still said to be encrypted, as Azahar leaves it
++            record[7] = 1;
++            record[8..16].copy_from_slice(&(*size as u64).to_be_bytes());
++            if *there {
++                std::fs::write(files.join(format!("{:08x}.app", i + 0x1A)), content(whole, *size)).unwrap();
++            }
++        }
++        std::fs::write(folder.join("00000000.tmd"), &tmd).unwrap();
++        folder
++    }
++
++    #[test]
++    fn an_update_and_dlc_are_one_file_again() {
++        let (dir, folders) = card("azahar-titles");
++        let card = dir.join("card");
++        let put = |high: &str| put(&folders, &card, high, ONE, &|_| true).unwrap();
++        assert_eq!(put(UPDATES), Put::Nothing);
++        install(&card, UPDATES, ONE, 0x420, &[(0x1230, true), (0x600, true)]);
++        install(&card, DLC, ONE, 0x10, &[(0x400, true), (0x600, false), (0x800, true)]);
++        assert!(!waits(&folders, ONE));
++        assert_eq!((put(UPDATES), put(DLC)), (Put::Waits, Put::Waits));
++        assert!(waits(&folders, ONE) && !waits(&folders, TWO));
++        let waiting = folders.root().join(WAITING);
++        let (update, dlc) = (waiting.join(format!("{ONE}.update.cia")), waiting.join(format!("{ONE}.dlc.cia")));
++        assert_eq!(title_of(&update), Some((0x0004_000E_00AA_0100, 0x420)));
++        assert_eq!(title_of(&dlc), Some((0x0004_008C_00AA_0100, 0x10)));
++        // each content where its record says
++        let data = std::fs::read(&dlc).unwrap();
++        let there: Vec<(u16, u64)> = Cia::contents(&data).unwrap().iter().filter_map(|content| Some((content.index, content.offset?))).collect();
++        assert_eq!(there.iter().map(|(index, _)| *index).collect::<Vec<_>>(), [0, 2]);
++        assert!(there.iter().all(|(_, at)| &data[*at as usize + 0x100..][..4] == b"NCCH"));
++        assert_eq!(parts_in(&dlc), 2);
++        // the same ones in the game already, then DLC with one part more
++        std::fs::rename(update, folders.rom(ONE).with_extension("update.3ds")).unwrap();
++        std::fs::rename(dlc, folders.rom(ONE).with_extension("dlc.cia")).unwrap();
++        assert_eq!((put(UPDATES), put(DLC)), (Put::Nothing, Put::Nothing));
++        install(&card, DLC, ONE, 0x10, &[(0x400, true), (0x600, true), (0x800, true)]);
++        assert_eq!(put(DLC), Put::Waits);
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
++    #[test]
++    fn what_can_t_be_put_in_is_said() {
++        let (dir, folders) = card("azahar-refused");
++        let card = dir.join("card");
++        let put = || put(&folders, &card, UPDATES, ONE, &|_| true).unwrap();
++        let folder = install(&card, UPDATES, ONE, 1, &[(0x400, true), (0x400, false)]);
++        assert_eq!(put(), Put::Refused("not all there"));
++        install(&card, UPDATES, ONE, 1, &[(0x400, true)]);
++        let file = folder.join("0000001a.app");
++        let mut data = std::fs::read(&file).unwrap();
++        data[0x18F] = 0;
++        std::fs::write(&file, &data).unwrap();
++        assert_eq!(put(), Put::Refused("encrypted"));
++        std::fs::write(folders.root().join("aes_keys.txt"), "slot0x2CKeyX=1").unwrap();
++        assert_eq!(put(), Put::Waits);
++        std::fs::write(&file, &data[..0x300]).unwrap();
++        assert_eq!(put(), Put::Refused("damaged"));
++        data[..4].copy_from_slice(b"Z3DS");
++        std::fs::write(&file, &data).unwrap();
++        assert_eq!(put(), Put::Refused("compressed"));
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
++    #[test]
++    fn installed_games_not_here_are_found() {
++        let (dir, folders) = card("azahar-games");
++        let card = dir.join("card");
++        assert!(games(&folders, &card).is_empty());
++        install(&card, GAMES, ONE, 0, &[(0x1000, true)]);
++        let folder = install(&card, GAMES, "0004000000BB0300", 0, &[(0x1000, true), (0x400, false)]);
++        let cut = install(&card, GAMES, "0004000000DD0500", 0, &[(0x1000, true)]).join("0000001a.app");
++        std::fs::File::options().write(true).open(cut).unwrap().set_len(0x300).unwrap();
++        // a save alone is no game
++        std::fs::create_dir_all(card.join("title/00040000/00cc0400/data/00000001")).unwrap();
++        let found = games(&folders, &card);
++        assert_eq!(found.iter().map(|game| (game.id.clone().unwrap(), game.path.clone())).collect::<Vec<_>>(), [("0004000000BB0300".to_owned(), folder.join("0000001a.app"))]);
++        assert!(is_theirs(&found[0].path) && !is_theirs(Path::new("game.3ds")));
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
++    #[test]
++    fn the_console_s_name() {
++        let (dir, _) = card("azahar-name");
++        let file = dir.join("data/00000000000000000000000000000000/sysdata/00010017/00000000/config");
++        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
++        let config = |name: &str| {
++            let mut data = vec![0u8; 0x200];
++            data[0] = 2;
++            data[4..8].copy_from_slice(&0x0005_0005u32.to_le_bytes());
++            data[16..20].copy_from_slice(&0x000A_0000u32.to_le_bytes());
++            data[20..24].copy_from_slice(&0x100u32.to_le_bytes());
++            name.encode_utf16().enumerate().for_each(|(i, letter)| data[0x100 + i * 2..][..2].copy_from_slice(&letter.to_le_bytes()));
++            std::fs::write(&file, data).unwrap();
++            console_name(&dir)
++        };
++        assert_eq!((config("Zoë"), config("AZAHAR"), config("")), (Some("Zoë".to_owned()), None, None));
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++}
+diff --git a/frontend/src/cheats.rs b/frontend/src/cheats.rs
+index cd6b2e2..dd35287 100644
+--- a/frontend/src/cheats.rs
++++ b/frontend/src/cheats.rs
+@@ -132,6 +132,19 @@ fn read(path: &Path) -> std::io::Result<(Vec<Cheat>, bool)> {
+     }
+ }
+ 
++/// another emulator's cheats of a game, those of names it doesn't have here.
++pub fn bring(folders: &Folders, id: &str, from: &Path) -> std::io::Result<usize> {
++    let file = folders.cheats(id);
++    let ((mut list, latin1), (theirs, theirs_latin1)) = (read(&file)?, read(from)?);
++    let had = file.exists();
++    let added = cheats::merge(&mut list, theirs);
++    if added > 0 {
++        std::fs::create_dir_all(folders.cheats_folder())?;
++        crate::settings::write_safely(&file, &bytes(&cheats::file(&list), if had { latin1 } else { theirs_latin1 }))?;
++    }
++    Ok(added)
++}
++
+ impl Cheats {
+     pub const NONE: Cheats = Cheats { file: None, imports: Vec::new(), latin1: false, code: 0..0, live: false, patches: Vec::new(), changed: false, list: Vec::new(), imported: None, adding: None, added: None };
+ 
 diff --git a/frontend/src/gamepad.rs b/frontend/src/gamepad.rs
 new file mode 100644
 index 0000000..d0df606
@@ -2200,7 +2850,7 @@ index cf77a11..0018c90 100644
              Shortcut::Quit if osh => vec![vec![FN, START], vec![L3, START], vec![SELECT, START]],
              Shortcut::Quit => vec![vec![FN, START], vec![L3, START]],
 diff --git a/frontend/src/installed.rs b/frontend/src/installed.rs
-index cb343a2..4d95426 100644
+index cb343a2..4f5615c 100644
 --- a/frontend/src/installed.rs
 +++ b/frontend/src/installed.rs
 @@ -95,9 +95,12 @@ pub struct Found {
@@ -2263,7 +2913,7 @@ index cb343a2..4d95426 100644
              }
              saves.join(id)
          }
-+        Import::Azahar => return crate::azahar::import(folders, from, say).map(|said| _ = say(format!("== said {said}"))),
++        Import::Azahar => return crate::azahar::import(folders, id, from, say).map(|said| _ = say(format!("== said {said}"))),
          Import::Textures => {
              if !files.iter().any(|file| [".png", ".dds", ".ktx"].iter().any(|ending| lower(file).ends_with(ending))) {
                  return Err("No textures in that folder".to_owned());
@@ -2428,28 +3078,35 @@ index 7703a05..7e12548 100644
                  }
                  input::read_motion(pad.clone());
 diff --git a/frontend/src/manage.rs b/frontend/src/manage.rs
-index 5ead2f4..b543dc9 100644
+index 5ead2f4..b3a3451 100644
 --- a/frontend/src/manage.rs
 +++ b/frontend/src/manage.rs
-@@ -46,6 +46,8 @@ struct Progress {
+@@ -46,6 +46,11 @@ struct Progress {
      done: usize,
      total: usize,
      error: Option<String>,
 +    /// how it went, in words for the player.
 +    said: Option<String>,
++    /// games to build after it, and the player's name on their console.
++    builds: Vec<String>,
++    name: Option<String>,
  }
  
  impl Progress {
-@@ -59,6 +61,8 @@ impl Progress {
+@@ -59,6 +64,12 @@ impl Progress {
          }
          if let Some(error) = line.strip_prefix("== failed ") {
              self.error = Some(error.to_owned());
 +        } else if let Some(said) = line.strip_prefix("== said ") {
 +            self.said = Some(said.to_owned());
++        } else if let Some(id) = line.strip_prefix("== build ") {
++            self.builds.push(id.to_owned());
++        } else if let Some(name) = line.strip_prefix("== name ") {
++            self.name = Some(name.to_owned());
          } else if let Some(step) = line.strip_prefix("== ") {
              self.step = match step {
                  _ if step.starts_with("recompiling") => "Recompiling",
-@@ -125,6 +129,7 @@ impl Job {
+@@ -125,6 +136,7 @@ impl Job {
              Job::Add(_) => "Adding",
              Job::Update(_) => "Updating",
              Job::Shaders(_) => "Preparing",
@@ -2457,7 +3114,7 @@ index 5ead2f4..b543dc9 100644
              Job::Import(..) => "Importing for",
          }
      }
-@@ -278,6 +283,7 @@ enum Choice {
+@@ -278,6 +290,7 @@ enum Choice {
      Mods,
      Textures,
      Save,
@@ -2465,18 +3122,18 @@ index 5ead2f4..b543dc9 100644
      Again,
      Remove,
      /// on the page that asks first.
-@@ -300,8 +306,8 @@ const SETTINGS: [(&str, &str, Opens); 6] = [
+@@ -300,8 +313,8 @@ const SETTINGS: [(&str, &str, Opens); 6] = [
      ("Controls", "Button mapping, sticks, shortcuts", Opens::Menu(menu::Page::Controls)),
      ("Graphics", "Graphics API, GPU driver, frame cap", Opens::Menu(menu::Page::Device)),
      ("Multiplayer", "Download Play, local wireless, rooms", Opens::Menu(menu::Page::Multiplayer)),
 -    ("Storage", "ROM folder, logs, keys", Opens::Own(Page::Storage)),
 -    ("About", concat!("Pocket Native ", env!("CARGO_PKG_VERSION")), Opens::Own(Page::About)),
-+    ("Storage", "ROM folder, Azahar saves, logs, keys", Opens::Own(Page::Storage)),
++    ("Storage", "ROM folder, Azahar, logs, keys", Opens::Own(Page::Storage)),
 +    ("About", crate::NAMED, Opens::Own(Page::About)),
  ];
  
  /// a row of the folder looked in.
-@@ -315,6 +321,11 @@ enum Row {
+@@ -315,6 +328,11 @@ enum Row {
      Folder(String),
  }
  
@@ -2488,7 +3145,7 @@ index 5ead2f4..b543dc9 100644
  #[derive(Default)]
  struct Browser {
      folder: PathBuf,
-@@ -363,6 +374,12 @@ struct App {
+@@ -363,6 +381,12 @@ struct App {
      leaves: bool,
      /// the game that plays next.
      plays: Option<String>,
@@ -2501,7 +3158,7 @@ index 5ead2f4..b543dc9 100644
  }
  
  impl App {
-@@ -398,6 +415,9 @@ impl App {
+@@ -398,6 +422,9 @@ impl App {
              since: 0,
              leaves: false,
              plays: None,
@@ -2511,7 +3168,7 @@ index 5ead2f4..b543dc9 100644
          };
          app.reload();
          if app.games.is_empty() && app.direct {
-@@ -447,7 +467,7 @@ impl App {
+@@ -447,7 +474,7 @@ impl App {
              Page::Add => self.found.len() + ADDING.len(),
              Page::Settings => SETTINGS.len(),
              Page::Game | Page::Remove => self.choices().len(),
@@ -2520,7 +3177,7 @@ index 5ead2f4..b543dc9 100644
              Page::About => 1,
              Page::Browse => self.browser.rows.len(),
          }
-@@ -478,6 +498,7 @@ impl App {
+@@ -478,6 +505,7 @@ impl App {
                  (Choice::Mods, plays),
                  (Choice::Textures, plays),
                  (Choice::Save, plays),
@@ -2528,17 +3185,59 @@ index 5ead2f4..b543dc9 100644
                  (Choice::Again, plays && new),
                  (Choice::Remove, true),
              ],
-@@ -493,6 +514,9 @@ impl App {
+@@ -493,15 +521,30 @@ impl App {
          if page == Page::Add {
              self.look();
          }
 +        if page == Page::Storage {
-+            self.azahar = crate::azahar::find();
++            self.find_azahar();
 +        }
      }
  
      fn rom_folder(&self) -> PathBuf {
-@@ -593,6 +617,7 @@ impl App {
+         self.settings.rom_folder.clone().filter(|folder| folder.is_dir()).unwrap_or_else(|| installed::own_roms(&self.folders))
+     }
+ 
++    /// Azahar's folder, the one picked before the one that is found.
++    fn find_azahar(&mut self) {
++        let picked = self.settings.azahar_folder.clone().filter(|folder| crate::azahar::Azahar::at(folder).is_some());
++        self.azahar = picked.or_else(crate::azahar::find);
++    }
++
+     /// the games there are to add.
+     fn look(&mut self) {
+         self.found = installed::found(&self.folders, &self.rom_folder());
++        // and those installed in Azahar, but for one with a file of its own
++        self.find_azahar();
++        let theirs = self.azahar.as_deref().and_then(crate::azahar::Azahar::at).map(|azahar| azahar.games(&self.folders)).unwrap_or_default();
++        let had: HashSet<Option<String>> = self.found.iter().map(|game| game.id.clone()).collect();
++        self.found.extend(theirs.into_iter().filter(|game| !had.contains(&game.id)));
++        self.found.sort_by_key(|game| (game.name.to_lowercase(), game.path.clone()));
+         self.ticked.retain(|path| self.found.iter().any(|game| game.path == *path));
+         self.at[Page::Add as usize] = self.at[Page::Add as usize].min(self.found.len() + ADDING.len() - 1);
+     }
+@@ -562,13 +605,19 @@ impl App {
+         }
+     }
+ 
++    /// whether a game's file goes into roms rather than a copy of it, which one
++    /// of Azahar's never does.
++    fn moves(&self, job: &Job) -> bool {
++        !self.settings.keep_rom && !matches!(job, Job::Add(rom) if crate::azahar::titles::is_theirs(rom))
++    }
++
+     /// bytes a job takes on the card.
+     fn needs(&self, job: &Job) -> u64 {
+         match job {
+             Job::Add(rom) => {
+                 use std::os::unix::fs::MetadataExt;
+                 let disk = |path: &Path| std::fs::metadata(path).ok().map(|meta| meta.dev());
+-                let copies = !rom.starts_with(self.folders.roms()) && (self.settings.keep_rom || disk(rom) != disk(self.folders.root()));
++                let copies = !rom.starts_with(self.folders.roms()) && (!self.moves(job) || disk(rom) != disk(self.folders.root()));
+                 NEEDS + if copies { std::fs::metadata(rom).map_or(0, |meta| meta.len()) } else { 0 }
+             }
+             Job::Update(id) if !self.direct => self.games.iter().find(|game| game.id == *id).map_or(0, |game| game.needs),
+@@ -593,6 +642,7 @@ impl App {
      fn next(&mut self) {
          while let Some(job) = self.jobs.pop_front() {
              let name = match &job {
@@ -2546,7 +3245,17 @@ index 5ead2f4..b543dc9 100644
                  Job::Add(rom) => self.found.iter().find(|game| game.path == *rom).map(|game| game.name.clone()),
                  Job::Update(id) | Job::Shaders(id) | Job::Import(id, ..) => self.games.iter().find(|game| game.id == *id).map(|game| game.name.clone()),
              };
-@@ -619,6 +644,7 @@ impl App {
+@@ -601,7 +651,8 @@ impl App {
+                 self.failed.insert(key, format!("Needs {} free", size_text(needs)));
+                 continue;
+             }
+-            match Build::start(&self.folders, &self.rom_folder(), job, name, self.direct, !self.settings.keep_rom) {
++            let moves = self.moves(&job);
++            match Build::start(&self.folders, &self.rom_folder(), job, name, self.direct, moves) {
+                 Ok(build) => {
+                     self.build = Some(build);
+                     return;
+@@ -619,6 +670,7 @@ impl App {
              (_, Some(why)) if self.of == 1 => why.clone(),
              (Some(began), Some(_)) => format!("{done} {}, {failed} failed", done_to(began)),
              (Some(Job::Shaders(_)), _) => "Shaders built".to_owned(),
@@ -2554,7 +3263,7 @@ index 5ead2f4..b543dc9 100644
              (Some(Job::Import(_, what, _)), _) => format!("{} imported", what.name()),
              (Some(began), _) if self.of == 1 => format!("Game {}", done_to(began)),
              (Some(began), _) => format!("{done} games {}", done_to(began)),
-@@ -643,6 +669,11 @@ impl App {
+@@ -643,6 +695,11 @@ impl App {
      /// takes up what the build did since the last look, whether there is
      /// anything new to show.
      fn poll(&mut self) -> bool {
@@ -2566,23 +3275,62 @@ index 5ead2f4..b543dc9 100644
          let Some(build) = &mut self.build else { return false };
          let before = (build.progress.step, build.progress.done);
          let Some(ended) = build.poll() else {
-@@ -653,6 +684,7 @@ impl App {
+@@ -653,6 +710,10 @@ impl App {
              }
              return changed;
          };
-+        self.said = build.progress.said.take();
++        if let Some(said) = build.progress.said.take() {
++            self.said = Some(said);
++        }
++        let (builds, name) = (std::mem::take(&mut build.progress.builds), build.progress.name.take());
          let Some(job) = self.build.take().map(|build| build.job.clone()) else { return false };
          let had: HashSet<String> = self.games.iter().map(|game| game.id.clone()).collect();
          self.reload();
-@@ -691,6 +723,7 @@ impl App {
+@@ -676,12 +737,17 @@ impl App {
+             }
+             (Ok(()), Job::Add(rom)) => {
+                 self.ticked.remove(&rom);
++                let theirs = self.azahar.clone().filter(|_| crate::azahar::titles::is_theirs(&rom));
+                 // one built before its file went missing was among them
+                 let named = self.found.iter().find(|game| game.path == rom).and_then(|game| game.id.clone());
+                 let new: Vec<String> = self.games.iter().filter(|game| game.plays() && (!had.contains(&game.id) || named.as_ref() == Some(&game.id))).map(|game| game.id.clone()).collect();
+                 if let Some(id) = new.first() {
+                     self.show(id);
+                 }
++                // its save, update and all else there with it
++                if let Some((id, folder)) = new.first().cloned().zip(theirs) {
++                    self.jobs.push_front(Job::Import(id, Import::Azahar, folder));
++                }
+                 if self.settings.precache {
+                     new.into_iter().for_each(|id| self.jobs.push_front(Job::Shaders(id)));
+                 }
+@@ -691,6 +757,25 @@ impl App {
                      self.jobs.push_front(Job::Shaders(id));
                  }
              }
-+            (Ok(()), Job::Import(_, Import::Azahar, _)) => {}
++            (Ok(()), Job::Import(_, Import::Azahar, folder)) => {
++                let mut changed = self.settings.azahar_folder.as_ref() != Some(&folder);
++                self.settings.azahar_folder = Some(folder);
++                // one the player has not given here
++                if let Some(name) = name.filter(|_| self.settings.name == Settings::default().name) {
++                    self.settings.name = name;
++                    changed = true;
++                }
++                if changed {
++                    settings::save(&self.settings_path, &self.settings);
++                }
++                // the updates and DLC it brought go in with a build
++                if !builds.is_empty() && self.ready() {
++                    builds.into_iter().rev().for_each(|id| self.jobs.push_front(Job::Update(id)));
++                } else if !builds.is_empty() {
++                    let why = std::mem::take(&mut self.note);
++                    self.said = Some(format!("{why}, then import again"));
++                }
++            }
              (Ok(()), Job::Import(id, ..)) => self.open(&id),
              (Ok(()), Job::Shaders(_)) => {}
          }
-@@ -870,6 +903,7 @@ impl App {
+@@ -870,6 +955,7 @@ impl App {
                          self.note = self.report(&id).to_owned();
                      }
                  }
@@ -2590,7 +3338,7 @@ index 5ead2f4..b543dc9 100644
                  _ => {}
              },
              Page::Browse if a => self.pick_folder(on, asked),
-@@ -887,6 +921,7 @@ impl App {
+@@ -887,6 +973,7 @@ impl App {
                          Choice::Mods => self.menu.show_page(menu::Page::Mods, Under::OneGame, &self.held),
                          Choice::Textures => self.browse(Some(Import::Textures)),
                          Choice::Save => self.browse(Some(Import::Save)),
@@ -2598,7 +3346,7 @@ index 5ead2f4..b543dc9 100644
                          Choice::Remove => {
                              self.delete_saves = false;
                              self.go(Page::Remove);
-@@ -902,6 +937,39 @@ impl App {
+@@ -902,6 +989,39 @@ impl App {
          }
      }
  
@@ -2638,7 +3386,7 @@ index 5ead2f4..b543dc9 100644
      fn remove(&mut self) {
          let Some(name) = self.opened().map(|game| game.name.clone()) else { return };
          self.note = match installed::remove(&self.folders, &self.id, self.delete_saves) {
-@@ -925,6 +993,7 @@ impl App {
+@@ -925,6 +1045,7 @@ impl App {
      fn browse(&mut self, what: Option<Import>) {
          let start = match what {
              None => self.rom_folder(),
@@ -2646,7 +3394,7 @@ index 5ead2f4..b543dc9 100644
              Some(_) if self.browser.what.is_some() && self.browser.folder.is_dir() => self.browser.folder.clone(),
              Some(_) => self.rom_folder(),
          };
-@@ -935,7 +1004,9 @@ impl App {
+@@ -935,7 +1056,9 @@ impl App {
  
      /// the folder shown, on the row of the one come from.
      fn look_in(&mut self, folder: PathBuf, from: Option<Row>) {
@@ -2657,7 +3405,20 @@ index 5ead2f4..b543dc9 100644
          let mut inside: Vec<String> = entries.iter().filter(|(_, folder)| *folder).map(|(name, _)| name.clone()).collect();
          inside.sort_by_key(|name| name.to_lowercase());
          let pack = self.browser.what == Some(Import::Textures) && self.folders.textures(&self.id).is_dir();
-@@ -1005,7 +1076,10 @@ impl App {
+@@ -965,7 +1088,11 @@ impl App {
+             Some(Row::Use) => {
+                 self.back();
+                 match self.browser.what {
+-                    Some(what) => self.start(vec![Job::Import(self.id.clone(), what, folder)]),
++                    Some(what) => {
++                        let id = if what == Import::Azahar { String::new() } else { self.id.clone() };
++                        self.said = None;
++                        self.start(vec![Job::Import(id, what, folder)]);
++                    }
+                     None => {
+                         self.settings.rom_folder = Some(folder);
+                         settings::save(&self.settings_path, &self.settings);
+@@ -1005,7 +1132,10 @@ impl App {
              Page::Game | Page::Remove => self.opened().map_or("", |game| named(canvas, game)).to_owned(),
              Page::Storage => "Storage".to_owned(),
              Page::About => "About".to_owned(),
@@ -2669,7 +3430,25 @@ index 5ead2f4..b543dc9 100644
              _ => String::new(),
          };
          if heading.is_empty() {
-@@ -1175,6 +1249,7 @@ impl App {
+@@ -1039,11 +1169,15 @@ impl App {
+ 
+     fn draw_build(&self, canvas: &mut Canvas, build: &Build) {
+         let (width, height) = (PANEL.0 as f32, PANEL.1 as f32);
+-        let doing = self.began.as_ref().map_or("", Job::doing);
++        // what an import has built, and what a game added brings along, by their own
++        let azahar = |job: &&Job| matches!(job, Job::Import(_, Import::Azahar, _));
++        let doing = self.began.as_ref().filter(|began| !azahar(began) && !azahar(&&build.job)).unwrap_or(&build.job).doing();
+         let name = if canvas.draws(&build.name) { build.name.clone() } else { build.job.key() };
+         let title = menu::shortened(canvas, BIG, &format!("{doing} {name}"), width - 40.0);
+         let (line, part) = build.progress.said();
+-        let games = (self.of > 1).then(|| format!("Game {} of {}", self.of - self.jobs.len(), self.of));
++        // what goes with a game, its shaders or save, is not one more
++        let left = self.jobs.iter().filter(|job| self.began.as_ref().is_some_and(|began| std::mem::discriminant(began) == std::mem::discriminant(*job))).count();
++        let games = (self.of > 1).then(|| format!("Game {} of {}", self.of.saturating_sub(left), self.of));
+         let left = build.remaining().map(menu::time_left);
+         let logo = 100.0;
+         canvas.color_logo((width - logo) / 2.0, height / 2.0 - 52.0 - logo, logo);
+@@ -1175,6 +1309,7 @@ impl App {
                  }
                  Choice::Textures => ("Texture pack", if self.folders.textures(&self.id).is_dir() { "On" } else { "None" }.to_owned()),
                  Choice::Save => ("Import save", String::new()),
@@ -2677,14 +3456,14 @@ index 5ead2f4..b543dc9 100644
                  Choice::Again => ("Build again", String::new()),
                  Choice::Remove | Choice::RemoveNow => ("Remove", String::new()),
                  Choice::Cancel => ("Cancel", String::new()),
-@@ -1191,14 +1266,15 @@ impl App {
+@@ -1191,14 +1326,15 @@ impl App {
          let keys = [self.rom_folder(), self.folders.root().to_owned()].iter().any(|place| place.join("aes_keys.txt").is_file());
          let rows = [
              ("ROM folder", self.rom_folder().display().to_string(), "Where new games are looked for."),
 -            ("Save report", last, "The last game's logs in report.txt, in the Pocket Native folder, for a bug report."),
 +            ("Save report", last, "The last game's logs in report.txt, in the Pocket Armada folder, for a bug report."),
              ("Console keys", if keys { "Found" } else { "None" }.to_owned(), "Your console's aes_keys.txt in the ROM folder. Only encrypted games need it."),
-+            ("Import from Azahar", if self.azahar.is_some() { "Found" } else { "Pick its folder" }.to_owned(), "Copies its saves, extra data and Miis for the games here. Azahar's own files stay as they are."),
++            ("Import from Azahar", if self.azahar.is_some() { "Found" } else { "Pick its folder" }.to_owned(), "Its saves, updates, DLC, mods, textures, cheats, Miis and keys for the games here. Games installed there are in Add games."),
          ];
          for (index, (name, value, _)) in rows.iter().enumerate() {
              option(canvas, 56.0 + index as f32 * 36.0, [8.0, width - 8.0], index == self.on(), name, value, DIM);
@@ -2695,7 +3474,7 @@ index 5ead2f4..b543dc9 100644
              canvas.text(SMALL, text, 20.0, 415.0 + line as f32 * 16.0, rgba(DIM, 255), false);
          }
      }
-@@ -1207,10 +1283,13 @@ impl App {
+@@ -1207,10 +1343,13 @@ impl App {
          let width = PANEL.0 as f32;
          canvas.color_logo((width - 120.0) / 2.0, 70.0, 120.0);
          let middle = |canvas: &mut Canvas, size: usize, text: &str, y: f32, color: [u8; 3]| canvas.text(size, text, (width - canvas.measure(size, text)) / 2.0, y, rgba(color, 255), false);
@@ -2713,7 +3492,7 @@ index 5ead2f4..b543dc9 100644
      }
  
      fn draw_browser(&self, canvas: &mut Canvas) {
-@@ -1226,6 +1305,7 @@ impl App {
+@@ -1226,6 +1365,7 @@ impl App {
                  files => format!("{files} files"),
              };
              let (name, value) = match row {
@@ -2721,7 +3500,7 @@ index 5ead2f4..b543dc9 100644
                  Row::Use => ("Use this folder", files),
                  Row::Clear => ("Remove texture pack", String::new()),
                  Row::Above => ("Previous folder", String::new()),
-@@ -1235,9 +1315,10 @@ impl App {
+@@ -1235,9 +1375,10 @@ impl App {
              option(canvas, 76.0 + (index - first) as f32 * 36.0, [8.0, width - 8.0], index == self.on(), &name, &value, DIM);
          }
          let help = match self.browser.what {
@@ -2733,16 +3512,30 @@ index 5ead2f4..b543dc9 100644
              None => "New games are looked for in this folder.",
          };
          canvas.text(SMALL, help, 20.0, 424.0, rgba(DIM, 255), false);
-@@ -1365,7 +1446,7 @@ mod tests {
+@@ -1364,8 +1505,10 @@ mod tests {
+         }
          assert_eq!(progress, Progress { step: "Recompiling", ..Default::default() });
          assert_eq!(progress.said(), ("Recompiling".into(), 0.0));
++        ["== build 0004000000AA0100", "== name Zoe", "== said Imported 1 save"].iter().for_each(|line| progress.take(line));
++        assert_eq!((std::mem::take(&mut progress.builds), progress.name.take(), progress.said.take()), (vec!["0004000000AA0100".to_owned()], Some("Zoe".to_owned()), Some("Imported 1 save".to_owned())));
          progress.take("compiled 3 of 12");
 -        assert_eq!(progress, Progress { step: "Compiling", done: 3, total: 12, error: None });
 +        assert_eq!(progress, Progress { step: "Compiling", done: 3, total: 12, ..Progress::default() });
          progress.take("shaders 312 of 1248");
          assert_eq!(progress.said(), ("Building shaders 312 of 1248".into(), 0.25));
          progress.take("== failed title.so, No space left on device (os error 28)");
-@@ -1726,7 +1807,7 @@ mod tests {
+@@ -1501,6 +1644,10 @@ mod tests {
+         let size = std::fs::metadata(dir.join("a new one.3DS")).unwrap().len();
+         assert_eq!(app.needs(&Job::Add(dir.join("a new one.3DS"))), NEEDS + size);
+         assert_eq!(app.needs(&Job::Add(folders.rom(TWO))), NEEDS);
++        // Azahar's own file is never moved, so a copy takes its size
++        let theirs = Job::Add(dir.join("00000000.app"));
++        std::fs::write(dir.join("00000000.app"), "a game").unwrap();
++        assert!(!app.moves(&theirs) && app.needs(&theirs) == NEEDS + 6);
+         app.settings.keep_rom = false;
+         assert_eq!(app.needs(&Job::Add(dir.join("a new one.3DS"))), NEEDS);
+         app.settings.keep_rom = true;
+@@ -1726,7 +1873,7 @@ mod tests {
          let job = Job::Add("Kingdom Hearts 3D.3ds".into());
          (app.of, app.began, app.jobs) = (2, Some(job.clone()), [Job::Add("another".into())].into());
          let from = Instant::now().checked_sub(Duration::from_secs(80)).map(|at| (at, 0));
@@ -2822,3 +3615,222 @@ index c763d08..1589da6 100644
      let kept = ["log.txt", "log.prev.txt", "child-log.txt", "shaders.txt"].map(|name| saves.join(name));
      for path in kept.into_iter().chain([game.join("title.hints"), game.join("built.txt")]) {
          let Ok(bytes) = std::fs::read(&path) else { continue };
+diff --git a/frontend/src/settings.rs b/frontend/src/settings.rs
+index 9a7fc4a..00c027a 100644
+--- a/frontend/src/settings.rs
++++ b/frontend/src/settings.rs
+@@ -418,6 +418,9 @@ pub struct Settings {
+     /// Pocket Native's.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub rom_folder: Option<PathBuf>,
++    /// Azahar's folder where the player picked it.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub azahar_folder: Option<PathBuf>,
+     /// a game's shaders built as the app adds or updates it.
+     pub precache: bool,
+     /// a game's file left where it was once added.
+@@ -477,6 +480,7 @@ impl Default for Settings {
+             gpu_driver: None,
+             carried_gl: false,
+             rom_folder: None,
++            azahar_folder: None,
+             precache: true,
+             keep_rom: true,
+         }
+@@ -1166,7 +1170,7 @@ pub fn told(path: &Path) -> (bool, bool) {
+ }
+ 
+ /// the player's own, no log's business.
+-const PERSONAL: [&str; 9] = ["rom_folder", "name", "wireless_peers", "favorites", "blocked", "wireless_mac", "room_address", "room_password", "default_screens"];
++const PERSONAL: [&str; 10] = ["rom_folder", "azahar_folder", "name", "wireless_peers", "favorites", "blocked", "wireless_mac", "room_address", "room_password", "default_screens"];
+ 
+ /// what is set another way than usual, for the log.
+ pub fn unusual<T: Serialize>(now: &T, usual: &T) -> Vec<String> {
+diff --git a/recompiler/src/decrypt.rs b/recompiler/src/decrypt.rs
+index f131116..dd48e5d 100644
+--- a/recompiler/src/decrypt.rs
++++ b/recompiler/src/decrypt.rs
+@@ -340,6 +340,31 @@ pub fn decrypt(input: &Path, output: &Path, keys: Option<&Keys>) -> Result<(), S
+     dst.seek(SeekFrom::Start(0)).and_then(|_| dst.write_all(&ncsd)).and_then(|_| dst.set_len(to)).map_err(io)
+ }
+ 
++/// a game's partition alone, a .cxi or one installed in Azahar, decrypted and
++/// made a card image of.
++pub fn card(input: &Path, output: &Path, keys: Option<&Keys>) -> Result<(), String> {
++    let io = |e: std::io::Error| format!("decrypting, {e}");
++    let mut src = File::open(input).map_err(|e| format!("{}, {e}", input.display()))?;
++    let mut dst = File::create(output).map_err(|e| format!("{}, {e}", output.display()))?;
++    let (to, length) = (0x4000u64, src.metadata().map_err(io)?.len());
++    let mut header = [0u8; 0x200];
++    src.read_at(0, &mut header).map_err(io)?;
++    let size = word(&header, 0x104) * MU;
++    if size > length {
++        return Err(format!("the file stops at {} MB, before the game's end at {} MB: it looks cut short, copy or dump it again", length >> 20, size >> 20));
++    }
++    ncch(&mut src, 0, &mut dst, to, size, keys, true)?;
++    let mut ncsd = [0u8; 0x400];
++    ncsd[0x100..0x104].copy_from_slice(b"NCSD");
++    ncsd[0x104..0x108].copy_from_slice(&(((to + size) / MU) as u32).to_le_bytes());
++    ncsd[0x108..0x110].copy_from_slice(&header[0x118..0x120]);
++    ncsd[0x120..0x124].copy_from_slice(&((to / MU) as u32).to_le_bytes());
++    ncsd[0x124..0x128].copy_from_slice(&((size / MU) as u32).to_le_bytes());
++    ncsd[0x18D] = 1;
++    ncsd[0x18F] = 0x02;
++    dst.seek(SeekFrom::Start(0)).and_then(|_| dst.write_all(&ncsd)).and_then(|_| dst.set_len(to + size)).map_err(io)
++}
++
+ /// a DLC's .cia decrypted, its layout kept: a game asks for its contents by
+ /// the numbers its TMD gives them.
+ pub fn dlc(input: &Path, output: &Path, keys: Option<&Keys>) -> Result<(), String> {
+@@ -415,6 +440,29 @@ mod tests {
+         std::fs::remove_dir_all(&dir).unwrap();
+     }
+ 
++    /// a partition alone becomes a card's first, its title the card's.
++    #[test]
++    fn a_partition_alone_is_made_a_card() {
++        let dir = std::env::temp_dir().join(format!("pn-cxi-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let mut game = vec![7u8; 0x800];
++        game[..0x200].fill(0);
++        game[0x100..0x104].copy_from_slice(b"NCCH");
++        game[0x104] = 3;
++        game[0x118..0x120].copy_from_slice(&0x0004_0000_00AA_0100u64.to_le_bytes());
++        game[0x18F] = 4;
++        let (input, output) = (dir.join("in.app"), dir.join("out.3ds"));
++        std::fs::write(&input, &game).unwrap();
++        card(&input, &output, None).unwrap();
++        let out = std::fs::read(&output).unwrap();
++        assert_eq!((out.len(), &out[0x4000..]), (0x4600, &game[..0x600]));
++        assert_eq!((&out[0x100..0x104], &out[0x108..0x110]), (&b"NCSD"[..], &game[0x118..0x120]));
++        assert_eq!((word(&out, 0x120), word(&out, 0x124)), (0x20, 3));
++        std::fs::write(&input, &game[..0x400]).unwrap();
++        assert!(card(&input, &output, None).unwrap_err().contains("cut short"));
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
+     /// a decrypted .cia needs no keys, its TMD saying so or not, whatever the
+     /// file is named, and one still encrypted asks for them.
+     #[test]
+diff --git a/recompiler/src/kit.rs b/recompiler/src/kit.rs
+index 92be4fd..1cc3d5d 100644
+--- a/recompiler/src/kit.rs
++++ b/recompiler/src/kit.rs
+@@ -583,7 +583,7 @@ pub fn finish(kit: &Kit, prepared: &Prepared, events: &(dyn Fn(Event) + Sync)) -
+         None => {}
+     }
+     // the unpacked and decrypted copies, up to a card's size each
+-    for name in ["game.cci", "game.cia", "game.3ds", "game.decrypted.3ds"] {
++    for name in ["game.cci", "game.cia", "game.cxi", "game.3ds", "game.decrypted.3ds"] {
+         let _ = std::fs::remove_file(kit.work.join(name));
+     }
+     let _ = std::fs::remove_dir_all(kit.work.join("update"));
+@@ -905,7 +905,9 @@ fn stripped(from: &Path, to: &Path) -> Result<(), String> {
+ fn unpacked(rom: &Path, work: &Path, keys: Option<&Keys>, say: &dyn Fn(String)) -> Result<PathBuf, String> {
+     let extension = rom.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+     let mut game = rom.to_path_buf();
+-    if extension == "zcci" || extension == "zcia" {
++    // one Azahar installed compressed says so only inside
++    let installed = extension == "app" && begins(rom, 0, b"Z3DS")?;
++    if extension == "zcci" || extension == "zcia" || installed {
+         say(format!("== decompressing the .{extension} (Z3DS)"));
+         // read as it goes, a game being up to 4 GiB and a phone or a page
+         // not having that to spare
+@@ -918,7 +920,7 @@ fn unpacked(rom: &Path, work: &Path, keys: Option<&Keys>, say: &dyn Fn(String))
+         let size = u64::from_le_bytes(head[24..32].try_into().unwrap());
+         data.seek(std::io::SeekFrom::Start(skip)).map_err(|e| format!("{}, {e}", rom.display()))?;
+         let mut data = std::io::BufReader::new(data);
+-        game = work.join(format!("game.{}", &extension[1..]));
++        game = work.join(if installed { "game.cxi".to_owned() } else { format!("game.{}", &extension[1..]) });
+         let mut file = std::fs::File::create(&game).map_err(|e| format!("{}, {e}", game.display()))?;
+         let failed = |e: std::io::Error| format!("decompressing, {e}");
+         // zstd's seekable format: a frame for each piece, the seek table in a frame to skip
+@@ -944,6 +946,12 @@ fn unpacked(rom: &Path, work: &Path, keys: Option<&Keys>, say: &dyn Fn(String))
+         decrypt::decrypt(&game, &out, keys)?;
+         return Ok(out);
+     }
++    if begins(&game, 0x100, b"NCCH")? {
++        say("== copying the game".to_owned());
++        let out = work.join("game.3ds");
++        decrypt::card(&game, &out, keys)?;
++        return Ok(out);
++    }
+     if encrypted(&game)? {
+         say("== decrypting the game".to_owned());
+         let out = work.join("game.decrypted.3ds");
+@@ -953,6 +961,14 @@ fn unpacked(rom: &Path, work: &Path, keys: Option<&Keys>, say: &dyn Fn(String))
+     Ok(game)
+ }
+ 
++/// whether a file has these letters there.
++fn begins(file: &Path, at: u64, letters: &[u8; 4]) -> Result<bool, String> {
++    use std::io::{Read, Seek, SeekFrom};
++    let mut there = [0u8; 4];
++    let mut open = std::fs::File::open(file).map_err(|e| format!("{}, {e}", file.display()))?;
++    Ok(open.seek(SeekFrom::Start(at)).is_ok() && open.read_exact(&mut there).is_ok() && there == *letters)
++}
++
+ /// whether a file is a .cia, whatever its name says.
+ fn cia(game: &Path) -> Result<bool, String> {
+     use std::io::Read;
+diff --git a/recompiler/src/update.rs b/recompiler/src/update.rs
+index f034f0b..107214b 100644
+--- a/recompiler/src/update.rs
++++ b/recompiler/src/update.rs
+@@ -146,15 +146,54 @@ fn translated(folders: &Folders, id: &str, titles: &Path, events: &(dyn Fn(Event
+     std::env::set_var("RECOMP_HINTS", game.join("title.hints"));
+     let dir = work.join("recomp").join(id);
+     std::fs::create_dir_all(&dir).map_err(|e| format!("{}, {e}", dir.display()))?;
+-    let its_update = Some(rom.with_extension("update.3ds")).filter(|update| update.is_file());
++    let say = |text: String| events(Event::Note(text));
++    let (update, dlc) = waiting(folders, id);
++    let keys = Some(folders.root().join("aes_keys.txt")).filter(|keys| keys.is_file()).map(|keys| crate::decrypt::load_keys(&keys)).transpose()?;
++    // the game runs without its DLC, how it went is said once the rest is done
++    let dlc_went = if dlc.is_file() { put_dlc(&dlc, &rom, keys.as_ref(), &say) } else { Ok(false) };
++    let new = work.join("azahar.update.3ds");
++    if update.is_file() {
++        say("== decrypting its update from Azahar".to_owned());
++        crate::decrypt::decrypt(&update, &new, keys.as_ref())?;
++    } else if dlc_went == Ok(true) && std::fs::read_to_string(game.join(kit::BUILT)).is_ok_and(|built| built.trim() == env!("CARGO_PKG_VERSION")) {
++        // its code is as it was
++        say("== done".to_owned());
++        return Ok(());
++    }
++    let beside = rom.with_extension("update.3ds");
++    let its_update = [&new, &beside].into_iter().find(|update| update.is_file()).cloned();
+     let made = dir.join("title.so");
+     drop(crate::bare::on_card(&rom, its_update.as_deref(), folders, titles, &made, events)?);
+     std::fs::create_dir_all(&game).map_err(|e| format!("{}, {e}", game.display()))?;
+     let _held = held(&game, true)?;
++    // the new update with the code that goes with it, not before
++    if new.is_file() {
++        std::fs::rename(&new, &beside).map_err(|e| format!("{}, {e}", beside.display()))?;
++    }
+     swap::put_pieces(&made, &game.join("title.so"))?;
+     // what a compiled library is linked from
+     let _ = std::fs::remove_dir_all(game.join("parts"));
+-    done(folders, id, titles, events)
++    let _ = std::fs::remove_file(&update);
++    done(folders, id, titles, events)?;
++    dlc_went.map(|_| ())
++}
++
++/// the update and DLC the app took from Azahar for a game, each there until
++/// it is put in (frontend/src/azahar/titles.rs).
++#[cfg(target_os = "linux")]
++fn waiting(folders: &Folders, id: &str) -> (std::path::PathBuf, std::path::PathBuf) {
++    let at = |kind: &str| folders.root().join("azahar").join(format!("{id}.{kind}.cia"));
++    (at("update"), at("dlc"))
++}
++
++/// the DLC beside the game's ROM, decrypted.
++#[cfg(target_os = "linux")]
++fn put_dlc(dlc: &Path, rom: &Path, keys: Option<&crate::decrypt::Keys>, say: &dyn Fn(String)) -> Result<bool, String> {
++    say("== decrypting its DLC from Azahar".to_owned());
++    let (beside, part) = (rom.with_extension("dlc.cia"), rom.with_extension("dlc.cia.part"));
++    let put = crate::decrypt::dlc(dlc, &part, keys).and_then(|()| std::fs::rename(&part, &beside).map_err(|e| format!("{}, {e}", beside.display())));
++    let _ = std::fs::remove_file(if put.is_ok() { dlc } else { &part });
++    put.map(|()| true)
+ }
+ 
+ /// false when the parts there are don't make the game.
