@@ -21,7 +21,7 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            work/pocket/dl
+            pocket/work/dl
           key: pocket-${{ hashFiles('pocket/upstream.txt', 'pocket/build.sh') }}
       - run: pocket/build.sh out
       - uses: actions/upload-artifact@v4
@@ -33,8 +33,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="pocket-v$(cat pocket/VERSION).${{ github.run_number }}"
+          tag="pocket-v$(grep -v '^#' pocket/upstream.txt | cut -d' ' -f1 | tr -d v).${{ github.run_number }}"
           printf 'Pocket Armada: 3DS games on the AYN Thor with ArmadaOS. See [pocket/README.md](https://github.com/%s/blob/main/pocket/README.md).\n\nMade from Pocket Native %s. Multiplayer code from Pocket Native by whovian (https://github.com/whovian64/pocket-native)\n' \
-            "$GITHUB_REPOSITORY" "$(grep -v '^#' pocket/upstream.txt | head -1)" > notes.md
+            "$GITHUB_REPOSITORY" "$(grep -v '^#' pocket/upstream.txt | cut -d' ' -f1)" > notes.md
           gh release create "$tag" out/PocketArmada-aarch64.AppImage out/PocketArmada-aarch64.AppImage.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Pocket Armada ${tag#pocket-v}" --notes-file notes.md --latest=false

@@ -1,19 +1,22 @@
 #!/bin/bash
 # Pocket Armada, from Pocket Native's source to the AppImage, on Ubuntu 24.04:
-# arm64 (.github/workflows/pocket.yml), or x86_64 with gcc-aarch64-linux-gnu
+# arm64 (.github/workflows), or x86_64 with gcc-aarch64-linux-gnu
 # and the arm64 packages of the list below.
 #
-#   pocket/build.sh <out folder>
-#     W=<work folder>   default ./work/pocket
+#   ./build.sh <out folder>
+#     W=<work folder>   default ./work
+#     VERSION=0.7.5-2   default Pocket Native's own, from upstream.txt
 #     TESTS=0           leaves the tests out
 #     APT=0             leaves installing the packages out
 # Writes PocketArmada-aarch64.AppImage and its .sha256.
 set -euo pipefail
 OUT=$(mkdir -p "${1:?out folder}" && cd "$1" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(dirname "$HERE")
-W=$(mkdir -p "${W:-$REPO/work/pocket}" && cd "${W:-$REPO/work/pocket}" && pwd)
-VERSION=$(cat "$HERE/VERSION"); UP=$(grep -v '^#' "$HERE/upstream.txt" | head -1)
+W=$(mkdir -p "${W:-$HERE/work}" && cd "${W:-$HERE/work}" && pwd)
+read -r TAG UP < <(grep -v '^#' "$HERE/upstream.txt"); VERSION=${VERSION:-${TAG#v}}
+# in Peanuts Native for Linux's repository its own are used
+BOTTOM=$HERE/bottom; [ -d "$BOTTOM" ] || BOTTOM=$HERE/../runtime/src
+LICENSE=$HERE/LICENSE; [ -f "$LICENSE" ] || LICENSE=$HERE/../LICENSE
 TARGET=aarch64-unknown-linux-gnu; TOOL=aarch64-linux-gnu
 DL=$W/dl; mkdir -p "$DL"
 say() { echo; echo "=== $*"; }
@@ -34,7 +37,7 @@ if [ "$(uname -m)" != aarch64 ]; then
   export CC_aarch64_unknown_linux_gnu=$TOOL-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$TOOL-gcc
 fi
 
-say "Pocket Native $UP, with the port's changes"
+say "Pocket Native $TAG, with the port's changes"
 [ -d "$W/src/.git" ] || git clone -q --filter=blob:none https://github.com/whovian64/pocket-native.git "$W/src"
 cd "$W/src"
 git cat-file -e "$UP^{commit}" 2>/dev/null || git fetch -q origin
@@ -44,6 +47,7 @@ git apply "$HERE"/patches/*.patch
 cp "$HERE/logo/mono.alpha" "$HERE/logo/colour.rgba" assets/logo/
 cp "$HERE/logo/logo.png" assets/logo/pocket-native.png
 rm -f assets/logo/pocket-native.ico
+cp "$HERE/fonts/menu.font" assets/fonts/
 
 export CARGO_TARGET_DIR=$W/target POCKET_ARMADA_VERSION="Pocket Armada $VERSION"
 if [ "${TESTS:-1}" = 1 ]; then
@@ -67,7 +71,7 @@ if [ ! -f "$W/prefix/lib/libSDL3.so.0" ]; then
   cmake --build "$W/sdl/b" >/dev/null && cmake --install "$W/sdl/b" >/dev/null
 fi
 E=$W/AppDir/engine; rm -rf "$W/AppDir"; mkdir -p "$E/tools"
-$TOOL-gcc -O2 -D_GNU_SOURCE -I"$REPO/runtime/src" -I"$W/prefix/include" "$REPO/runtime/src/peanuts_bottom.c" -o "$E/peanuts-bottom" \
+$TOOL-gcc -O2 -D_GNU_SOURCE -I"$BOTTOM" -I"$W/prefix/include" "$BOTTOM/peanuts_bottom.c" -o "$E/peanuts-bottom" \
   -L"$W/prefix/lib" -lSDL3 -ldl -lm -Wl,-rpath,'$ORIGIN' -Wl,-z,noexecstack -Wno-misleading-indentation
 
 say "the engine folder"
@@ -82,14 +86,15 @@ fetch "$(sed -n 's/^const FONT_URL: &str = "\(.*\)";/\1/p' recompiler/src/kit.rs
 python3 tools/make_shared_font.py "$DL/shared_font.h" "$E/tools/shared_font.bin"
 echo "cf8d18f3ce039383ee627d1167609c5710cadde8db4bd95caebcaefafade82cf  $E/tools/shared_font.bin" | sha256sum -c -
 cp "$HERE/logo/logo.png" "$E/icon.png"
-cp LICENSE "$E/LICENSE-pocket-native.txt"; cp CREDITS.md "$E/CREDITS-pocket-native.md"; cp "$REPO/LICENSE" "$E/LICENSE"; cp "$HERE/NOTICE.md" "$E/"
+cp LICENSE "$E/LICENSE-pocket-native.txt"; cp CREDITS.md "$E/CREDITS-pocket-native.md"; cp "$LICENSE" "$E/LICENSE"; cp "$HERE/NOTICE.md" "$E/"
 cp "$W/sdl/LICENSE.txt" "$E/LICENSE-SDL.txt"
 cp assets/fonts/OFL.txt "$E/OFL.txt"
 python3 tools/third_party.py "$E/THIRD_PARTY_LICENSES.txt"
 echo "$VERSION" > "$E/VERSION"
+SOURCE="${GITHUB_REPOSITORY:-$(git -C "$HERE" remote get-url origin 2>/dev/null | sed -E 's|.*[:/]([^/]+/[^/]+)$|\1|; s|\.git$||')}, commit $(git -C "$HERE" rev-parse HEAD)"
 cat > "$E/SOURCE.txt" <<T
-Pocket Armada $VERSION: https://github.com/${GITHUB_REPOSITORY:-christianball123/peanuts-native-linux}, folder pocket, commit $(git -C "$REPO" rev-parse HEAD)
-made from Pocket Native: https://github.com/whovian64/pocket-native, commit $UP
+Pocket Armada $VERSION: https://github.com/$SOURCE
+made from Pocket Native: https://github.com/whovian64/pocket-native, $TAG, commit $UP
 T
 (cd "$E" && find . -type f ! -name STAMP -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -c1-16 > "$E/STAMP"
 

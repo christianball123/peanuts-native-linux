@@ -1,8 +1,27 @@
+diff --git a/CREDITS.md b/CREDITS.md
+index 4548fed..c776271 100644
+--- a/CREDITS.md
++++ b/CREDITS.md
+@@ -78,7 +78,7 @@ pull requests:
+ 
+ ## Menu font
+ 
+-The menu uses [M PLUS Rounded 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c),
++The menu uses [Inter](https://github.com/rsms/inter),
+ Copyright 2016 The Rounded M+ Project Authors, under the SIL Open Font
+ License 1.1 ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)). It is baked
+ into `assets/fonts/menu.font` by `tools/bake_font.py`.
 diff --git a/Cargo.lock b/Cargo.lock
-index 4ab2728..c0a2e4b 100644
+index 4ab2728..61bba06 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -2516,6 +2516,7 @@ dependencies = [
+@@ -2511,11 +2511,13 @@ dependencies = [
+  "libloading",
+  "log",
+  "ndk",
++ "ruzstd",
+  "serde",
+  "serde_json",
   "toml",
   "zakuro-common",
   "zakuro-core",
@@ -10,6 +29,15 @@ index 4ab2728..c0a2e4b 100644
   "zakuro-gpu",
  ]
  
+diff --git a/assets/fonts/OFL.txt b/assets/fonts/OFL.txt
+index 90025a9..ccb56f9 100644
+--- a/assets/fonts/OFL.txt
++++ b/assets/fonts/OFL.txt
+@@ -1,3 +1,4 @@
++Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+ Copyright 2016 The Rounded M+ Project Authors.
+ 
+ This Font Software is licensed under the SIL Open Font License, Version 1.1.
 diff --git a/engine/gpu/src/bottom.rs b/engine/gpu/src/bottom.rs
 new file mode 100644
 index 0000000..b1e377e
@@ -454,6 +482,30 @@ index 28001f9..ed25a9a 100644
  
  /// when a present goes up, for the top screen's pictures between its last
  /// two: the game's frame it goes up in, with the fraction of that frame
+diff --git a/engine/gpu/src/overlay.rs b/engine/gpu/src/overlay.rs
+index bd5ccf0..8ec4b14 100644
+--- a/engine/gpu/src/overlay.rs
++++ b/engine/gpu/src/overlay.rs
+@@ -15,6 +15,10 @@ pub struct Overlay {
+     /// over the bottom screen, wherever it is shown, its 640x480 twice the
+     /// screen's size, rather than in the middle.
+     pub bottom: bool,
++    /// its own size, fitted to all of the panel it is on rather than to the
++    /// menu's place in the layout. One of the bottom's shows on a second
++    /// panel only.
++    pub size: Option<[u32; 2]>,
+ }
+ 
+ /// where 640x480 sits fitted into an area of the layout, centred: left, top
+@@ -32,7 +36,7 @@ pub struct OverlayTexture {
+     pub offset: Option<[u32; 2]>,
+     pub size: [u32; 2],
+     /// RGBA, premultiplied by alpha, in sRGB.
+-    pub pixels: Vec<u8>,
++    pub pixels: std::sync::Arc<Vec<u8>>,
+     /// filtered when scaled, rather than nearest.
+     pub linear: bool,
+ }
 diff --git a/engine/gpu/src/raster/gles.rs b/engine/gpu/src/raster/gles.rs
 index 4ff9bbe..e9ac565 100644
 --- a/engine/gpu/src/raster/gles.rs
@@ -498,7 +550,7 @@ index 4ff9bbe..e9ac565 100644
                      // SAFETY: on the GL thread, its context current
                      let _ = programs::RENDERER.set(unsafe { format!("{} ({})", gl.get_parameter_string(glow::RENDERER), gl.get_parameter_string(glow::VERSION)) });
 diff --git a/engine/gpu/src/raster/gles/display.rs b/engine/gpu/src/raster/gles/display.rs
-index 369f9fb..5afed29 100644
+index 369f9fb..bf419a8 100644
 --- a/engine/gpu/src/raster/gles/display.rs
 +++ b/engine/gpu/src/raster/gles/display.rs
 @@ -3,6 +3,7 @@
@@ -614,7 +666,20 @@ index 369f9fb..5afed29 100644
  }
  
  /// draws each part into the framebuffer bound, height pixels high, the
-@@ -1444,6 +1488,14 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
+@@ -1278,6 +1322,12 @@ pub(super) unsafe fn draw_parts(
+                         };
+                         (texture, screen, 0, whole, smooth, top, full)
+                     }
++                    Part::Overlay(overlay) if overlay.size.is_some() => {
++                        let [across, down] = overlay.size.unwrap_or_default().map(|side| side as i32);
++                        let into = ((layout.0 as f32 * fit.scale + 2.0 * fit.left).round() as i32, height);
++                        draw_overlay(gl, panel, &overlay, height, Fit::new((across, down), into), (across, down))?;
++                        continue;
++                    }
+                     Part::Overlay(overlay) if overlay.bottom && bottom.is_some() => {
+                         let (left, top, scale) = crate::fitted(bottom.unwrap_or_default());
+                         let over = Fit { scale: fit.scale * scale, left: fit.left + left * fit.scale, top: fit.top + top * fit.scale };
+@@ -1444,6 +1494,14 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
                      return Ok(());
                  }
              }
@@ -629,7 +694,7 @@ index 369f9fb..5afed29 100644
              let ((panel_width, panel_height), turn) = panel_shape(&panel.output);
              let panel_framebuffer = match &panel.output {
                  Output::Offscreen(framebuffer) => Some(*framebuffer),
-@@ -1507,7 +1559,8 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
+@@ -1507,7 +1565,8 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
              // the screen the second window shows, and the cursor when that is
              // the bottom one, go there; the rest to the panel
              let second = second_surface(panel);
@@ -639,7 +704,20 @@ index 369f9fb..5afed29 100644
                  Some(_) => {
                      let top = SECOND_SHOWS_TOP.load(std::sync::atomic::Ordering::Relaxed);
                      parts.into_iter().partition(|part| match part {
-@@ -1576,11 +1629,13 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
+@@ -1515,10 +1574,10 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
+                         Part::Pixels { index, .. } => (*index == 0) != top,
+                         Part::Cursor { .. } => top,
+                         // one over the bottom screen goes where it is
+-                        Part::Overlay(overlay) => !overlay.bottom || top,
++                        Part::Overlay(overlay) => !overlay.bottom || top && overlay.size.is_none(),
+                     })
+                 }
+-                None => (parts, Vec::new()),
++                None => (parts.into_iter().filter(|part| !matches!(part, Part::Overlay(overlay) if overlay.bottom && overlay.size.is_some())).collect(), Vec::new()),
+             };
+             draw_parts(&gl, panel, program, linear, framebuffer, height, fit, layout, parts)?;
+             if let Output::Offscreen(_) = panel.output {
+@@ -1576,11 +1635,13 @@ pub(super) fn show(gl: GlRef, parts: Vec<Part>, frames: u32) -> Result<(), Strin
              }
              if let Some((surface, size)) = second {
                  draw_second(&gl, panel, program, linear, empty, surface, size, second_parts)?;
@@ -654,7 +732,7 @@ index 369f9fb..5afed29 100644
          }
      })
  }
-@@ -1597,10 +1652,10 @@ pub enum Typed {
+@@ -1597,10 +1658,10 @@ pub enum Typed {
      Cancel,
  }
  
@@ -669,7 +747,7 @@ index 369f9fb..5afed29 100644
  
  /// while on, what the window's keyboard types is kept for typed, else let go.
  pub fn set_typing(on: bool) {
-@@ -1630,7 +1685,7 @@ const KEYBOARD_EVENTS: (u32, u32) = (0x300, 0x3FF);
+@@ -1630,7 +1691,7 @@ const KEYBOARD_EVENTS: (u32, u32) = (0x300, 0x3FF);
  const EVENT: usize = 56;
  
  #[derive(Debug, PartialEq)]
@@ -678,7 +756,7 @@ index 369f9fb..5afed29 100644
      Typed(Typed),
      Paste,
      Other,
-@@ -1772,6 +1827,8 @@ pub(super) enum Output {
+@@ -1772,6 +1833,8 @@ pub(super) enum Output {
      Window((i32, i32)),
      /// a fullscreen Wayland window made through SDL2.
      Wayland(Box<WaylandWindow>),
@@ -687,7 +765,7 @@ index 369f9fb..5afed29 100644
      Offscreen(glow::Framebuffer),
  }
  
-@@ -1793,6 +1850,8 @@ pub(super) struct Panel {
+@@ -1793,6 +1856,8 @@ pub(super) struct Panel {
      pub(super) canvas: Option<Canvas>,
      /// the surface on the second window, the window and its size.
      pub(super) second: Option<(egl::types::EGLSurface, *mut c_void, (i32, i32))>,
@@ -696,7 +774,7 @@ index 369f9fb..5afed29 100644
      /// the filter over the screens by its name, none where it doesn't build,
      /// and the pictures it keeps.
      pub(super) filter: Option<(String, Option<filter::Filter>)>,
-@@ -2270,7 +2329,16 @@ impl Egl {
+@@ -2270,7 +2335,16 @@ impl Egl {
                      set_refresh_rate(mode[3] as f64);
                  }
              }
@@ -713,7 +791,7 @@ index 369f9fb..5afed29 100644
              let library = open(&["libEGL.so.1", "libEGL.so"]).map_err(|why| format!("could not load libEGL, {why}"))?;
              let gles = open(&["libGLESv2.so.2", "libGLESv2.so"]).ok();
              let loaded = egl::Egl::load_with(|name| symbol(&library, name));
-@@ -2278,19 +2346,19 @@ impl Egl {
+@@ -2278,19 +2352,19 @@ impl Egl {
              let surface = loaded.GetCurrentSurface(0x3059);
              let context = loaded.GetCurrentContext();
              if display.is_null() || surface.is_null() || context.is_null() {
@@ -737,7 +815,7 @@ index 369f9fb..5afed29 100644
              }
              let config = configs
                  .into_iter()
-@@ -2298,7 +2366,7 @@ impl Egl {
+@@ -2298,7 +2372,7 @@ impl Egl {
                      let mut id = 0;
                      loaded.GetConfigAttrib(display, config, 0x3028, &mut id) != 0 && id == config_id
                  })
@@ -746,7 +824,7 @@ index 369f9fb..5afed29 100644
              loaded.SwapInterval(display, 1);
              let gl = glow::Context::from_loader_function(|name| {
                  let direct = gles.as_ref().map_or(std::ptr::null(), |gles| symbol(gles, name));
-@@ -2308,12 +2376,7 @@ impl Egl {
+@@ -2308,12 +2382,7 @@ impl Egl {
                  let Ok(c_name) = CString::new(name) else { return std::ptr::null() };
                  remember(name, loaded.GetProcAddress(c_name.as_ptr()) as *const c_void)
              });
@@ -760,7 +838,7 @@ index 369f9fb..5afed29 100644
          }
      }
  
-@@ -2405,6 +2468,11 @@ impl Egl {
+@@ -2405,6 +2474,11 @@ impl Egl {
              log::info!("the screens go to a {}x{} window", size.0, size.1);
              return Ok((egl, gl, Some(Output::Window(size))));
          }
@@ -1454,14 +1532,15 @@ index 0000000..2ca16a7
 +        .map_err(Clone::clone)
 +}
 diff --git a/frontend/Cargo.toml b/frontend/Cargo.toml
-index 8b7f953..4a68070 100644
+index 8b7f953..c24bfcd 100644
 --- a/frontend/Cargo.toml
 +++ b/frontend/Cargo.toml
-@@ -8,6 +8,7 @@ license.workspace = true
+@@ -8,6 +8,8 @@ license.workspace = true
  [dependencies]
  zakuro-common.workspace = true
  zakuro-core.workspace = true
 +zakuro-fs.workspace = true
++ruzstd = "0.8"
  log.workspace = true
  env_logger = "0.11"
  libc = "0.2"
@@ -2156,15 +2235,15 @@ index 0000000..0da05ea
 +}
 diff --git a/frontend/src/azahar/titles.rs b/frontend/src/azahar/titles.rs
 new file mode 100644
-index 0000000..fe86c37
+index 0000000..63e2b1c
 --- /dev/null
 +++ b/frontend/src/azahar/titles.rs
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,467 @@
 +//! what is installed in Azahar: games, their updates and DLC. A game is
 +//! added from its own file there. An update or DLC, kept there in a file for
 +//! each part, is made one .cia again, for the recompiler to put in.
 +
-+use std::io::{Read, Seek, SeekFrom, Write};
++use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 +use std::path::{Path, PathBuf};
 +
 +use zakuro_core::folders::Folders;
@@ -2196,6 +2275,60 @@ index 0000000..fe86c37
 +    tmd: Vec<u8>,
 +    pub version: u16,
 +    contents: Vec<Content>,
++}
++
++/// a content's file as the console has it: Azahar can keep them compressed, in
++/// zstd's frames after a header of its own.
++enum Opened {
++    Plain(std::fs::File),
++    Packed { file: std::io::BufReader<std::fs::File>, frame: Vec<u8>, at: usize },
++}
++
++impl Opened {
++    /// the file and the size its header says it has unpacked, its own else.
++    fn new(path: &Path) -> std::io::Result<(Opened, u64)> {
++        let mut file = std::fs::File::open(path)?;
++        let mut head = [0u8; 32];
++        let packed = file.read_exact(&mut head).is_ok() && head.starts_with(b"Z3DS");
++        if !packed {
++            file.seek(SeekFrom::Start(0))?;
++            let size = file.metadata()?.len();
++            return Ok((Opened::Plain(file), size));
++        }
++        let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap()) as u64;
++        file.seek(SeekFrom::Start((word(8) >> 16) + word(12)))?;
++        Ok((Opened::Packed { file: std::io::BufReader::new(file), frame: Vec::new(), at: 0 }, word(24) | word(28) << 32))
++    }
++}
++
++impl Read for Opened {
++    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
++        use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
++        let (file, frame, at) = match self {
++            Opened::Plain(file) => return file.read(to),
++            Opened::Packed { file, frame, at } => (file, frame, at),
++        };
++        while *at == frame.len() {
++            if file.fill_buf()?.is_empty() {
++                return Ok(0);
++            }
++            (*at, _) = (0, frame.clear());
++            let skipped = match ruzstd::decoding::StreamingDecoder::new(&mut *file) {
++                Ok(mut decoder) => {
++                    decoder.read_to_end(frame)?;
++                    0
++                }
++                // the list of the frames, after them
++                Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame { length, .. })) => length as u64,
++                Err(error) => return Err(std::io::Error::other(error.to_string())),
++            };
++            std::io::copy(&mut file.by_ref().take(skipped), &mut std::io::sink())?;
++        }
++        let read = to.len().min(frame.len() - *at);
++        to[..read].copy_from_slice(&frame[*at..*at + read]);
++        *at += read;
++        Ok(read)
++    }
 +}
 +
 +fn number(bytes: &[u8], at: usize, size: usize) -> Option<u64> {
@@ -2258,13 +2391,8 @@ index 0000000..fe86c37
 +        for content in &self.contents {
 +            let Some(file) = &content.file else { continue };
 +            let mut head = [0; 0x200];
-+            if std::fs::File::open(file).and_then(|mut file| file.read_exact(&mut head)).is_err() {
-+                return Some("damaged");
-+            }
-+            if head.starts_with(b"Z3DS") {
-+                return Some("compressed");
-+            }
-+            if std::fs::metadata(file).map_or(0, |meta| meta.len()) != content.size || &head[0x100..0x104] != b"NCCH" {
++            let size = Opened::new(file).and_then(|(mut file, size)| file.read_exact(&mut head).map(|()| size));
++            if size.ok() != Some(content.size) || &head[0x100..0x104] != b"NCCH" {
 +                return Some("damaged");
 +            }
 +            if head[0x18F] & 4 == 0 && !keys {
@@ -2297,7 +2425,8 @@ index 0000000..fe86c37
 +        let (mut done, mut piece) = (0u64, vec![0u8; 4 << 20]);
 +        for content in &self.contents {
 +            let Some(file) = &content.file else { continue };
-+            let mut file = std::fs::File::open(file)?.take(content.size);
++            let mut file = Opened::new(file)?.0.take(content.size);
++            let before = done;
 +            loop {
 +                let read = file.read(&mut piece)?;
 +                if read == 0 {
@@ -2308,6 +2437,9 @@ index 0000000..fe86c37
 +                if !say(format!("copied {} of {megabytes}", (done >> 20).min(megabytes))) {
 +                    return Ok(false);
 +                }
++            }
++            if done - before != content.size {
++                return Err(std::io::Error::other("a part of it is cut short"));
 +            }
 +            fill(&mut out)?;
 +        }
@@ -2383,8 +2515,9 @@ index 0000000..fe86c37
 +            continue;
 +        }
 +        // a file cut short is not one to read a name from
-+        let whole = Title::at(card, GAMES, &id).filter(|title| title.refused(false, true).is_none_or(|why| why == "compressed"));
++        let whole = Title::at(card, GAMES, &id).filter(|title| title.refused(false, true).is_none());
 +        let Some(path) = whole.and_then(|title| Some(title.game()?.to_owned())) else { continue };
++        // one compressed is unpacked as it is added, and named by its number till then
 +        let (name, icon) = zakuro_core::loader::name_and_icon(&path).unwrap_or_default();
 +        let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
 +        found.push(Found { name: name.unwrap_or_else(|| format!("{id} in Azahar")), icon, id: Some(id), size, path });
@@ -2433,6 +2566,22 @@ index 0000000..fe86c37
 +        data[0x118..0x120].copy_from_slice(&id.to_le_bytes());
 +        data[0x18F] = 4;
 +        data
++    }
++
++    /// as Azahar compresses a content: its header, some metadata, a frame for
++    /// each piece and one to skip with their sizes.
++    fn squeezed(data: &[u8]) -> Vec<u8> {
++        let mut out = b"Z3DSNCCH".to_vec();
++        out.extend([1, 0, 0x20, 0]);
++        out.extend(8u32.to_le_bytes());
++        out.extend(0u64.to_le_bytes());
++        out.extend((data.len() as u64).to_le_bytes());
++        out.extend([9; 8]);
++        for piece in data.chunks(0x180) {
++            out.extend(ruzstd::encoding::compress_to_vec(piece, ruzstd::encoding::CompressionLevel::Uncompressed));
++        }
++        out.extend([0x5E, 0x2A, 0x4D, 0x18, 4, 0, 0, 0, 1, 2, 3, 4]);
++        out
 +    }
 +
 +    /// a title installed on the card, with files for the contents that say so.
@@ -2508,9 +2657,16 @@ index 0000000..fe86c37
 +        assert_eq!(put(), Put::Waits);
 +        std::fs::write(&file, &data[..0x300]).unwrap();
 +        assert_eq!(put(), Put::Refused("damaged"));
-+        data[..4].copy_from_slice(b"Z3DS");
-+        std::fs::write(&file, &data).unwrap();
-+        assert_eq!(put(), Put::Refused("compressed"));
++        // compressed, whole then cut short
++        data[0x18F] = 4;
++        let whole = squeezed(&data);
++        std::fs::write(&file, &whole).unwrap();
++        assert_eq!(put(), Put::Waits);
++        let cia = std::fs::read(folders.root().join(WAITING).join(format!("{ONE}.update.cia"))).unwrap();
++        assert!(cia.windows(data.len()).any(|part| part == data));
++        std::fs::write(&file, &whole[..whole.len() - 0x120]).unwrap();
++        assert!(super::put(&folders, &card, UPDATES, ONE, &|_| true).is_err() || put() == Put::Refused("damaged"));
++        assert!(!folders.root().join(WAITING).join(format!("{ONE}.update.part")).exists());
 +        std::fs::remove_dir_all(dir).unwrap();
 +    }
 +
@@ -2574,6 +2730,273 @@ index cd6b2e2..dd35287 100644
  impl Cheats {
      pub const NONE: Cheats = Cheats { file: None, imports: Vec::new(), latin1: false, code: 0..0, live: false, patches: Vec::new(), changed: false, list: Vec::new(), imported: None, adding: None, added: None };
  
+diff --git a/frontend/src/font.rs b/frontend/src/font.rs
+index e172554..9a54734 100644
+--- a/frontend/src/font.rs
++++ b/frontend/src/font.rs
+@@ -15,9 +15,14 @@ const WHITE: u64 = 1;
+ const ATLAS: u64 = 2;
+ const DISC: u64 = 3;
+ const DISC_SIZE: u32 = 64;
++/// a smaller disc, for corners, which sampled further down would be rough.
++const CORNER: u64 = 5;
++const CORNER_SIZE: u32 = 24;
+ const LOGO_ID: u64 = 4;
+ /// the color logo's among the pictures, past any row's.
+ const COLOR_LOGO_ID: u64 = 1 << 16;
++/// the games' icons' past that, each by its game.
++const ICONS: u64 = 1 << 20;
+ 
+ #[derive(Clone, Copy)]
+ struct Glyph {
+@@ -33,15 +38,29 @@ struct Glyph {
+ pub struct Face {
+     glyphs: HashMap<char, Glyph>,
+     pub ascent: f32,
++    texels: f32,
+ }
+ 
+ pub struct Font {
+     pub faces: Vec<Face>,
+     size: [u32; 2],
++    /// texels of the atlas to a unit.
++    texels: f32,
+     /// the atlas as premultiplied white.
+     pixels: Arc<Vec<u8>>,
+     /// the disc as premultiplied white, its edge smoothed.
+     disc: Arc<Vec<u8>>,
++    corner: Arc<Vec<u8>>,
++}
++
++/// a disc as premultiplied white, its edge smoothed.
++fn disc(size: u32) -> Arc<Vec<u8>> {
++    let middle = size as f32 / 2.0;
++    let texel = |at: u32| {
++        let (x, y) = ((at % size) as f32 + 0.5 - middle, (at / size) as f32 + 0.5 - middle);
++        [((middle - x.hypot(y)).clamp(0.0, 1.0) * 255.0) as u8; 4]
++    };
++    Arc::new((0..size * size).flat_map(texel).collect())
+ }
+ 
+ fn read<const N: usize>(data: &[u8], at: &mut usize) -> [u8; N] {
+@@ -52,10 +71,11 @@ fn read<const N: usize>(data: &[u8], at: &mut usize) -> [u8; N] {
+ 
+ impl Font {
+     pub fn load() -> Font {
+-        assert_eq!(&FONT[..4], b"PNF1", "the menu font is not one tools/bake_font.py made");
++        assert_eq!(&FONT[..4], b"PNF2", "the menu font is not one tools/bake_font.py made");
+         let mut at = 4;
+         let u16_at = |at: &mut usize| u16::from_le_bytes(read(FONT, at));
+         let (width, height, count) = (u16_at(&mut at), u16_at(&mut at), u16_at(&mut at));
++        let texels = u16_at(&mut at) as f32 / 100.0;
+         let mut faces = Vec::new();
+         for _ in 0..count {
+             let (_, _, ascent, glyphs) = (u16_at(&mut at), u16_at(&mut at), u16_at(&mut at), u16_at(&mut at));
+@@ -69,34 +89,26 @@ impl Font {
+                     table.insert(char, Glyph { x, y, width: w, height: h, left, top, advance });
+                 }
+             }
+-            faces.push(Face { glyphs: table, ascent: ascent as f32 });
++            faces.push(Face { glyphs: table, ascent: ascent as f32 / texels, texels });
+         }
+         let pixels = FONT[at..at + width as usize * height as usize].iter().flat_map(|&alpha| [alpha; 4]).collect();
+-        let middle = DISC_SIZE as f32 / 2.0;
+-        let disc = (0..DISC_SIZE * DISC_SIZE)
+-            .flat_map(|at| {
+-                let (x, y) = ((at % DISC_SIZE) as f32 + 0.5 - middle, (at / DISC_SIZE) as f32 + 0.5 - middle);
+-                [((middle - x.hypot(y)).clamp(0.0, 1.0) * 255.0) as u8; 4]
+-            })
+-            .collect();
+-        Font { faces, size: [width as u32, height as u32], pixels: Arc::new(pixels), disc: Arc::new(disc) }
++        Font { faces, size: [width as u32, height as u32], texels, pixels: Arc::new(pixels), disc: disc(DISC_SIZE), corner: disc(CORNER_SIZE) }
+     }
+ }
+ 
+ impl Face {
+     pub fn width(&self, text: &str) -> f32 {
+-        text.chars().map(|char| self.glyphs.get(&char).map_or(0.0, |glyph| glyph.advance as f32)).sum()
++        text.chars().map(|char| self.glyphs.get(&char).map_or(0.0, |glyph| glyph.advance as f32)).sum::<f32>() / self.texels
+     }
+ }
+ 
+ /// boxes and text over the screens, in panel pixels from the top left.
+ pub struct Canvas<'a> {
+     font: &'a Font,
+-    boxes: OverlayMesh,
+-    discs: OverlayMesh,
+-    text: OverlayMesh,
+-    logo: Option<OverlayMesh>,
+-    pictures: Vec<(OverlayTexture, OverlayMesh)>,
++    clip: [u32; 4],
++    /// in the order drawn, what is next over what was before.
++    meshes: Vec<OverlayMesh>,
++    pictures: Vec<OverlayTexture>,
+ }
+ 
+ fn quad(mesh: &mut OverlayMesh, [left, top, right, bottom]: [f32; 4], [u0, v0, u1, v1]: [f32; 4], color: [u8; 4]) {
+@@ -115,8 +127,15 @@ pub fn rgba([r, g, b]: [u8; 3], alpha: u8) -> [u8; 4] {
+ 
+ impl<'a> Canvas<'a> {
+     pub fn new(font: &'a Font, (width, height): (u32, u32)) -> Canvas<'a> {
+-        let mesh = |texture| OverlayMesh { texture, clip: [0, 0, width, height], vertices: Vec::new(), indices: Vec::new() };
+-        Canvas { font, boxes: mesh(WHITE), discs: mesh(DISC), text: mesh(ATLAS), logo: None, pictures: Vec::new() }
++        Canvas { font, clip: [0, 0, width, height], meshes: Vec::new(), pictures: Vec::new() }
++    }
++
++    /// where a texture's next quads go, over all there is.
++    fn mesh(&mut self, texture: u64) -> &mut OverlayMesh {
++        if self.meshes.last().is_none_or(|mesh| mesh.texture != texture) {
++            self.meshes.push(OverlayMesh { texture, clip: self.clip, vertices: Vec::new(), indices: Vec::new() });
++        }
++        self.meshes.last_mut().unwrap()
+     }
+ 
+     pub fn measure(&self, face: usize, text: &str) -> f32 {
+@@ -134,11 +153,25 @@ impl<'a> Canvas<'a> {
+     }
+ 
+     pub fn disc(&mut self, [x, y]: [f32; 2], radius: f32, color: [u8; 4]) {
+-        quad(&mut self.discs, [x - radius, y - radius, x + radius, y + radius], [0.0, 0.0, 1.0, 1.0], color);
++        quad(self.mesh(DISC), [x - radius, y - radius, x + radius, y + radius], [0.0, 0.0, 1.0, 1.0], color);
+     }
+ 
+     pub fn fill(&mut self, area: [f32; 4], color: [u8; 4]) {
+-        quad(&mut self.boxes, area, [0.0, 0.0, 1.0, 1.0], color);
++        quad(self.mesh(WHITE), area, [0.0, 0.0, 1.0, 1.0], color);
++    }
++
++    /// a box with its corners rounded.
++    pub fn round(&mut self, [left, top, right, bottom]: [f32; 4], radius: f32, color: [u8; 4]) {
++        let radius = radius.min((right - left) / 2.0).min((bottom - top) / 2.0);
++        let mesh = self.mesh(CORNER);
++        let (across, down) = ([left, left + radius, right - radius, right], [top, top + radius, bottom - radius, bottom]);
++        // the corners a quarter of the disc each, the rest its middle texel
++        let part = [0.0, 0.5, 0.5, 1.0];
++        for y in 0..3 {
++            for x in 0..3 {
++                quad(mesh, [across[x], down[y], across[x + 1], down[y + 1]], [part[x], part[y], part[x + 1], part[y + 1]], color);
++            }
++        }
+     }
+ 
+     /// a frame width pixels wide inside the area.
+@@ -151,18 +184,21 @@ impl<'a> Canvas<'a> {
+     /// text from x, its top at y, in face size, right aligned at x when
+     /// right is set.
+     pub fn text(&mut self, face: usize, text: &str, x: f32, y: f32, color: [u8; 4], right: bool) {
+-        let face = &self.font.faces[face];
+-        let [width, height] = self.font.size.map(|size| size as f32);
+-        let mut pen = if right { x - face.width(text) } else { x };
+-        let baseline = (y + face.ascent).round();
++        let font = self.font;
++        let (face, texels) = (&font.faces[face], font.texels);
++        let [width, height] = font.size.map(|size| size as f32);
++        // on whole texels, which are a tall panel's pixels
++        let mut pen = ((if right { x - face.width(text) } else { x }) * texels).round();
++        let baseline = ((y + face.ascent) * texels).round();
++        let mesh = self.mesh(ATLAS);
+         for char in text.chars() {
+             let Some(&glyph) = face.glyphs.get(&char) else { continue };
+             if glyph.width > 0 {
+-                let left = (pen + glyph.left as f32).round();
+-                let top = baseline + glyph.top as f32;
++                let (left, top) = (pen + glyph.left as f32, baseline + glyph.top as f32);
++                let area = [left, top, left + glyph.width as f32, top + glyph.height as f32].map(|side| side / texels);
+                 let (u, v) = (glyph.x as f32 / width, glyph.y as f32 / height);
+                 let (du, dv) = (glyph.width as f32 / width, glyph.height as f32 / height);
+-                quad(&mut self.text, [left, top, left + glyph.width as f32, top + glyph.height as f32], [u, v, u + du, v + dv], color);
++                quad(mesh, area, [u, v, u + du, v + dv], color);
+             }
+             pen += glyph.advance as f32;
+         }
+@@ -176,19 +212,30 @@ impl<'a> Canvas<'a> {
+     /// the monochrome logo in color, its top left at x, y.
+     pub fn logo(&mut self, x: f32, y: f32, color: [u8; 4]) {
+         let [width, height] = Canvas::logo_size();
+-        let clip = self.boxes.clip;
+-        let mesh = self.logo.get_or_insert_with(|| OverlayMesh { texture: LOGO_ID, clip, vertices: Vec::new(), indices: Vec::new() });
+-        quad(mesh, [x, y, x + width, y + height], [0.0, 0.0, 1.0, 1.0], color);
++        quad(self.mesh(LOGO_ID), [x, y, x + width, y + height], [0.0, 0.0, 1.0, 1.0], color);
+     }
+ 
+-    /// an RGBA picture of the size given over the area, id its own among the
+-    /// pictures drawn.
+-    pub fn picture(&mut self, id: u64, size: [u32; 2], pixels: &[u8], area: [f32; 4]) {
+-        let id = LOGO_ID + 1 + id;
+-        let mut mesh = OverlayMesh { texture: id, clip: self.boxes.clip, vertices: Vec::new(), indices: Vec::new() };
+-        quad(&mut mesh, area, [0.0, 0.0, 1.0, 1.0], [255; 4]);
+-        let linear = !(area[2] - area[0]).round().rem_euclid(size[0] as f32).eq(&0.0);
+-        self.pictures.push((OverlayTexture { id, offset: None, size, pixels: pixels.to_vec(), linear }, mesh));
++    /// a game's icon, square, over the area, its corners rounded.
++    pub fn icon(&mut self, game: &str, side: u32, pixels: &[u8], [x, y]: [f32; 2], wide: f32) {
++        let mut pixels = pixels.to_vec();
++        let radius = side as f32 / 6.0;
++        for (at, texel) in pixels.chunks_exact_mut(4).enumerate() {
++            let into = |at: u32| radius - (at as f32 + 0.5).min(side as f32 - at as f32 - 0.5);
++            let (x, y) = (into(at as u32 % side), into(at as u32 / side));
++            if x > 0.0 && y > 0.0 {
++                let part = (radius - x.hypot(y) + 0.5).clamp(0.0, 1.0);
++                texel.iter_mut().for_each(|value| *value = (*value as f32 * part) as u8);
++            }
++        }
++        let id = ICONS + (zakuro_core::mods::hash(game.as_bytes()) >> 24);
++        self.picture(id, [side, side], pixels, [x, y, x + wide, y + wide]);
++    }
++
++    fn picture(&mut self, id: u64, size: [u32; 2], pixels: Vec<u8>, area: [f32; 4]) {
++        quad(self.mesh(id), area, [0.0, 0.0, 1.0, 1.0], [255; 4]);
++        if !self.pictures.iter().any(|picture| picture.id == id) {
++            self.pictures.push(OverlayTexture { id, offset: None, size, pixels: Arc::new(pixels), linear: true });
++        }
+     }
+ 
+     /// the logo in its own colors, its top left at x, y. how wide it is.
+@@ -198,7 +245,7 @@ impl<'a> Canvas<'a> {
+         let width = height * across as f32 / down as f32;
+         let mut pixels: Vec<u8> = COLOR_LOGO[4..].chunks_exact(4).flat_map(|p| rgba([p[0], p[1], p[2]], p[3])).collect();
+         // halved to near its size, a texture sampled further down flickers
+-        while down as f32 >= height * 1.5 {
++        while down as f32 >= height * self.font.texels * 1.5 {
+             let (half, rows) = (across / 2, down / 2);
+             let texel = |x: usize, y: usize, c: usize| pixels[(y * across + x) * 4 + c] as u32;
+             pixels = (0..half * rows * 4)
+@@ -210,26 +257,22 @@ impl<'a> Canvas<'a> {
+             (across, down) = (half, rows);
+         }
+         // one of each size
+-        self.picture(COLOR_LOGO_ID + across as u64, [across as u32, down as u32], &pixels, [x, y, x + width, y + height]);
++        self.picture(COLOR_LOGO_ID + across as u64, [across as u32, down as u32], pixels, [x, y, x + width, y + height]);
+         width
+     }
+ 
+     pub fn finish(self) -> Overlay {
++        let texture = |id, size, pixels: &Arc<Vec<u8>>| OverlayTexture { id, offset: None, size, pixels: pixels.clone(), linear: true };
+         let mut textures = vec![
+-            OverlayTexture { id: WHITE, offset: None, size: [1, 1], pixels: vec![255; 4], linear: false },
+-            OverlayTexture { id: ATLAS, offset: None, size: self.font.size, pixels: self.font.pixels.to_vec(), linear: false },
+-            OverlayTexture { id: DISC, offset: None, size: [DISC_SIZE; 2], pixels: self.font.disc.to_vec(), linear: true },
++            texture(WHITE, [1, 1], &Arc::new(vec![255; 4])),
++            texture(ATLAS, self.font.size, &self.font.pixels),
++            texture(DISC, [DISC_SIZE; 2], &self.font.disc),
++            texture(CORNER, [CORNER_SIZE; 2], &self.font.corner),
+         ];
+-        let mut meshes = vec![self.boxes, self.discs, self.text];
+-        if let Some(logo) = self.logo {
+-            let [width, height] = Canvas::logo_size().map(|side| side as u32);
+-            textures.push(OverlayTexture { id: LOGO_ID, offset: None, size: [width, height], pixels: LOGO[4..].iter().flat_map(|&alpha| [alpha; 4]).collect(), linear: false });
+-            meshes.push(logo);
+-        }
+-        for (texture, mesh) in self.pictures {
+-            textures.push(texture);
+-            meshes.push(mesh);
++        if self.meshes.iter().any(|mesh| mesh.texture == LOGO_ID) {
++            textures.push(texture(LOGO_ID, Canvas::logo_size().map(|side| side as u32), &Arc::new(LOGO[4..].iter().flat_map(|&alpha| [alpha; 4]).collect())));
+         }
+-        Overlay { textures, meshes, free: Vec::new(), whole: false, bottom: false }
++        textures.extend(self.pictures);
++        Overlay { textures, meshes: self.meshes, free: Vec::new(), whole: false, bottom: false, size: None }
+     }
+ }
 diff --git a/frontend/src/gamepad.rs b/frontend/src/gamepad.rs
 new file mode 100644
 index 0000000..d0df606
@@ -2818,10 +3241,23 @@ index 0000000..d0df606
 +    }
 +}
 diff --git a/frontend/src/input.rs b/frontend/src/input.rs
-index cf77a11..0018c90 100644
+index cf77a11..009afa4 100644
 --- a/frontend/src/input.rs
 +++ b/frontend/src/input.rs
-@@ -585,6 +585,9 @@ pub fn touchscreens() -> Vec<(String, bool)> {
+@@ -31,6 +31,12 @@ pub const LEFT: u16 = 546;
+ pub const RIGHT: u16 = 547;
+ /// a stick pushed past halfway up, down, left or right, as a key of its own
+ /// that binds as a button does.
++/// the keys held, the left stick's as the d-pad's too, for what a menu moves by.
++pub fn steered(keys: &HashSet<u16>) -> HashSet<u16> {
++    let stick = LEFT_STICK.into_iter().zip([UP, DOWN, LEFT, RIGHT]).filter(|(stick, _)| keys.contains(stick));
++    keys.iter().copied().chain(stick.map(|(_, key)| key)).collect()
++}
++
+ pub const LEFT_STICK: [u16; 4] = [0x1000, 0x1001, 0x1002, 0x1003];
+ pub const RIGHT_STICK: [u16; 4] = [0x1004, 0x1005, 0x1006, 0x1007];
+ /// the touch controls' button that blows into the microphone.
+@@ -585,6 +591,9 @@ pub fn touchscreens() -> Vec<(String, bool)> {
  /// whether the game has a motion sensor on, the device's own read only then.
  pub static MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
  
@@ -2831,7 +3267,7 @@ index cf77a11..0018c90 100644
  /// one of the device's motion sensors as Linux's IIO shows it, a file an axis.
  struct MotionSensor {
      axes: [std::fs::File; 3],
-@@ -659,7 +662,7 @@ pub fn read_motion(pad: Arc<Mutex<Pad>>) {
+@@ -659,7 +668,7 @@ pub fn read_motion(pad: Arc<Mutex<Pad>>) {
      log::info!("motion sensors: accelerometer {}, gyroscope {}", accelerometer.is_some(), gyroscope.is_some());
      let mut still = Rest::default();
      std::thread::spawn(move || loop {
@@ -2840,7 +3276,7 @@ index cf77a11..0018c90 100644
              // m/s² to g, the reaction to gravity the other way round
              let acceleration = accelerometer.as_ref().and_then(MotionSensor::read).map_or([0.0, -1.0, 0.0], |axes| axes.map(|c| c / -9.80665));
              let rotation = gyroscope.as_ref().and_then(MotionSensor::read).map_or([0.0; 3], |axes| still.without(axes.map(f32::to_degrees)));
-@@ -1166,6 +1169,8 @@ impl Shortcut {
+@@ -1166,6 +1175,8 @@ impl Shortcut {
      /// OSH PB's Select and Start quit too.
      pub fn defaults(self, osh: bool) -> Vec<Vec<u16>> {
          match self {
@@ -3010,8 +3446,102 @@ index cb343a2..4f5615c 100644
  }
  
  /// bytes free on the card the folder is on.
+diff --git a/frontend/src/keyboard.rs b/frontend/src/keyboard.rs
+index c2f1068..05767ef 100644
+--- a/frontend/src/keyboard.rs
++++ b/frontend/src/keyboard.rs
+@@ -14,13 +14,8 @@ use zakuro_gpu::Typed;
+ use crate::font::{rgba, Canvas};
+ use crate::input::{A, B, DOWN, LEFT, R1, RIGHT, SELECT, START, UP, X, Y};
+ 
+-const PANEL: [u8; 3] = [13, 20, 32];
+-const EDGE: [u8; 3] = [40, 110, 210];
+-const KEY: [u8; 3] = [24, 36, 56];
+-const HIGHLIGHT: [u8; 3] = [24, 64, 124];
+-const TEXT: [u8; 3] = [230, 238, 248];
+-const DIM: [u8; 3] = [130, 152, 182];
+-const WARNING: [u8; 3] = [255, 196, 90];
++use crate::menu::{button, hints, ACCENT, CARD as KEY, DIM, HIGHLIGHT, LINE, PANEL, TEXT, WARNING};
++
+ const BIG: usize = 0;
+ const SMALL: usize = 1;
+ 
+@@ -293,6 +288,7 @@ impl Keyboard {
+     /// the keys held this frame, d-pad presses repeating while held, and a
+     /// finger on the bottom screen, in its pixels.
+     pub fn input(&mut self, keys: &HashSet<u16>, finger: Option<(f32, f32)>) -> Outcome {
++        let keys = &crate::input::steered(keys);
+         let direction = [UP, DOWN, LEFT, RIGHT].into_iter().find(|key| keys.contains(key));
+         self.held = if direction.is_some_and(|key| self.last.contains(&key)) { self.held + 1 } else { 0 };
+         let repeat = self.held == 0 || (self.held >= 18 && self.held.is_multiple_of(4));
+@@ -358,14 +354,13 @@ impl Keyboard {
+     pub fn draw(&self, canvas: &mut Canvas) {
+         let (x0, y0, x1, y1) = (0.0, 0.0, 640.0, 480.0);
+         canvas.fill([x0, y0, x1, y1], rgba(PANEL, 255));
+-        canvas.fill([x0, y0, x1, y0 + 2.0], rgba(EDGE, 255));
+         let hint = if self.request.hint.is_empty() { "Type here" } else { &self.request.hint };
+         canvas.text(BIG, hint, x0 + 14.0, y0 + 10.0, rgba(DIM, 255), false);
+         if self.lines {
+             // the last lines, each line's end showing when it is longer
+             // than the box, and how many there are or what went wrong
+             let field = [x0 + 12.0, y0 + 32.0, x1 - 12.0, y0 + 114.0];
+-            canvas.fill(field, rgba(KEY, 255));
++            canvas.round(field, 8.0, rgba(KEY, 255));
+             let lines: Vec<&str> = self.text.split('\n').collect();
+             let shown = &lines[lines.len().saturating_sub(SHOWN_LINES)..];
+             for (at, line) in shown.iter().enumerate() {
+@@ -386,7 +381,7 @@ impl Keyboard {
+             // the text so far, hidden for a password, its end showing when it
+             // is longer than the box
+             let field = [x0 + 12.0, y0 + 44.0, x1 - 12.0, y0 + 88.0];
+-            canvas.fill(field, rgba(KEY, 255));
++            canvas.round(field, 8.0, rgba(KEY, 255));
+             let room = field[2] - field[0] - 90.0;
+             let mut shown: String = if self.request.password { "*".repeat(self.text.chars().count()) } else { self.text.clone() };
+             while !shown.is_empty() && canvas.measure(BIG, &shown) > room {
+@@ -404,7 +399,10 @@ impl Keyboard {
+         for (row, keys) in areas.iter().enumerate() {
+             for (column, &area) in keys.iter().enumerate() {
+                 let selected = (self.row, self.column) == (row, column);
+-                canvas.fill(area, rgba(if selected { HIGHLIGHT } else { KEY }, 255));
++                if selected {
++                    canvas.round([area[0] - 1.5, area[1] - 1.5, area[2] + 1.5, area[3] + 1.5], 9.0, rgba(ACCENT, 255));
++                }
++                canvas.round(area, 8.0, rgba(if selected { HIGHLIGHT } else { KEY }, 255));
+                 let (label, color) = match rows.get(row) {
+                     Some(keys) => (keys[column].to_string(), TEXT),
+                     None => match items[column].0 {
+@@ -423,15 +421,20 @@ impl Keyboard {
+                 canvas.text(face, &label, (area[0] + area[2] - canvas.measure(face, &label)) / 2.0, area[1] + if face == BIG { 16.0 } else { 19.0 }, rgba(color, 255), false);
+             }
+         }
+-        canvas.fill([x0 + 10.0, y1 - 36.0, x1 - 10.0, y1 - 35.0], rgba([32, 48, 72], 255));
+-        let help = match (self.request.numpad, self.lines) {
+-            (Some(_), _) => "A  type    B  delete",
+-            (None, false) => "A  type    B  delete    X  keys    Y  space",
+-            (None, true) => "A  type    B  delete    X  keys    Y  space    R  new line",
++        canvas.fill([x0, y1 - 37.0, x1, y1 - 36.5], rgba(LINE, 255));
++        let help: &[(&str, &str)] = match (self.request.numpad, self.lines) {
++            (Some(_), _) => &[("A", "Type"), ("B", "Delete")],
++            (None, false) => &[("A", "Type"), ("B", "Delete"), ("X", "Keys"), ("Y", "Space")],
++            (None, true) => &[("A", "Type"), ("B", "Delete"), ("X", "Keys"), ("Y", "Space"), ("R1", "New line")],
+         };
+-        canvas.text(SMALL, help, x0 + 14.0, y1 - 28.0, rgba(DIM, 255), false);
+-        let start = self.request.buttons.last().map_or("OK", String::as_str);
+-        canvas.text(SMALL, &format!("Start  {start}"), x1 - 14.0, y1 - 28.0, rgba(DIM, 255), true);
++        let mut x = x0 + 14.0;
++        for (name, does) in help {
++            x += button(canvas, name, x, y1 - 28.0) + 6.0;
++            canvas.text(SMALL, does, x, y1 - 26.0, rgba(DIM, 255), false);
++            x += canvas.measure(SMALL, does) + 14.0;
++        }
++        let ends: Vec<(&str, &str)> = [("Select", self.request.buttons.first().filter(|_| self.request.buttons.len() > 1)), ("Start", self.request.buttons.last())].into_iter().filter_map(|(name, label)| Some((name, label?.as_str()))).collect();
++        hints(canvas, x1 - 14.0, y1 - 28.0, &ends);
+     }
+ }
+ 
 diff --git a/frontend/src/lib.rs b/frontend/src/lib.rs
-index 7703a05..7e12548 100644
+index 7703a05..387e4cd 100644
 --- a/frontend/src/lib.rs
 +++ b/frontend/src/lib.rs
 @@ -23,6 +23,7 @@
@@ -3077,11 +3607,74 @@ index 7703a05..7e12548 100644
                      input::read_touch(device, bottom, pad.clone());
                  }
                  input::read_motion(pad.clone());
+@@ -1031,10 +1043,10 @@ pub fn run(mut args: Vec<String>) {
+             // they would lose it paused
+             if menu.open && !download_play && !zakuro_core::services::uds::room(&system).is_empty() {
+                 if !menu_drawn || menu_shown.is_none() {
+-                    let mut canvas = Canvas::new(&font, PANEL);
++                    let mut canvas = Canvas::new(&font, manage::PANEL);
+                     menu::set_wireless(zakuro_core::services::uds::activity(&system), zakuro_core::services::uds::found(&system), zakuro_core::services::uds::room(&system), zakuro_core::services::uds::room_status(&system), &settings);
+                     menu.draw(&mut canvas, &settings, &game, &profile, &title);
+-                    (menu_shown, menu_drawn) = (Some(Arc::new(canvas.finish())), true);
++                    (menu_shown, menu_drawn) = (Some(Arc::new(Overlay { size: Some(manage::PANEL.into()), ..canvas.finish() })), true);
+                 }
+             } else if menu.open {
+                 if menu_shown.take().is_some() {
+@@ -1043,10 +1055,10 @@ pub fn run(mut args: Vec<String>) {
+                 let drawn_controls = controls_overlay.as_ref().map(|overlay| Arc::as_ptr(overlay) as usize);
+                 if !menu_drawn || drawn_controls != menu_controls {
+                     if !menu_drawn {
+-                        let mut canvas = Canvas::new(&font, PANEL);
++                        let mut canvas = Canvas::new(&font, manage::PANEL);
+                         menu::set_wireless(zakuro_core::services::uds::activity(&system), zakuro_core::services::uds::found(&system), zakuro_core::services::uds::room(&system), zakuro_core::services::uds::room_status(&system), &settings);
+                         menu.draw(&mut canvas, &settings, &game, &profile, &title);
+-                        overlay = Some(Arc::new(canvas.finish()));
++                        overlay = Some(Arc::new(Overlay { size: Some(manage::PANEL.into()), ..canvas.finish() }));
+                     }
+                     system.present_panel(layout::shown(&settings), None, overlays(&overlay, &controls_overlay), settings.smooth, None, false);
+                     (menu_drawn, menu_controls) = (true, drawn_controls);
 diff --git a/frontend/src/manage.rs b/frontend/src/manage.rs
-index 5ead2f4..b3a3451 100644
+index 5ead2f4..01b31f1 100644
 --- a/frontend/src/manage.rs
 +++ b/frontend/src/manage.rs
-@@ -46,6 +46,11 @@ struct Progress {
+@@ -16,20 +16,28 @@ use zakuro_core::System;
+ 
+ use crate::cheats::Cheats;
+ use crate::font::{rgba, Canvas, Font};
+-use crate::input::{self, Pad, A, B, DOWN, L1, LEFT, LEFT_STICK, R1, RIGHT, START, UP, X};
++use crate::input::{self, Pad, A, B, DOWN, L1, L2, LEFT, LEFT_STICK, R1, R2, RIGHT, START, UP, X};
+ use crate::installed::{self, size_text, Found, Import, Installed};
+ use crate::keyboard::{Keyboard, Outcome};
+-use crate::menu::{self, Action, Menu, ACCENT, BIG, DIM, HEADER, HIGHLIGHT, SMALL, TEXT, WARNING};
++use crate::menu::{self, Action, Menu, ACCENT, BIG, DIM, HIGHLIGHT, SMALL, TEXT, TITLE, WARNING};
+ use crate::profile::{self, Profile, Under};
+ use crate::settings::{self, Advanced, GameSettings, Settings};
+ use crate::Typing;
+ 
+-const PANEL: (u32, u32) = crate::PANEL;
+-/// a row of a list, how many fit, and how many of the games to add over
+-/// their choices.
+-const ROW: f32 = 52.0;
+-const ROWS: usize = 7;
+-const ADDS: usize = 4;
++/// the app's own size: a panel of 16 to 9, in units the font is baked for, two
++/// and a quarter pixels each on the Thor's 1920 by 1080.
++pub const PANEL: (u32, u32) = (853, 480);
++/// the Thor's second screen, 1240 by 1080, in the same.
++const BOTTOM: (u32, u32) = (551, 480);
++/// the margin, where a page starts and ends, and the right end of a list with
++/// a card beside it.
++const EDGE: f32 = 28.0;
++const TOP: f32 = 70.0;
++const FOOT: f32 = 426.0;
++const LIST: f32 = 530.0;
++/// a row of a list, and how many fit.
++const ROW: f32 = 50.8;
++const PAGE: usize = 7;
+ /// the battery a build starts from and is stopped at, in percent, when
+ /// nothing charges it.
+ const STARTS: i64 = 20;
+@@ -46,6 +54,11 @@ struct Progress {
      done: usize,
      total: usize,
      error: Option<String>,
@@ -3093,7 +3686,7 @@ index 5ead2f4..b3a3451 100644
  }
  
  impl Progress {
-@@ -59,6 +64,12 @@ impl Progress {
+@@ -59,6 +72,12 @@ impl Progress {
          }
          if let Some(error) = line.strip_prefix("== failed ") {
              self.error = Some(error.to_owned());
@@ -3106,7 +3699,7 @@ index 5ead2f4..b3a3451 100644
          } else if let Some(step) = line.strip_prefix("== ") {
              self.step = match step {
                  _ if step.starts_with("recompiling") => "Recompiling",
-@@ -125,6 +136,7 @@ impl Job {
+@@ -125,6 +144,7 @@ impl Job {
              Job::Add(_) => "Adding",
              Job::Update(_) => "Updating",
              Job::Shaders(_) => "Preparing",
@@ -3114,7 +3707,7 @@ index 5ead2f4..b3a3451 100644
              Job::Import(..) => "Importing for",
          }
      }
-@@ -278,6 +290,7 @@ enum Choice {
+@@ -278,6 +298,7 @@ enum Choice {
      Mods,
      Textures,
      Save,
@@ -3122,7 +3715,7 @@ index 5ead2f4..b3a3451 100644
      Again,
      Remove,
      /// on the page that asks first.
-@@ -300,8 +313,8 @@ const SETTINGS: [(&str, &str, Opens); 6] = [
+@@ -300,8 +321,8 @@ const SETTINGS: [(&str, &str, Opens); 6] = [
      ("Controls", "Button mapping, sticks, shortcuts", Opens::Menu(menu::Page::Controls)),
      ("Graphics", "Graphics API, GPU driver, frame cap", Opens::Menu(menu::Page::Device)),
      ("Multiplayer", "Download Play, local wireless, rooms", Opens::Menu(menu::Page::Multiplayer)),
@@ -3133,7 +3726,7 @@ index 5ead2f4..b3a3451 100644
  ];
  
  /// a row of the folder looked in.
-@@ -315,6 +328,11 @@ enum Row {
+@@ -315,6 +336,11 @@ enum Row {
      Folder(String),
  }
  
@@ -3145,7 +3738,7 @@ index 5ead2f4..b3a3451 100644
  #[derive(Default)]
  struct Browser {
      folder: PathBuf,
-@@ -363,6 +381,12 @@ struct App {
+@@ -363,6 +389,12 @@ struct App {
      leaves: bool,
      /// the game that plays next.
      plays: Option<String>,
@@ -3158,7 +3751,7 @@ index 5ead2f4..b3a3451 100644
  }
  
  impl App {
-@@ -398,6 +422,9 @@ impl App {
+@@ -398,6 +430,9 @@ impl App {
              since: 0,
              leaves: false,
              plays: None,
@@ -3168,7 +3761,7 @@ index 5ead2f4..b3a3451 100644
          };
          app.reload();
          if app.games.is_empty() && app.direct {
-@@ -447,7 +474,7 @@ impl App {
+@@ -447,7 +482,7 @@ impl App {
              Page::Add => self.found.len() + ADDING.len(),
              Page::Settings => SETTINGS.len(),
              Page::Game | Page::Remove => self.choices().len(),
@@ -3177,7 +3770,7 @@ index 5ead2f4..b3a3451 100644
              Page::About => 1,
              Page::Browse => self.browser.rows.len(),
          }
-@@ -478,6 +505,7 @@ impl App {
+@@ -478,6 +513,7 @@ impl App {
                  (Choice::Mods, plays),
                  (Choice::Textures, plays),
                  (Choice::Save, plays),
@@ -3185,7 +3778,7 @@ index 5ead2f4..b3a3451 100644
                  (Choice::Again, plays && new),
                  (Choice::Remove, true),
              ],
-@@ -493,15 +521,30 @@ impl App {
+@@ -493,15 +529,30 @@ impl App {
          if page == Page::Add {
              self.look();
          }
@@ -3216,7 +3809,7 @@ index 5ead2f4..b3a3451 100644
          self.ticked.retain(|path| self.found.iter().any(|game| game.path == *path));
          self.at[Page::Add as usize] = self.at[Page::Add as usize].min(self.found.len() + ADDING.len() - 1);
      }
-@@ -562,13 +605,19 @@ impl App {
+@@ -562,13 +613,19 @@ impl App {
          }
      }
  
@@ -3237,7 +3830,7 @@ index 5ead2f4..b3a3451 100644
                  NEEDS + if copies { std::fs::metadata(rom).map_or(0, |meta| meta.len()) } else { 0 }
              }
              Job::Update(id) if !self.direct => self.games.iter().find(|game| game.id == *id).map_or(0, |game| game.needs),
-@@ -593,6 +642,7 @@ impl App {
+@@ -593,6 +650,7 @@ impl App {
      fn next(&mut self) {
          while let Some(job) = self.jobs.pop_front() {
              let name = match &job {
@@ -3245,7 +3838,7 @@ index 5ead2f4..b3a3451 100644
                  Job::Add(rom) => self.found.iter().find(|game| game.path == *rom).map(|game| game.name.clone()),
                  Job::Update(id) | Job::Shaders(id) | Job::Import(id, ..) => self.games.iter().find(|game| game.id == *id).map(|game| game.name.clone()),
              };
-@@ -601,7 +651,8 @@ impl App {
+@@ -601,7 +659,8 @@ impl App {
                  self.failed.insert(key, format!("Needs {} free", size_text(needs)));
                  continue;
              }
@@ -3255,7 +3848,7 @@ index 5ead2f4..b3a3451 100644
                  Ok(build) => {
                      self.build = Some(build);
                      return;
-@@ -619,6 +670,7 @@ impl App {
+@@ -619,6 +678,7 @@ impl App {
              (_, Some(why)) if self.of == 1 => why.clone(),
              (Some(began), Some(_)) => format!("{done} {}, {failed} failed", done_to(began)),
              (Some(Job::Shaders(_)), _) => "Shaders built".to_owned(),
@@ -3263,7 +3856,7 @@ index 5ead2f4..b3a3451 100644
              (Some(Job::Import(_, what, _)), _) => format!("{} imported", what.name()),
              (Some(began), _) if self.of == 1 => format!("Game {}", done_to(began)),
              (Some(began), _) => format!("{done} games {}", done_to(began)),
-@@ -643,6 +695,11 @@ impl App {
+@@ -643,6 +703,11 @@ impl App {
      /// takes up what the build did since the last look, whether there is
      /// anything new to show.
      fn poll(&mut self) -> bool {
@@ -3275,7 +3868,7 @@ index 5ead2f4..b3a3451 100644
          let Some(build) = &mut self.build else { return false };
          let before = (build.progress.step, build.progress.done);
          let Some(ended) = build.poll() else {
-@@ -653,6 +710,10 @@ impl App {
+@@ -653,6 +718,10 @@ impl App {
              }
              return changed;
          };
@@ -3286,7 +3879,7 @@ index 5ead2f4..b3a3451 100644
          let Some(job) = self.build.take().map(|build| build.job.clone()) else { return false };
          let had: HashSet<String> = self.games.iter().map(|game| game.id.clone()).collect();
          self.reload();
-@@ -676,12 +737,17 @@ impl App {
+@@ -676,12 +745,17 @@ impl App {
              }
              (Ok(()), Job::Add(rom)) => {
                  self.ticked.remove(&rom);
@@ -3304,7 +3897,7 @@ index 5ead2f4..b3a3451 100644
                  if self.settings.precache {
                      new.into_iter().for_each(|id| self.jobs.push_front(Job::Shaders(id)));
                  }
-@@ -691,6 +757,25 @@ impl App {
+@@ -691,6 +765,25 @@ impl App {
                      self.jobs.push_front(Job::Shaders(id));
                  }
              }
@@ -3330,7 +3923,81 @@ index 5ead2f4..b3a3451 100644
              (Ok(()), Job::Import(id, ..)) => self.open(&id),
              (Ok(()), Job::Shaders(_)) => {}
          }
-@@ -870,6 +955,7 @@ impl App {
+@@ -701,6 +794,13 @@ impl App {
+     /// the buttons held now, and a finger on the keyboard when that is up;
+     /// whether there is anything new to show.
+     fn step(&mut self, mut keys: HashSet<u16>, finger: Option<(f32, f32)>) -> bool {
++        if !self.menu.binding() {
++            for (stick, key) in LEFT_STICK.into_iter().zip([UP, DOWN, LEFT, RIGHT]) {
++                if keys.contains(&stick) {
++                    keys.insert(key);
++                }
++            }
++        }
+         if let Some((open, asks)) = &mut self.typing {
+             let outcome = open.input(&keys, finger);
+             let asks = *asks;
+@@ -715,23 +815,16 @@ impl App {
+             }
+             return true;
+         }
+-        if !self.menu.binding() {
+-            for (stick, key) in LEFT_STICK.into_iter().zip([UP, DOWN, LEFT, RIGHT]) {
+-                if keys.contains(&stick) {
+-                    keys.insert(key);
+-                }
+-            }
+-        }
+         let held = std::mem::replace(&mut self.held, keys.clone());
+         if self.menu.open {
+             return self.step_menu(&keys);
+         }
+         // up and down go on while held, as in the menu
+-        let moving = [UP, DOWN].into_iter().find(|key| keys.contains(key) && held.contains(key));
++        let moving = [UP, DOWN, L2, R2].into_iter().find(|key| keys.contains(key) && held.contains(key));
+         self.since = if moving.is_some() { self.since + 1 } else { 0 };
+         let again = moving.filter(|_| self.since >= 18 && self.since.is_multiple_of(5));
+         let mut new = false;
+-        for key in [UP, DOWN, LEFT, RIGHT, L1, R1, A, B, X, START] {
++        for key in [UP, DOWN, LEFT, RIGHT, L1, R1, L2, R2, A, B, X, START] {
+             if !self.menu.open && !self.leaves && (again == Some(key) || keys.contains(&key) && !held.contains(&key)) {
+                 self.input(key);
+                 new = true;
+@@ -796,13 +889,21 @@ impl App {
+         let tab = TABS.iter().position(|(page, _)| *page == self.page);
+         match key {
+             UP | DOWN => self.at[self.page as usize] = (self.on() + if key == UP { rows - 1 } else { 1 }) % rows,
++            L2 | R2 => {
++                let on = self.on();
++                self.at[self.page as usize] = if key == L2 { on.saturating_sub(PAGE) } else { (on + PAGE).min(rows - 1) };
++            }
++            // the games and what goes with them are beside each other
++            LEFT if self.page == Page::Add && self.on() >= self.found.len() && !self.found.is_empty() => self.at[Page::Add as usize] = 0,
++            RIGHT if self.page == Page::Add && self.on() < self.found.len() => self.at[Page::Add as usize] = self.found.len() + 3,
+             L1 | R1 => {
+                 let shown: Vec<Page> = TABS.iter().map(|(page, _)| *page).filter(|page| self.direct || *page != Page::Add).collect();
+                 if let Some(at) = shown.iter().position(|page| *page == self.page) {
+                     self.go(shown[(at + if key == L1 { shown.len() - 1 } else { 1 }) % shown.len()]);
+                 }
+             }
+-            B if tab.is_some() => self.leaves = true,
++            B if tab.is_some() && asked => self.leaves = true,
++            B if tab.is_some() => self.confirm = true,
+             B => self.back(),
+             X if self.page == Page::Games => match self.listed() {
+                 Some(game) if game.plays() => {
+@@ -852,8 +953,8 @@ impl App {
+             Page::Add => {
+                 match on - self.found.len() {
+                     0 if a => return self.browse(None),
+-                    1 => self.settings.precache = !self.settings.precache,
+-                    2 => self.settings.keep_rom = !self.settings.keep_rom,
++                    1 if a => self.settings.precache = !self.settings.precache,
++                    2 if a => self.settings.keep_rom = !self.settings.keep_rom,
+                     3 if a => return self.add(),
+                     _ => return,
+                 }
+@@ -870,6 +971,7 @@ impl App {
                          self.note = self.report(&id).to_owned();
                      }
                  }
@@ -3338,7 +4005,7 @@ index 5ead2f4..b3a3451 100644
                  _ => {}
              },
              Page::Browse if a => self.pick_folder(on, asked),
-@@ -887,6 +973,7 @@ impl App {
+@@ -887,6 +989,7 @@ impl App {
                          Choice::Mods => self.menu.show_page(menu::Page::Mods, Under::OneGame, &self.held),
                          Choice::Textures => self.browse(Some(Import::Textures)),
                          Choice::Save => self.browse(Some(Import::Save)),
@@ -3346,7 +4013,7 @@ index 5ead2f4..b3a3451 100644
                          Choice::Remove => {
                              self.delete_saves = false;
                              self.go(Page::Remove);
-@@ -902,6 +989,39 @@ impl App {
+@@ -902,6 +1005,39 @@ impl App {
          }
      }
  
@@ -3386,7 +4053,7 @@ index 5ead2f4..b3a3451 100644
      fn remove(&mut self) {
          let Some(name) = self.opened().map(|game| game.name.clone()) else { return };
          self.note = match installed::remove(&self.folders, &self.id, self.delete_saves) {
-@@ -925,6 +1045,7 @@ impl App {
+@@ -925,6 +1061,7 @@ impl App {
      fn browse(&mut self, what: Option<Import>) {
          let start = match what {
              None => self.rom_folder(),
@@ -3394,7 +4061,7 @@ index 5ead2f4..b3a3451 100644
              Some(_) if self.browser.what.is_some() && self.browser.folder.is_dir() => self.browser.folder.clone(),
              Some(_) => self.rom_folder(),
          };
-@@ -935,7 +1056,9 @@ impl App {
+@@ -935,7 +1072,9 @@ impl App {
  
      /// the folder shown, on the row of the one come from.
      fn look_in(&mut self, folder: PathBuf, from: Option<Row>) {
@@ -3405,7 +4072,7 @@ index 5ead2f4..b3a3451 100644
          let mut inside: Vec<String> = entries.iter().filter(|(_, folder)| *folder).map(|(name, _)| name.clone()).collect();
          inside.sort_by_key(|name| name.to_lowercase());
          let pack = self.browser.what == Some(Import::Textures) && self.folders.textures(&self.id).is_dir();
-@@ -965,7 +1088,11 @@ impl App {
+@@ -965,7 +1104,11 @@ impl App {
              Some(Row::Use) => {
                  self.back();
                  match self.browser.what {
@@ -3418,19 +4085,181 @@ index 5ead2f4..b3a3451 100644
                      None => {
                          self.settings.rom_folder = Some(folder);
                          settings::save(&self.settings_path, &self.settings);
-@@ -1005,7 +1132,10 @@ impl App {
-             Page::Game | Page::Remove => self.opened().map_or("", |game| named(canvas, game)).to_owned(),
-             Page::Storage => "Storage".to_owned(),
-             Page::About => "About".to_owned(),
--            Page::Browse => self.browser.what.map_or("ROM folder".to_owned(), |what| format!("Import {}", what.name().to_lowercase())),
+@@ -990,6 +1133,84 @@ impl App {
+         }
+     }
+ 
++    /// the buttons that do something where the app is, the main ones first,
++    /// with what each does.
++    fn buttons(&self) -> Vec<(&'static str, &'static str)> {
++        if self.build.is_some() {
++            return vec![("B", "Stop")];
++        }
++        if self.typing.is_some() {
++            return Vec::new();
++        }
++        if self.menu.open {
++            return self.menu.buttons(&self.settings, &self.profile);
++        }
++        match self.page {
++            Page::Games if self.games.is_empty() => vec![("B", "Quit")],
++            Page::Games if self.listed().is_none() => vec![("A", "Update all"), ("B", "Quit")],
++            Page::Games => vec![("A", "Open"), ("X", "Play"), ("B", "Quit")],
++            Page::Add if self.found.is_empty() => vec![("A", "Select"), ("B", "Quit")],
++            Page::Add => vec![("A", "Select"), ("X", "Select all"), ("Start", "Add"), ("B", "Quit")],
++            Page::Settings => vec![("A", "Open"), ("B", "Quit")],
++            Page::About => vec![("B", "Back")],
++            _ => vec![("A", "Select"), ("B", "Back")],
++        }
++    }
++
++    /// what moves through the page, for the bottom screen's list.
++    fn moves_by(&self) -> Vec<(&'static str, &'static str)> {
++        if self.build.is_some() || self.typing.is_some() || !self.menu.open && self.page == Page::About {
++            return Vec::new();
++        }
++        let mut moves = vec![("D-pad", "Move, or use the left stick")];
++        if !self.menu.open && self.page == Page::Add {
++            moves.push(("← →", "Between games and options"));
++        }
++        if !self.menu.open && self.rows() > PAGE {
++            moves.push(("L2 R2", "Page up and down"));
++        }
++        if !self.menu.open && TABS.iter().any(|(page, _)| *page == self.page) {
++            moves.push(("L1 R1", "Switch tabs"));
++        }
++        moves
++    }
++
++    /// what the page is, for where there are no tabs.
++    fn heading(&self, canvas: &Canvas) -> String {
++        match self.page {
++            Page::Game => self.opened().map_or("", |game| named(canvas, game)).to_owned(),
++            Page::Remove => "Remove game".to_owned(),
++            Page::Storage => "Storage".to_owned(),
++            Page::About => "About".to_owned(),
 +            Page::Browse => self.browser.what.map_or("ROM folder".to_owned(), |what| match what {
 +                Import::Azahar => "Import from Azahar".to_owned(),
 +                what => format!("Import {}", what.name().to_lowercase()),
 +            }),
-             _ => String::new(),
-         };
++            _ => String::new(),
++        }
++    }
++
++    /// what goes on the panel and on a second one: the keyboard is on that
++    /// where there is one, else over all of this.
++    fn pictures(&self, font: &Font, second: bool) -> Vec<Arc<zakuro_gpu::Overlay>> {
++        let mut pictures = Vec::new();
++        if self.typing.is_none() || second {
++            let mut canvas = Canvas::new(font, PANEL);
++            self.draw(&mut canvas);
++            pictures.push(zakuro_gpu::Overlay { size: Some(PANEL.into()), ..canvas.finish() });
++        }
++        if let Some((open, _)) = &self.typing {
++            let mut canvas = Canvas::new(font, crate::PANEL);
++            open.draw(&mut canvas);
++            pictures.push(zakuro_gpu::Overlay { bottom: true, ..canvas.finish() });
++        } else {
++            let mut canvas = Canvas::new(font, BOTTOM);
++            self.draw_bottom(&mut canvas);
++            pictures.push(zakuro_gpu::Overlay { bottom: true, size: Some(BOTTOM.into()), ..canvas.finish() });
++        }
++        pictures.into_iter().map(Arc::new).collect()
++    }
++
+     fn draw(&self, canvas: &mut Canvas) {
+         let (width, height) = (PANEL.0 as f32, PANEL.1 as f32);
+         if let (true, None) = (self.menu.open, &self.build) {
+@@ -1000,28 +1221,14 @@ impl App {
+         if let Some(build) = &self.build {
+             return self.draw_build(canvas, build);
+         }
+-        let free = if self.free == u64::MAX { String::new() } else { format!("{} free", size_text(self.free)) };
+-        let heading = match self.page {
+-            Page::Game | Page::Remove => self.opened().map_or("", |game| named(canvas, game)).to_owned(),
+-            Page::Storage => "Storage".to_owned(),
+-            Page::About => "About".to_owned(),
+-            Page::Browse => self.browser.what.map_or("ROM folder".to_owned(), |what| format!("Import {}", what.name().to_lowercase())),
+-            _ => String::new(),
+-        };
++        let heading = self.heading(canvas);
          if heading.is_empty() {
-@@ -1039,11 +1169,15 @@ impl App {
+             self.draw_tabs(canvas);
+         } else {
+-            let heading = menu::shortened(canvas, BIG, &heading, width - 110.0 - canvas.measure(SMALL, &free));
++            let heading = menu::shortened(canvas, TITLE, &heading, width - 260.0);
+             menu::header(canvas, &heading);
+         }
+-        canvas.text(SMALL, &free, width - 20.0, 14.0, rgba(DIM, 255), true);
+-        let hint = match self.page {
+-            Page::Games => "A Open   X Play   B Quit",
+-            Page::Add => "A Select   X All   START Add   B Quit",
+-            Page::Settings => "A Open   B Quit",
+-            Page::About => "B Back",
+-            _ => "A Select   B Back",
+-        };
++        menu::status(canvas, width - EDGE, 21.0);
+         match self.page {
+             Page::Games => self.draw_games(canvas),
+             Page::Add => self.draw_add(canvas),
+@@ -1031,136 +1238,253 @@ impl App {
+             Page::About => self.draw_about(canvas),
+             Page::Browse => self.draw_browser(canvas),
+         }
+-        canvas.text(SMALL, hint, width - 20.0, height - 26.0, rgba(DIM, 255), true);
+-        let note = if self.confirm { "Press A again to remove it" } else { &self.note };
+-        let note = menu::shortened(canvas, SMALL, note, width - 60.0 - canvas.measure(SMALL, hint));
+-        canvas.text(SMALL, &note, 20.0, height - 26.0, rgba(WARNING, 255), false);
++        let note = match self.confirm {
++            true if self.page == Page::Browse => "Press A again to remove it",
++            true => "Press B again to quit",
++            false => &self.note,
++        };
++        menu::footer(canvas, &self.buttons(), note);
++    }
++
++    /// the second screen's: what the buttons do on the page, as the Thor's
++    /// has the room for.
++    fn draw_bottom(&self, canvas: &mut Canvas) {
++        let (width, height) = (BOTTOM.0 as f32, BOTTOM.1 as f32);
++        canvas.fill([0.0, 0.0, width, height], rgba(menu::PANEL, 255));
++        canvas.color_logo(28.0, 22.0, 32.0);
++        canvas.text(BIG, "Pocket Armada", 72.0, 28.0, rgba(TEXT, 255), false);
++        menu::status(canvas, width - 28.0, 29.0);
++        let (title, line) = match (&self.build, self.menu.open) {
++            (Some(_), _) => ("Working".to_owned(), "Keep the Thor charged. You can stop at any time.".to_owned()),
++            (_, true) => (self.menu.page.title(self.profile.under).to_owned(), "Changes are saved as you make them.".to_owned()),
++            _ => match self.page {
++                Page::Games => match self.listed() {
++                    Some(game) => (named(canvas, game).to_owned(), self.state(game).0),
++                    None if self.games.is_empty() => ("Games".to_owned(), "Add your games to start playing.".to_owned()),
++                    None => ("Update all".to_owned(), format!("{} to update", games(self.outdated()))),
++                },
++                Page::Add => ("Add games".to_owned(), format!("{} found, {} selected", games(self.found.len()), self.ticked.len())),
++                Page::Settings => (SETTINGS[self.on()].0.to_owned(), SETTINGS[self.on()].1.to_owned()),
++                Page::Game => (self.heading(canvas), self.opened().map_or(String::new(), |game| self.state(game).0)),
++                _ => (self.heading(canvas), String::new()),
++            },
++        };
++        let title = menu::shortened(canvas, TITLE, &title, width - 56.0);
++        canvas.text(TITLE, &title, 28.0, 82.0, rgba(TEXT, 255), false);
++        let line = menu::shortened(canvas, SMALL, &line, width - 56.0);
++        canvas.text(SMALL, &line, 28.0, 114.0, rgba(DIM, 255), false);
++        let (buttons, moves) = (self.buttons(), self.moves_by());
++        let tall = 38.0;
++        let count = buttons.len() + moves.len();
++        if count > 0 {
++            canvas.round([28.0, 148.0, width - 28.0, 160.0 + count as f32 * tall + 8.0], 10.0, rgba(menu::CARD, 255));
++        }
++        for (index, (button, does)) in buttons.iter().chain(&moves).enumerate() {
++            let top = 158.0 + index as f32 * tall;
++            if index > 0 {
++                canvas.fill([44.0, top, width - 44.0, top + 0.5], rgba(menu::LINE, 255));
++            }
++            menu::button(canvas, button, 44.0, top + 9.0);
++            canvas.text(BIG, does, 128.0, top + 10.0, rgba(TEXT, 255), false);
++        }
+     }
  
      fn draw_build(&self, canvas: &mut Canvas, build: &Build) {
          let (width, height) = (PANEL.0 as f32, PANEL.1 as f32);
@@ -3439,80 +4268,545 @@ index 5ead2f4..b3a3451 100644
 +        let azahar = |job: &&Job| matches!(job, Job::Import(_, Import::Azahar, _));
 +        let doing = self.began.as_ref().filter(|began| !azahar(began) && !azahar(&&build.job)).unwrap_or(&build.job).doing();
          let name = if canvas.draws(&build.name) { build.name.clone() } else { build.job.key() };
-         let title = menu::shortened(canvas, BIG, &format!("{doing} {name}"), width - 40.0);
+-        let title = menu::shortened(canvas, BIG, &format!("{doing} {name}"), width - 40.0);
          let (line, part) = build.progress.said();
 -        let games = (self.of > 1).then(|| format!("Game {} of {}", self.of - self.jobs.len(), self.of));
+-        let left = build.remaining().map(menu::time_left);
+-        let logo = 100.0;
+-        canvas.color_logo((width - logo) / 2.0, height / 2.0 - 52.0 - logo, logo);
+-        menu::bar(canvas, PANEL, &title, part, [&line, &games.into_iter().chain(left).collect::<Vec<_>>().join(", "), "Press B to stop"]);
 +        // what goes with a game, its shaders or save, is not one more
 +        let left = self.jobs.iter().filter(|job| self.began.as_ref().is_some_and(|began| std::mem::discriminant(began) == std::mem::discriminant(*job))).count();
-+        let games = (self.of > 1).then(|| format!("Game {} of {}", self.of.saturating_sub(left), self.of));
-         let left = build.remaining().map(menu::time_left);
-         let logo = 100.0;
-         canvas.color_logo((width - logo) / 2.0, height / 2.0 - 52.0 - logo, logo);
-@@ -1175,6 +1309,7 @@ impl App {
++        let of = (self.of > 1).then(|| format!("Game {} of {}", self.of.saturating_sub(left), self.of));
++        let time = build.remaining().map(menu::time_left);
++        let (x0, x1, top) = (width / 2.0 - 230.0, width / 2.0 + 230.0, height / 2.0 - 116.0);
++        canvas.round([x0, top, x1, top + 204.0], 12.0, rgba(menu::CARD, 255));
++        let logo = 52.0;
++        canvas.color_logo(x0 + 24.0, top + 24.0, logo);
++        canvas.text(SMALL, doing, x0 + 92.0, top + 27.0, rgba(DIM, 255), false);
++        let name = menu::shortened(canvas, TITLE, &name, x1 - x0 - 116.0);
++        canvas.text(TITLE, &name, x0 + 92.0, top + 45.0, rgba(TEXT, 255), false);
++        menu::track(canvas, [x0 + 24.0, top + 106.0, x1 - 24.0, top + 114.0], part);
++        canvas.text(BIG, if line.is_empty() { "Starting" } else { &line }, x0 + 24.0, top + 126.0, rgba(TEXT, 255), false);
++        canvas.text(SMALL, &of.into_iter().chain(time).collect::<Vec<_>>().join("  ·  "), x1 - 24.0, top + 128.0, rgba(DIM, 255), true);
++        canvas.fill([x0 + 24.0, top + 156.0, x1 - 24.0, top + 156.5], rgba(menu::LINE, 255));
++        canvas.text(SMALL, "This can take a few minutes for a big game.", x0 + 24.0, top + 171.0, rgba(DIM, 255), false);
++        menu::footer(canvas, &self.buttons(), "");
+     }
+ 
+     fn draw_tabs(&self, canvas: &mut Canvas) {
+-        canvas.fill([0.0, 0.0, PANEL.0 as f32, 44.0], rgba(HEADER, 255));
+-        canvas.color_logo(14.0, 5.0, 34.0);
+-        canvas.text(SMALL, "L", 62.0, 14.0, rgba(DIM, 255), false);
+-        let mut x = 88.0;
++        canvas.color_logo(EDGE, 14.0, 30.0);
++        let mut x = EDGE + 48.0 + menu::button(canvas, "L1", EDGE + 48.0, 19.0) + 16.0;
+         for (page, name) in TABS.iter().filter(|(page, _)| self.direct || *page != Page::Add) {
+             let (wide, on) = (canvas.measure(BIG, name), *page == self.page);
+             if on {
+-                canvas.fill([x - 10.0, 6.0, x + wide + 10.0, 38.0], rgba(HIGHLIGHT, 255));
++                canvas.round([x - 12.0, 14.0, x + wide + 12.0, 44.0], 15.0, rgba(HIGHLIGHT, 255));
+             }
+-            canvas.text(BIG, name, x, 10.0, rgba(if on { TEXT } else { DIM }, 255), false);
+-            x += wide + 32.0;
++            canvas.text(BIG, name, x, 20.0, rgba(if on { TEXT } else { DIM }, 255), false);
++            x += wide + 30.0;
+         }
+-        canvas.text(SMALL, "R", x - 6.0, 14.0, rgba(DIM, 255), false);
++        menu::button(canvas, "R1", x - 8.0, 19.0);
++        canvas.fill([0.0, menu::HEAD, PANEL.0 as f32, menu::HEAD + 0.5], rgba(menu::LINE, 255));
+     }
+ 
+     fn draw_games(&self, canvas: &mut Canvas) {
+-        let width = PANEL.0 as f32;
+         if self.games.is_empty() {
+-            canvas.text(BIG, "No games", 20.0, 64.0, rgba(DIM, 255), false);
++            return empty(canvas, "No games yet", if self.direct { "Press R1 for Add games." } else { "Add games with the Pocket Native kit on a PC." });
+         }
+-        for (line, row, top) in shown(canvas, self.on(), self.rows(), ROWS) {
++        for (row, top) in rows(canvas, [EDGE, LIST], TOP, ROW, PAGE, self.on(), self.rows(), true) {
+             let Some(game) = row.checked_sub(self.all()).map(|index| &self.games[index]) else {
+-                canvas.text(BIG, "Update all", 76.0, top + 14.0, rgba(TEXT, 255), false);
+-                let count = self.outdated();
+-                canvas.text(SMALL, &format!("{count} update{}", if count == 1 { "" } else { "s" }), width - 20.0, top + 17.0, rgba(ACCENT, 255), true);
++                canvas.round([EDGE + 8.0, top + 6.0, EDGE + 48.0, top + 46.0], 7.0, rgba(ACCENT, 255));
++                let count = self.outdated().to_string();
++                canvas.text(BIG, &count, EDGE + 28.0 - canvas.measure(BIG, &count) / 2.0, top + 17.0, rgba(menu::PANEL, 255), false);
++                canvas.text(BIG, "Update all", EDGE + 62.0, top + 9.0, rgba(TEXT, 255), false);
++                canvas.text(SMALL, &format!("{} to build for this version", games(self.outdated())), EDGE + 62.0, top + 28.0, rgba(DIM, 255), false);
+                 continue;
+             };
+-            if let Some((across, down, pixels)) = &game.icon {
+-                canvas.picture(line as u64, [*across, *down], pixels, [20.0, top + 4.0, 64.0, top + 48.0]);
+-            }
+-            let version = if game.built.is_empty() { "Older" } else { &game.built };
+-            let name = menu::shortened(canvas, BIG, named(canvas, game), width - 116.0 - canvas.measure(SMALL, version));
+-            canvas.text(BIG, &name, 76.0, top + 4.0, rgba(TEXT, 255), false);
+-            canvas.text(SMALL, version, width - 20.0, top + 7.0, rgba(DIM, 255), true);
++            art(canvas, &game.id, game.icon.as_ref(), [EDGE + 8.0, top + 6.0], 40.0);
++            let name = menu::shortened(canvas, BIG, named(canvas, game), LIST - EDGE - 82.0);
++            canvas.text(BIG, &name, EDGE + 62.0, top + 9.0, rgba(TEXT, 255), false);
+             let (state, color) = self.state(game);
+-            canvas.text(SMALL, &state, 76.0, top + 28.0, rgba(color, 255), false);
+-            canvas.text(SMALL, &size_text(game.build + game.rom + game.saves), width - 20.0, top + 28.0, rgba(DIM, 255), true);
++            canvas.text(SMALL, &state, EDGE + 62.0, top + 28.0, rgba(color, 255), false);
++        }
++        let Some(game) = self.listed() else {
++            return card(canvas, "Update all", "Builds every game again that was built with an older version. Saves stay as they are.");
++        };
++        self.draw_details(canvas, game, [LIST + 20.0, PANEL.0 as f32 - EDGE], true);
++    }
++
++    /// a game's card: its picture, its name and what it takes up.
++    fn draw_details(&self, canvas: &mut Canvas, game: &Installed, [x0, x1]: [f32; 2], named_too: bool) {
++        canvas.round([x0, TOP, x1, FOOT], 12.0, rgba(menu::CARD, 255));
++        art(canvas, &game.id, game.icon.as_ref(), [(x0 + x1) / 2.0 - 48.0, TOP + 22.0], 96.0);
++        let mut top = TOP + 132.0;
++        if named_too {
++            for line in menu::wrap(canvas, BIG, named(canvas, game), x1 - x0 - 32.0).iter().take(2) {
++                canvas.text(BIG, line, (x0 + x1 - canvas.measure(BIG, line)) / 2.0, top, rgba(TEXT, 255), false);
++                top += 20.0;
++            }
++        }
++        let (state, color) = self.state(game);
++        canvas.text(SMALL, &state, (x0 + x1 - canvas.measure(SMALL, &state)) / 2.0, top + 2.0, rgba(color, 255), false);
++        let facts = [
++            ("Built with", if game.built.is_empty() { "Older version".to_owned() } else { format!("v{}", game.built) }),
++            ("Game", size_text(game.rom)),
++            ("Build", size_text(game.build)),
++            ("Saves", size_text(game.saves)),
++        ];
++        for (index, (name, value)) in facts.iter().enumerate() {
++            let top = FOOT - 122.0 + index as f32 * 28.0;
++            canvas.fill([x0 + 18.0, top, x1 - 18.0, top + 0.5], rgba(menu::LINE, 255));
++            canvas.text(SMALL, name, x0 + 18.0, top + 7.0, rgba(DIM, 255), false);
++            canvas.text(SMALL, value, x1 - 18.0, top + 7.0, rgba(TEXT, 255), true);
+         }
+     }
+ 
+     fn draw_add(&self, canvas: &mut Canvas) {
+         let (width, on) = (PANEL.0 as f32, self.on());
++        let in_list = on < self.found.len();
+         if self.found.is_empty() {
+-            canvas.text(BIG, "No new games", 20.0, 64.0, rgba(DIM, 255), false);
+-            canvas.text(SMALL, "Copy .3ds, .cia or .cci files into the ROM folder.", 20.0, 96.0, rgba(DIM, 255), false);
++            canvas.round([EDGE, TOP, LIST, FOOT], 12.0, rgba(menu::CARD, 255));
++            let middle = (EDGE + LIST) / 2.0;
++            canvas.text(TITLE, "No new games found", middle - canvas.measure(TITLE, "No new games found") / 2.0, 190.0, rgba(TEXT, 255), false);
++            for (line, text) in ["Copy .3ds, .cia or .cci files into the ROM folder,", "or install them in Azahar."].iter().enumerate() {
++                canvas.text(SMALL, text, middle - canvas.measure(SMALL, text) / 2.0, 224.0 + line as f32 * 18.0, rgba(DIM, 255), false);
++            }
+         }
+-        let in_list = on.min(self.found.len().saturating_sub(1));
+-        for (line, row, top) in shown_lit(canvas, in_list, self.found.len(), ADDS, on < self.found.len()) {
++        for (row, top) in rows(canvas, [EDGE, LIST], TOP, ROW, PAGE, on.min(self.found.len().saturating_sub(1)), self.found.len(), in_list) {
+             let game = &self.found[row];
+-            canvas.fill([24.0, top + 16.0, 44.0, top + 36.0], rgba(DIM, 255));
+-            canvas.fill([26.0, top + 18.0, 42.0, top + 34.0], rgba(menu::PANEL, 255));
+-            if self.ticked.contains(&game.path) {
+-                canvas.fill([29.0, top + 21.0, 39.0, top + 31.0], rgba(ACCENT, 255));
+-            }
+-            if let Some(icon) = &game.icon {
+-                canvas.picture(line as u64, [48, 48], icon, [60.0, top + 4.0, 104.0, top + 48.0]);
++            let ticked = self.ticked.contains(&game.path);
++            canvas.round([EDGE + 12.0, top + 17.0, EDGE + 30.0, top + 35.0], 4.0, rgba(if ticked { ACCENT } else { DIM }, 255));
++            if ticked {
++                canvas.round([EDGE + 17.0, top + 22.0, EDGE + 25.0, top + 30.0], 2.0, rgba(menu::PANEL, 255));
++            } else {
++                canvas.round([EDGE + 13.5, top + 18.5, EDGE + 28.5, top + 33.5], 3.0, rgba(menu::PANEL, 255));
+             }
++            let icon = game.icon.as_ref().map(|icon| (48, 48, icon.clone()));
++            art(canvas, &game.path.to_string_lossy(), icon.as_ref(), [EDGE + 42.0, top + 6.0], 40.0);
+             let size = size_text(game.size);
+-            let room = width - 156.0 - canvas.measure(SMALL, &size);
+-            canvas.text(BIG, &menu::shortened(canvas, BIG, game.shown(canvas), room), 116.0, top + 4.0, rgba(TEXT, 255), false);
++            let room = LIST - EDGE - 124.0 - canvas.measure(SMALL, &size);
++            canvas.text(BIG, &menu::shortened(canvas, BIG, game.shown(canvas), room), EDGE + 94.0, top + 9.0, rgba(TEXT, 255), false);
+             let (state, color) = match self.failed.get(&Job::Add(game.path.clone()).key()) {
+                 Some(failed) => (failed.clone(), WARNING),
++                None if crate::azahar::titles::is_theirs(&game.path) => ("Installed in Azahar".to_owned(), DIM),
+                 None => (game.file(), DIM),
+             };
+-            canvas.text(SMALL, &menu::shortened(canvas, SMALL, &state, room), 116.0, top + 28.0, rgba(color, 255), false);
+-            canvas.text(SMALL, &size, width - 20.0, top + 17.0, rgba(DIM, 255), true);
++            canvas.text(SMALL, &menu::shortened(canvas, SMALL, &state, room), EDGE + 94.0, top + 28.0, rgba(color, 255), false);
++            canvas.text(SMALL, &size, LIST - 14.0, top + 19.0, rgba(DIM, 255), true);
+         }
+-        canvas.fill([20.0, 268.0, width - 20.0, 269.0], rgba([32, 48, 72], 255));
+         let ticked: Vec<&Found> = self.found.iter().filter(|game| self.ticked.contains(&game.path)).collect();
++        let (x0, x1) = (LIST + 20.0, width - EDGE);
++        canvas.round([x0, TOP, x1, FOOT], 12.0, rgba(menu::CARD, 255));
+         let switch = |on: bool| if on { "On" } else { "Off" }.to_owned();
+-        for (index, name) in ADDING.iter().enumerate() {
+-            let (name, value) = match index {
+-                0 => ((*name).to_owned(), self.rom_folder().display().to_string()),
+-                1 => ((*name).to_owned(), switch(self.settings.precache)),
+-                2 => ((*name).to_owned(), switch(self.settings.keep_rom)),
+-                _ => match ticked.len() {
+-                    0 => ((*name).to_owned(), String::new()),
+-                    count => (format!("Add {count} game{}", if count == 1 { "" } else { "s" }), size_text(ticked.iter().map(|game| game.size).sum())),
+-                },
+-            };
+-            option(canvas, 280.0 + index as f32 * 36.0, [8.0, width - 8.0], on == self.found.len() + index, &name, &value, if index == 0 || index == 3 { DIM } else { TEXT });
++        let texts = [
++            (self.rom_folder().display().to_string(), "Where new games are looked for"),
++            (switch(self.settings.precache), "Smoother from the first start"),
++            (switch(self.settings.keep_rom), "Off moves the file, to save space"),
++        ];
++        for (index, (value, help)) in texts.iter().enumerate() {
++            let top = TOP + 10.0 + index as f32 * 66.0;
++            let lit = on == self.found.len() + index;
++            if lit {
++                select(canvas, [x0 + 8.0, top, x1 - 8.0, top + 60.0]);
++            }
++            canvas.text(BIG, ADDING[index], x0 + 20.0, top + 8.0, rgba(TEXT, 255), false);
++            if index == 0 {
++                let folder = menu::shortened_front(canvas, SMALL, value, x1 - x0 - 40.0);
++                canvas.text(SMALL, &folder, x0 + 20.0, top + 32.0, rgba(DIM, 255), false);
++            } else {
++                canvas.text(BIG, value, x1 - 20.0, top + 8.0, rgba(if value == "On" { ACCENT } else { DIM }, 255), true);
++                canvas.text(SMALL, help, x0 + 20.0, top + 32.0, rgba(DIM, 255), false);
++            }
++        }
++        let (label, needs) = match ticked.len() {
++            0 => ("Add games".to_owned(), "Nothing selected".to_owned()),
++            count => (format!("Add {}", games(count)), size_text(ticked.iter().map(|game| game.size).sum())),
++        };
++        let lit = on == self.found.len() + 3;
++        for (line, (name, value)) in [("Selected", needs), ("Free", if self.free == u64::MAX { "Unknown".to_owned() } else { size_text(self.free) })].into_iter().enumerate() {
++            canvas.text(SMALL, name, x0 + 20.0, FOOT - 106.0 + line as f32 * 20.0, rgba(DIM, 255), false);
++            canvas.text(SMALL, &value, x1 - 20.0, FOOT - 106.0 + line as f32 * 20.0, rgba(TEXT, 255), true);
++        }
++        let area = [x0 + 12.0, FOOT - 54.0, x1 - 12.0, FOOT - 14.0];
++        let ready = !ticked.is_empty();
++        if lit {
++            canvas.round([area[0] - 3.0, area[1] - 3.0, area[2] + 3.0, area[3] + 3.0], 12.0, rgba(TEXT, 255));
++            canvas.round([area[0] - 1.0, area[1] - 1.0, area[2] + 1.0, area[3] + 1.0], 10.0, rgba(menu::CARD, 255));
+         }
++        canvas.round(area, 9.0, rgba(if ready { ACCENT } else { menu::LINE }, 255));
++        canvas.text(BIG, &label, (area[0] + area[2] - canvas.measure(BIG, &label)) / 2.0, area[1] + 11.0, rgba(if ready { menu::PANEL } else { DIM }, 255), false);
+     }
+ 
+     fn draw_settings(&self, canvas: &mut Canvas) {
+-        for (_, row, top) in shown(canvas, self.on(), SETTINGS.len(), ROWS) {
+-            canvas.text(BIG, SETTINGS[row].0, 20.0, top + 4.0, rgba(TEXT, 255), false);
+-            canvas.text(SMALL, SETTINGS[row].1, 20.0, top + 28.0, rgba(DIM, 255), false);
++        let right = PANEL.0 as f32 - EDGE;
++        for (row, top) in rows(canvas, [EDGE, right], TOP, 58.0, 6, self.on(), SETTINGS.len(), true) {
++            canvas.text(BIG, SETTINGS[row].0, EDGE + 18.0, top + 11.0, rgba(TEXT, 255), false);
++            canvas.text(SMALL, SETTINGS[row].1, EDGE + 18.0, top + 31.0, rgba(DIM, 255), false);
++            canvas.text(BIG, "›", right - 20.0, top + 19.0, rgba(DIM, 255), true);
+         }
+     }
+ 
+     fn draw_game(&self, canvas: &mut Canvas) {
+         let (width, Some(game)) = (PANEL.0 as f32, self.opened()) else { return };
+-        if let Some((across, down, pixels)) = &game.icon {
+-            canvas.picture(0, [*across, *down], pixels, [20.0, 58.0, 116.0, 154.0]);
+-        }
+         let removing = self.page == Page::Remove;
+-        let size = game.build + game.rom + game.saves;
+-        let (first, (second, color)) = match removing {
+-            true => ("Remove this game?".to_owned(), (format!("Deletes its ROM too, frees {}", size_text(size - if self.delete_saves { 0 } else { game.saves })), DIM)),
+-            false => (format!("Version {}   {}", if game.built.is_empty() { "unknown" } else { &game.built }, size_text(size)), self.state(game)),
+-        };
+-        canvas.text(SMALL, &first, 132.0, 62.0, rgba(if removing { TEXT } else { DIM }, 255), false);
+-        canvas.text(SMALL, &menu::shortened(canvas, SMALL, &second, width - 152.0), 132.0, 84.0, rgba(color, 255), false);
++        self.draw_details(canvas, game, [EDGE, 290.0], removing);
++        let (left, right) = (310.0, width - EDGE);
++        let mut top = TOP;
++        if removing {
++            let size = game.build + game.rom + if self.delete_saves { game.saves } else { 0 };
++            canvas.text(TITLE, "Remove this game?", left + 12.0, top + 8.0, rgba(TEXT, 255), false);
++            canvas.text(SMALL, &format!("Deletes the game file here too and frees {}.", size_text(size)), left + 12.0, top + 40.0, rgba(DIM, 255), false);
++            top += 76.0;
++        }
+         let choices = self.choices();
+-        let tall = (326.0 / choices.len().max(1) as f32).min(34.0);
++        let tall = ((FOOT - top) / choices.len().max(1) as f32).min(42.0);
+         for (index, choice) in choices.into_iter().enumerate() {
+             let (name, value) = match choice {
+                 Choice::Play => ("Play", String::new()),
+-                Choice::Update => ("Update", env!("CARGO_PKG_VERSION").to_owned()),
++                Choice::Update => ("Update", format!("v{}", env!("CARGO_PKG_VERSION"))),
+                 Choice::Shaders => ("Build shaders", String::new()),
+                 Choice::Settings => ("Settings", some(self.changed(), "changed", "Default")),
+                 Choice::Cheats => {
+@@ -1175,13 +1499,15 @@ impl App {
                  }
                  Choice::Textures => ("Texture pack", if self.folders.textures(&self.id).is_dir() { "On" } else { "None" }.to_owned()),
                  Choice::Save => ("Import save", String::new()),
 +                Choice::Steam => ("Add to Steam", String::new()),
                  Choice::Again => ("Build again", String::new()),
-                 Choice::Remove | Choice::RemoveNow => ("Remove", String::new()),
+-                Choice::Remove | Choice::RemoveNow => ("Remove", String::new()),
++                Choice::Remove | Choice::RemoveNow => ("Remove game", String::new()),
                  Choice::Cancel => ("Cancel", String::new()),
-@@ -1191,14 +1326,15 @@ impl App {
+                 Choice::Saves => ("Saves", if self.delete_saves { "Delete" } else { "Keep" }.to_owned()),
+             };
+-            let color = if choice == Choice::Saves { if self.delete_saves { WARNING } else { TEXT } } else { DIM };
+-            option_in(canvas, 116.0 + index as f32 * tall, tall, [132.0, 612.0], index == self.on(), name, &value, color);
++            let danger = matches!(choice, Choice::Remove | Choice::RemoveNow);
++            let color = if choice == Choice::Saves && self.delete_saves { menu::DANGER } else { DIM };
++            option_in(canvas, top + index as f32 * tall, tall, [left, right], index == self.on(), name, &value, if danger { menu::DANGER } else { TEXT }, color);
+         }
+     }
+ 
+@@ -1191,79 +1517,155 @@ impl App {
          let keys = [self.rom_folder(), self.folders.root().to_owned()].iter().any(|place| place.join("aes_keys.txt").is_file());
          let rows = [
              ("ROM folder", self.rom_folder().display().to_string(), "Where new games are looked for."),
 -            ("Save report", last, "The last game's logs in report.txt, in the Pocket Native folder, for a bug report."),
-+            ("Save report", last, "The last game's logs in report.txt, in the Pocket Armada folder, for a bug report."),
++            ("Save report", last, "Puts the last game's logs in report.txt, in the Pocket Armada folder, for a bug report."),
              ("Console keys", if keys { "Found" } else { "None" }.to_owned(), "Your console's aes_keys.txt in the ROM folder. Only encrypted games need it."),
-+            ("Import from Azahar", if self.azahar.is_some() { "Found" } else { "Pick its folder" }.to_owned(), "Its saves, updates, DLC, mods, textures, cheats, Miis and keys for the games here. Games installed there are in Add games."),
++            ("Import from Azahar", if self.azahar.is_some() { "Found" } else { "Pick its folder" }.to_owned(), "Saves, updates, DLC, mods, textures, cheats, Miis and keys for the games here. Games installed in Azahar are in Add games. Its own files are never changed."),
          ];
          for (index, (name, value, _)) in rows.iter().enumerate() {
-             option(canvas, 56.0 + index as f32 * 36.0, [8.0, width - 8.0], index == self.on(), name, value, DIM);
+-            option(canvas, 56.0 + index as f32 * 36.0, [8.0, width - 8.0], index == self.on(), name, value, DIM);
++            option_in(canvas, TOP + index as f32 * 44.0, 44.0, [EDGE, width - EDGE], index == self.on(), name, value, TEXT, if value == "Found" { ACCENT } else { DIM });
          }
-         canvas.fill([0.0, 408.0, width, 409.0], rgba([32, 48, 72], 255));
+-        canvas.fill([0.0, 408.0, width, 409.0], rgba([32, 48, 72], 255));
 -        for (line, text) in menu::wrap(canvas, SMALL, rows[self.on().min(2)].2, width - 40.0).iter().take(2).enumerate() {
-+        for (line, text) in menu::wrap(canvas, SMALL, rows[self.on().min(3)].2, width - 40.0).iter().take(2).enumerate() {
-             canvas.text(SMALL, text, 20.0, 415.0 + line as f32 * 16.0, rgba(DIM, 255), false);
+-            canvas.text(SMALL, text, 20.0, 415.0 + line as f32 * 16.0, rgba(DIM, 255), false);
++        let free = if self.free == u64::MAX { String::new() } else { format!("{} free", size_text(self.free)) };
++        canvas.round([EDGE, FOOT - 78.0, width - EDGE, FOOT], 12.0, rgba(menu::CARD, 255));
++        for (line, text) in menu::wrap(canvas, SMALL, rows[self.on().min(3)].2, width - 2.0 * EDGE - 160.0).iter().take(3).enumerate() {
++            canvas.text(SMALL, text, EDGE + 18.0, FOOT - 64.0 + line as f32 * 18.0, rgba(DIM, 255), false);
          }
++        canvas.text(SMALL, &free, width - EDGE - 18.0, FOOT - 64.0, rgba(TEXT, 255), true);
      }
-@@ -1207,10 +1343,13 @@ impl App {
+ 
+     fn draw_about(&self, canvas: &mut Canvas) {
          let width = PANEL.0 as f32;
-         canvas.color_logo((width - 120.0) / 2.0, 70.0, 120.0);
+-        canvas.color_logo((width - 120.0) / 2.0, 70.0, 120.0);
++        canvas.color_logo((width - 88.0) / 2.0, 80.0, 88.0);
          let middle = |canvas: &mut Canvas, size: usize, text: &str, y: f32, color: [u8; 3]| canvas.text(size, text, (width - canvas.measure(size, text)) / 2.0, y, rgba(color, 255), false);
 -        middle(canvas, BIG, concat!("Pocket Native ", env!("CARGO_PKG_VERSION")), 210.0, TEXT);
 -        middle(canvas, SMALL, "github.com/whovian64/pocket-native", 240.0, DIM);
 -        middle(canvas, SMALL, settings::gpu(), 280.0, DIM);
 -        middle(canvas, SMALL, "Licenses and credits are in the engine folder.", 320.0, DIM);
-+        middle(canvas, BIG, crate::NAMED, 210.0, TEXT);
-+        middle(canvas, SMALL, concat!("Based on Pocket Native ", env!("CARGO_PKG_VERSION"), ", github.com/whovian64/pocket-native"), 240.0, DIM);
-+        middle(canvas, SMALL, settings::gpu(), 272.0, DIM);
++        middle(canvas, TITLE, crate::NAMED, 184.0, TEXT);
++        middle(canvas, SMALL, concat!("Based on Pocket Native ", env!("CARGO_PKG_VERSION"), ", github.com/whovian64/pocket-native"), 218.0, DIM);
++        middle(canvas, SMALL, settings::gpu(), 240.0, DIM);
 +        // LICENSE asks for this line where the credits are
-+        middle(canvas, SMALL, "Multiplayer code from Pocket Native by whovian", 312.0, DIM);
-+        middle(canvas, SMALL, "(https://github.com/whovian64/pocket-native)", 330.0, DIM);
-+        middle(canvas, SMALL, "GPL-3.0-or-later, with no warranty. Licenses and credits are in the engine folder.", 362.0, DIM);
++        middle(canvas, SMALL, "Multiplayer code from Pocket Native by whovian", 288.0, DIM);
++        middle(canvas, SMALL, "(https://github.com/whovian64/pocket-native)", 308.0, DIM);
++        middle(canvas, SMALL, "GPL-3.0-or-later, with no warranty. Licenses and credits are in the engine folder.", 348.0, DIM);
      }
  
      fn draw_browser(&self, canvas: &mut Canvas) {
-@@ -1226,6 +1365,7 @@ impl App {
+-        let width = PANEL.0 as f32;
++        let right = PANEL.0 as f32 - EDGE;
+         let folder = self.browser.folder.display().to_string();
+-        canvas.text(SMALL, &menu::shortened_front(canvas, SMALL, &folder, width - 40.0), 20.0, 52.0, rgba(DIM, 255), false);
+-        let rows = &self.browser.rows;
+-        let fits = 9;
+-        let first = (self.on() + 1).saturating_sub(fits).max(self.on().saturating_sub(fits / 2)).min(rows.len().saturating_sub(fits));
+-        for (index, row) in rows.iter().enumerate().skip(first).take(fits) {
++        let help = match self.browser.what {
++            Some(Import::Save) => "A save folder from Checkpoint, JKSM, Citra or Azahar. The save there is now is kept.",
++            Some(Import::Textures) => "A Citra or Azahar texture pack folder. It replaces the one there is.",
++            Some(Import::Mod) => "A folder with a romfs folder, code.ips or code.bps in it.",
++            Some(Import::Azahar) => "Saves here are replaced where Azahar's changed, the old ones are kept.",
++            None => "New games are looked for in this folder.",
++        };
++        canvas.text(SMALL, help, EDGE + 2.0, TOP, rgba(DIM, 255), false);
++        canvas.round([EDGE, TOP + 24.0, right, TOP + 52.0], 7.0, rgba(menu::CARD, 255));
++        let folder = menu::shortened_front(canvas, SMALL, &folder, right - EDGE - 28.0);
++        canvas.text(SMALL, &folder, EDGE + 14.0, TOP + 31.0, rgba(TEXT, 255), false);
++        let list = &self.browser.rows;
++        for (index, top) in rows(canvas, [EDGE, right], TOP + 62.0, 36.0, 8, self.on(), list.len(), true) {
+             let files = match self.browser.files {
+                 1 => "1 file".to_owned(),
                  files => format!("{files} files"),
              };
-             let (name, value) = match row {
-+                Row::Use if self.browser.what == Some(Import::Azahar) => ("Import from this folder", if crate::azahar::Azahar::at(&self.browser.folder).is_some() { "Azahar found" } else { "Not Azahar's" }.to_owned()),
-                 Row::Use => ("Use this folder", files),
-                 Row::Clear => ("Remove texture pack", String::new()),
-                 Row::Above => ("Previous folder", String::new()),
-@@ -1235,9 +1375,10 @@ impl App {
-             option(canvas, 76.0 + (index - first) as f32 * 36.0, [8.0, width - 8.0], index == self.on(), &name, &value, DIM);
+-            let (name, value) = match row {
+-                Row::Use => ("Use this folder", files),
+-                Row::Clear => ("Remove texture pack", String::new()),
+-                Row::Above => ("Previous folder", String::new()),
+-                Row::Folder(name) => (name.as_str(), "→".to_owned()),
++            let (name, value, color) = match &list[index] {
++                Row::Use if self.browser.what == Some(Import::Azahar) => match crate::azahar::Azahar::at(&self.browser.folder) {
++                    Some(_) => ("Import from this folder", "Azahar found".to_owned(), ACCENT),
++                    None => ("Import from this folder", "Not Azahar's".to_owned(), DIM),
++                },
++                Row::Use => ("Use this folder", files, ACCENT),
++                Row::Clear => ("Remove texture pack", String::new(), menu::DANGER),
++                Row::Above => ("Up one folder", "↑".to_owned(), DIM),
++                Row::Folder(name) => (name.as_str(), "›".to_owned(), TEXT),
+             };
+-            let name = menu::shortened(canvas, BIG, name, width - 140.0);
+-            option(canvas, 76.0 + (index - first) as f32 * 36.0, [8.0, width - 8.0], index == self.on(), &name, &value, DIM);
++            let value_color = if color == ACCENT && value != files_text(self.browser.files) { ACCENT } else { DIM };
++            let name = menu::shortened(canvas, BIG, name, right - EDGE - 180.0);
++            option_text(canvas, top, 36.0, [EDGE, right], &name, &value, if color == DIM { TEXT } else { color }, value_color);
          }
-         let help = match self.browser.what {
+-        let help = match self.browser.what {
 -            Some(Import::Save) => "A save folder from Checkpoint, JKSM or Citra. The save there is now is kept.",
-+            Some(Import::Save) => "A save folder from Checkpoint, JKSM, Citra or Azahar. The save there is now is kept.",
-             Some(Import::Textures) => "A Citra or Azahar texture pack folder. It replaces the one there is.",
-             Some(Import::Mod) => "A folder with a romfs folder, code.ips or code.bps in it.",
-+            Some(Import::Azahar) => "Saves here are replaced where Azahar's changed, the old ones are kept.",
-             None => "New games are looked for in this folder.",
-         };
-         canvas.text(SMALL, help, 20.0, 424.0, rgba(DIM, 255), false);
-@@ -1364,8 +1505,10 @@ mod tests {
+-            Some(Import::Textures) => "A Citra or Azahar texture pack folder. It replaces the one there is.",
+-            Some(Import::Mod) => "A folder with a romfs folder, code.ips or code.bps in it.",
+-            None => "New games are looked for in this folder.",
+-        };
+-        canvas.text(SMALL, help, 20.0, 424.0, rgba(DIM, 255), false);
+     }
+ }
+ 
++fn files_text(files: usize) -> String {
++    if files == 1 { "1 file".to_owned() } else { format!("{files} files") }
++}
++
++fn games(count: usize) -> String {
++    format!("{count} game{}", if count == 1 { "" } else { "s" })
++}
++
++/// a page with nothing on it, and what to do about that.
++fn empty(canvas: &mut Canvas, title: &str, line: &str) {
++    let width = PANEL.0 as f32;
++    canvas.color_logo((width - 72.0) / 2.0, 128.0, 72.0);
++    canvas.text(TITLE, title, (width - canvas.measure(TITLE, title)) / 2.0, 218.0, rgba(TEXT, 255), false);
++    canvas.text(SMALL, line, (width - canvas.measure(SMALL, line)) / 2.0, 252.0, rgba(DIM, 255), false);
++}
++
++/// the card beside the games with words on it.
++fn card(canvas: &mut Canvas, title: &str, text: &str) {
++    let (x0, x1) = (LIST + 20.0, PANEL.0 as f32 - EDGE);
++    canvas.round([x0, TOP, x1, FOOT], 12.0, rgba(menu::CARD, 255));
++    canvas.text(TITLE, title, x0 + 20.0, TOP + 20.0, rgba(TEXT, 255), false);
++    for (line, text) in menu::wrap(canvas, SMALL, text, x1 - x0 - 40.0).iter().enumerate() {
++        canvas.text(SMALL, text, x0 + 20.0, TOP + 56.0 + line as f32 * 19.0, rgba(DIM, 255), false);
++    }
++}
++
++/// a game's icon, or a plain tile where it has none.
++fn art(canvas: &mut Canvas, id: &str, icon: Option<&(u32, u32, Vec<u8>)>, at: [f32; 2], wide: f32) {
++    match icon {
++        Some((across, down, pixels)) if across == down => canvas.icon(id, *across, pixels, at, wide),
++        _ => {
++            canvas.round([at[0], at[1], at[0] + wide, at[1] + wide], wide / 6.0, rgba(menu::LINE, 255));
++            let face = if wide > 60.0 { TITLE } else { SMALL };
++            canvas.text(face, "3DS", at[0] + (wide - canvas.measure(face, "3DS")) / 2.0, at[1] + wide / 2.0 - if wide > 60.0 { 14.0 } else { 8.0 }, rgba(DIM, 255), false);
++        }
++    }
++}
++
++/// what is on: a lit row with a bar at its left.
++fn select(canvas: &mut Canvas, [left, top, right, bottom]: [f32; 4]) {
++    canvas.round([left, top, right, bottom], 8.0, rgba(HIGHLIGHT, 255));
++    let inset = (bottom - top) * 0.22;
++    canvas.round([left + 3.0, top + inset, left + 6.0, bottom - inset], 1.5, rgba(ACCENT, 255));
++}
++
++/// the rows of a list around the one on, with their tops, that one lit, and
++/// how far down the list it is at the right where there are more.
++#[allow(clippy::too_many_arguments)]
++fn rows(canvas: &mut Canvas, [left, right]: [f32; 2], start: f32, tall: f32, fits: usize, on: usize, count: usize, lit: bool) -> impl Iterator<Item = (usize, f32)> {
++    let first = (on + 1).saturating_sub(fits).max(on.saturating_sub(fits / 2)).min(count.saturating_sub(fits));
++    if count > 0 && lit {
++        let top = start + (on - first) as f32 * tall;
++        select(canvas, [left, top + 1.0, right, top + tall - 1.0]);
++    }
++    if count > fits {
++        let (track, x) = (fits as f32 * tall, right + 6.0);
++        let (from, to) = (first as f32 / count as f32 * track, (first + fits) as f32 / count as f32 * track);
++        canvas.round([x, start, x + 3.0, start + track], 1.5, rgba(menu::LINE, 255));
++        canvas.round([x, start + from, x + 3.0, start + to], 1.5, rgba(DIM, 255));
++    }
++    (first..count).take(fits).enumerate().map(move |(line, row)| (row, start + line as f32 * tall))
++}
++
+ /// how many of something, or what none is.
+ fn some(count: usize, what: &str, none: &str) -> String {
+     if count == 0 { none.to_owned() } else { format!("{count} {what}") }
+ }
+ 
+ /// a row with a value at its right, lit when it is the one on.
+-fn option(canvas: &mut Canvas, top: f32, across: [f32; 2], on: bool, name: &str, value: &str, color: [u8; 3]) {
+-    option_in(canvas, top, menu::TALL, across, on, name, value, color);
+-}
+-
+ #[allow(clippy::too_many_arguments)]
+-fn option_in(canvas: &mut Canvas, top: f32, tall: f32, [left, right]: [f32; 2], on: bool, name: &str, value: &str, color: [u8; 3]) {
++fn option_in(canvas: &mut Canvas, top: f32, tall: f32, across: [f32; 2], on: bool, name: &str, value: &str, color: [u8; 3], value_color: [u8; 3]) {
+     if on {
+-        canvas.fill([left, top, right, top + tall - 2.0], rgba(HIGHLIGHT, 255));
++        select(canvas, [across[0], top + 1.0, across[1], top + tall - 1.0]);
+     }
+-    let text = top + (tall - 2.0 - 22.0) / 2.0;
+-    canvas.text(BIG, name, left + 12.0, text, rgba(TEXT, 255), false);
+-    let room = right - left - 48.0 - canvas.measure(BIG, name);
++    option_text(canvas, top, tall, across, name, value, color, value_color);
++}
++
++#[allow(clippy::too_many_arguments)]
++fn option_text(canvas: &mut Canvas, top: f32, tall: f32, [left, right]: [f32; 2], name: &str, value: &str, color: [u8; 3], value_color: [u8; 3]) {
++    let text = top + (tall - 18.0) / 2.0;
++    canvas.text(BIG, name, left + 18.0, text, rgba(color, 255), false);
++    let room = right - left - 60.0 - canvas.measure(BIG, name);
+     let value = menu::shortened_front(canvas, BIG, value, room);
+-    canvas.text(BIG, &value, right - 12.0, text, rgba(if on { TEXT } else { color }, 255), true);
++    canvas.text(BIG, &value, right - 18.0, text, rgba(value_color, 255), true);
+ }
+ 
+ impl Found {
+@@ -1277,22 +1679,6 @@ impl Found {
+     }
+ }
+ 
+-/// the rows of a list around the one on, with their lines and tops, that one
+-/// lit.
+-fn shown(canvas: &mut Canvas, on: usize, rows: usize, fits: usize) -> impl Iterator<Item = (usize, usize, f32)> {
+-    shown_lit(canvas, on, rows, fits, true)
+-}
+-
+-fn shown_lit(canvas: &mut Canvas, on: usize, rows: usize, fits: usize, lit: bool) -> impl Iterator<Item = (usize, usize, f32)> {
+-    let first = (on + 1).saturating_sub(fits).max(on.saturating_sub(fits / 2)).min(rows.saturating_sub(fits));
+-    let top = move |line: usize| 50.0 + line as f32 * ROW;
+-    if rows > 0 && lit {
+-        let top = top(on - first);
+-        canvas.fill([8.0, top, PANEL.0 as f32 - 8.0, top + ROW], rgba(HIGHLIGHT, 255));
+-    }
+-    (first..rows).take(fits).enumerate().map(move |(line, row)| (line, row, top(line)))
+-}
+-
+ /// the game's name, its id for one the font has nothing of.
+ fn named<'a>(canvas: &Canvas, game: &'a Installed) -> &'a str {
+     if canvas.draws(&game.name) { &game.name } else { &game.id }
+@@ -1304,8 +1690,8 @@ pub fn run(system: &mut System, font: &Font, settings: Settings, settings_path:
+     let mut app = App::new(folders, settings, settings_path.to_owned());
+     log::info!("{} games, {} to update, {} free", app.games.len(), app.outdated(), size_text(app.free));
+     app.held = pad.lock().unwrap().keys.clone();
+-    let (mut redraw, mut drawn) = (true, Instant::now());
+-    let mut overlay = None;
++    let (mut redraw, mut drawn, mut had_second) = (true, Instant::now(), false);
++    let mut overlay = Vec::new();
+     while !app.leaves && !input::QUIT.load(std::sync::atomic::Ordering::Relaxed) {
+         let (mut keys, axes, fingers, second_touch) = {
+             let mut pad = pad.lock().unwrap();
+@@ -1320,19 +1706,15 @@ pub fn run(system: &mut System, font: &Font, settings: Settings, settings_path:
+         redraw |= app.step(keys, finger);
+         redraw |= app.poll();
+         // the time left goes down between two files too
++        // and the clock, or a second screen that came up
++        let second = zakuro_gpu::second_window();
++        redraw |= std::mem::replace(&mut had_second, second) != second || drawn.elapsed() >= Duration::from_secs(20);
+         if redraw || app.build.is_some() && drawn.elapsed() >= Duration::from_secs(1) {
+-            let mut canvas = Canvas::new(font, PANEL);
+-            match &app.typing {
+-                Some((open, _)) => open.draw(&mut canvas),
+-                None => app.draw(&mut canvas),
+-            }
+-            let mut finished = canvas.finish();
+-            finished.bottom = app.typing.is_some();
+-            overlay = Some(Arc::new(finished));
++            overlay = app.pictures(font, zakuro_gpu::second_window());
+             (redraw, drawn) = (false, Instant::now());
+         }
+         let areas = if app.typing.is_some() { crate::layout::typing(&app.settings) } else { crate::layout::shown(&app.settings) };
+-        system.present_panel(areas, None, crate::overlays(&overlay, &None), app.settings.smooth, None, false);
++        system.present_panel(areas, None, overlay.clone(), app.settings.smooth, None, false);
+         // what builds has the processor
+         std::thread::sleep(Duration::from_millis(if app.build.is_some() { 50 } else { 16 }));
+     }
+@@ -1364,8 +1746,10 @@ mod tests {
          }
          assert_eq!(progress, Progress { step: "Recompiling", ..Default::default() });
          assert_eq!(progress.said(), ("Recompiling".into(), 0.0));
@@ -3524,7 +4818,7 @@ index 5ead2f4..b3a3451 100644
          progress.take("shaders 312 of 1248");
          assert_eq!(progress.said(), ("Building shaders 312 of 1248".into(), 0.25));
          progress.take("== failed title.so, No space left on device (os error 28)");
-@@ -1501,6 +1644,10 @@ mod tests {
+@@ -1501,6 +1885,10 @@ mod tests {
          let size = std::fs::metadata(dir.join("a new one.3DS")).unwrap().len();
          assert_eq!(app.needs(&Job::Add(dir.join("a new one.3DS"))), NEEDS + size);
          assert_eq!(app.needs(&Job::Add(folders.rom(TWO))), NEEDS);
@@ -3535,20 +4829,127 @@ index 5ead2f4..b3a3451 100644
          app.settings.keep_rom = false;
          assert_eq!(app.needs(&Job::Add(dir.join("a new one.3DS"))), NEEDS);
          app.settings.keep_rom = true;
-@@ -1726,7 +1873,7 @@ mod tests {
+@@ -1572,6 +1960,8 @@ mod tests {
+         press(&mut app, &[DOWN, A]);
+         assert!(app.games.is_empty() && app.page == Page::Games && !app.leaves);
+         press(&mut app, &[B]);
++        assert!(app.confirm && !app.leaves, "it asks first");
++        press(&mut app, &[B]);
+         assert!(app.leaves && app.plays.is_none());
+         std::fs::remove_dir_all(dir).unwrap();
+     }
+@@ -1658,25 +2048,30 @@ mod tests {
+         std::fs::remove_dir_all(dir).unwrap();
+     }
+ 
+-    /// the overlay as the panel shows it, a PPM.
++    /// the overlay as a panel 1080 tall shows it, a PPM.
+     fn picture(overlay: &zakuro_gpu::Overlay) -> Vec<u8> {
+-        let (width, height) = (PANEL.0 as usize, PANEL.1 as usize);
++        const SCALE: f32 = 2.25;
++        let [width, height] = overlay.size.unwrap_or([640, 480]).map(|side| (side as f32 * SCALE) as usize);
+         let mut out = vec![0u8; width * height * 3];
+         for mesh in &overlay.meshes {
+             let texture = overlay.textures.iter().find(|texture| texture.id == mesh.texture).unwrap();
+             let [across, down] = texture.size.map(|side| side as usize);
+             for corners in mesh.vertices.chunks(4) {
+-                let (from, to) = (corners.iter().fold([f32::MAX; 4], |a, v| [a[0].min(v.position[0]), a[1].min(v.position[1]), a[2].min(v.uv[0]), a[3].min(v.uv[1])]), corners.iter().fold([0.0f32; 4], |a, v| [a[0].max(v.position[0]), a[1].max(v.position[1]), a[2].max(v.uv[0]), a[3].max(v.uv[1])]));
+-                for y in from[1].round() as usize..(to[1].round() as usize).min(height) {
+-                    for x in from[0].round() as usize..(to[0].round() as usize).min(width) {
+-                        let at = |p: usize, from: f32, to: f32, u: f32, v: f32| u + (p as f32 + 0.5 - from) / (to - from) * (v - u);
+-                        let (u, v) = (at(x, from[0], to[0], from[2], to[2]), at(y, from[1], to[1], from[3], to[3]));
+-                        let texel = &texture.pixels[(((v * down as f32) as usize).min(down - 1) * across + ((u * across as f32) as usize).min(across - 1)) * 4..][..4];
++                let ([left, top], [u0, v0], [right, bottom], [u1, v1]) = (corners[0].position.map(|side| side * SCALE), corners[0].uv, corners[2].position.map(|side| side * SCALE), corners[2].uv);
++                for y in (top - 0.5).ceil().max(0.0) as usize..((bottom - 0.5).ceil().max(0.0) as usize).min(height) {
++                    for x in (left - 0.5).ceil().max(0.0) as usize..((right - 0.5).ceil().max(0.0) as usize).min(width) {
++                        let at = |p: usize, from: f32, to: f32, a: f32, b: f32, size: usize| ((a + (p as f32 + 0.5 - from) / (to - from) * (b - a)) * size as f32 - 0.5).clamp(0.0, size as f32 - 1.0);
++                        let (u, v) = (at(x, left, right, u0, u1, across), at(y, top, bottom, v0, v1, down));
++                        let texel = |c: usize| {
++                            let one = |x: usize, y: usize| texture.pixels[(y.min(down - 1) * across + x.min(across - 1)) * 4 + c] as f32;
++                            let (x, y, fx, fy) = (u as usize, v as usize, u.fract(), v.fract());
++                            (one(x, y) * (1.0 - fx) + one(x + 1, y) * fx) * (1.0 - fy) + (one(x, y + 1) * (1.0 - fx) + one(x + 1, y + 1) * fx) * fy
++                        };
+                         let color = corners[0].color;
+-                        let alpha = texel[3] as u32 * color[3] as u32 / 255;
++                        let alpha = texel(3) * color[3] as f32 / 255.0;
+                         for c in 0..3 {
+                             let under = &mut out[(y * width + x) * 3 + c];
+-                            *under = (texel[c] as u32 * color[c] as u32 / 255 + *under as u32 * (255 - alpha) / 255).min(255) as u8;
++                            *under = (texel(c) * color[c] as f32 / 255.0 + *under as f32 * (1.0 - alpha / 255.0)).min(255.0) as u8;
+                         }
+                     }
+                 }
+@@ -1692,9 +2087,9 @@ mod tests {
+         let (card, out) = (std::env::var("PN_CARD").unwrap(), PathBuf::from(std::env::var("PN_SHOTS").unwrap()));
+         let font = Font::load();
+         let shot = |app: &App, name: &str| {
+-            let mut canvas = Canvas::new(&font, PANEL);
+-            app.draw(&mut canvas);
+-            std::fs::write(out.join(format!("{name}.ppm")), picture(&canvas.finish())).unwrap();
++            for (overlay, which) in app.pictures(&font, true).iter().zip(["top", "bottom"]) {
++                std::fs::write(out.join(format!("{name}-{which}.ppm")), picture(overlay)).unwrap();
++            }
+         };
+         let mut app = app(&Folders::new(card), true);
+         shot(&app, "01-games");
+@@ -1726,8 +2121,19 @@ mod tests {
          let job = Job::Add("Kingdom Hearts 3D.3ds".into());
          (app.of, app.began, app.jobs) = (2, Some(job.clone()), [Job::Add("another".into())].into());
          let from = Instant::now().checked_sub(Duration::from_secs(80)).map(|at| (at, 0));
 -        app.build = Some(Build { job, name: "Kingdom Hearts 3D".into(), child: None, lines, progress: Progress { step: "Building shaders", done: 312, total: 1000, error: None }, from });
 +        app.build = Some(Build { job, name: "Kingdom Hearts 3D".into(), child: None, lines, progress: Progress { step: "Building shaders", done: 312, total: 1000, ..Progress::default() }, from });
          shot(&app, "17-adding");
++        app.build = None;
++        for (typing, name) in [(Typing::Name, "18-name"), (Typing::Cheats, "19-codes")] {
++            app.typing = Some((typing.keyboard(&app.settings, &HashSet::new(), false), typing));
++            shot(&app, name);
++        }
++        let profile = Profile { under: Under::Game, ..Profile::default() };
++        let mut canvas = Canvas::new(&font, PANEL);
++        let mut menu = Menu::default();
++        menu.open = true;
++        menu.draw(&mut canvas, &app.settings, &app.game, &profile, "Moon Kart");
++        std::fs::write(out.join("20-ingame-top.ppm"), picture(&zakuro_gpu::Overlay { size: Some(PANEL.into()), ..canvas.finish() })).unwrap();
          drop(send);
      }
+ }
 diff --git a/frontend/src/menu.rs b/frontend/src/menu.rs
-index 161ed85..5df2852 100644
+index 161ed85..95b43e7 100644
 --- a/frontend/src/menu.rs
 +++ b/frontend/src/menu.rs
-@@ -259,7 +259,7 @@ impl Page {
+@@ -13,18 +13,21 @@ use zakuro_core::services::dlp::{Download, Session};
+ use zakuro_core::wireless::{mac_string, parse_mac, Found, Mac};
+ use crate::settings::{defaults, Advanced, Aspect, Buttons, Corner, Crashed, Cursor, Dpad, GameSettings, Invert, Key, Layout, Power, Renderer, RightStick, RoomMode, Rotation, Settings, Speed, Stick, Stretch, Widescreen, CRASHED_NOTE};
+ 
+-pub const PANEL: [u8; 3] = [13, 20, 32];
+-pub const EDGE: [u8; 3] = [40, 110, 210];
+-pub const HEADER: [u8; 3] = [18, 40, 76];
+-pub const HIGHLIGHT: [u8; 3] = [24, 64, 124];
+-pub const TEXT: [u8; 3] = [230, 238, 248];
+-pub const DIM: [u8; 3] = [130, 152, 182];
+-pub const ACCENT: [u8; 3] = [90, 170, 255];
+-pub const WARNING: [u8; 3] = [255, 196, 90];
+-/// the face sizes in the font, the list's and the small one.
++pub const PANEL: [u8; 3] = [12, 14, 17];
++/// a card on it, a line on either.
++pub const CARD: [u8; 3] = [22, 26, 31];
++pub const LINE: [u8; 3] = [44, 50, 58];
++pub const HIGHLIGHT: [u8; 3] = [27, 60, 58];
++pub const TEXT: [u8; 3] = [240, 243, 246];
++pub const DIM: [u8; 3] = [152, 161, 173];
++pub const ACCENT: [u8; 3] = [64, 201, 174];
++pub const WARNING: [u8; 3] = [255, 193, 94];
++pub const DANGER: [u8; 3] = [255, 122, 112];
++
+ pub const BIG: usize = 0;
+ pub const SMALL: usize = 1;
+-pub const ROW: f32 = 19.0;
++pub const TITLE: usize = 2;
++pub const ROW: f32 = 24.0;
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ enum Field {
+@@ -259,7 +262,7 @@ impl Page {
      /// the heading, and what the top line says it is for.
      fn heading(self) -> (&'static str, &'static str) {
          match self {
@@ -3557,7 +4958,16 @@ index 161ed85..5df2852 100644
              Page::Settings => ("Settings", "Paused"),
              Page::Device => ("Device", "Paused"),
              Page::Controls => ("Controls", "Paused"),
-@@ -397,7 +397,7 @@ const WAIT: Duration = Duration::from_secs(5);
+@@ -359,7 +362,7 @@ const REGIONS: [&str; 7] = ["Japan", "USA", "Europe", "Australia", "China", "Kor
+ #[derive(Default)]
+ pub struct Menu {
+     pub open: bool,
+-    page: Page,
++    pub page: Page,
+     /// the page B leaves the menu from.
+     root: Page,
+     cursor: usize,
+@@ -397,7 +400,7 @@ const WAIT: Duration = Duration::from_secs(5);
  /// what the help line says while it waits.
  const BIND_KEY: &str = "Press a button or move a stick. B to cancel.";
  const BIND_COMBO: &str = "Hold the combo, then release. B to cancel.";
@@ -3566,7 +4976,7 @@ index 161ed85..5df2852 100644
  
  const LIVE_CODE_HELP: &str = "Applies when the game restarts. Runs faster after a rebuild.";
  
-@@ -1202,7 +1202,7 @@ fn help(field: Field, profile: &Profile) -> &str {
+@@ -1202,7 +1205,7 @@ fn help(field: Field, profile: &Profile) -> &str {
          Field::SaveState => "Experimental. Saves the game exactly as it is now in the slot.",
          Field::LoadState => "Experimental. Goes back to the state in the slot. Unsaved progress is lost.",
          Field::Reset => "Restart the game from the beginning.",
@@ -3575,7 +4985,7 @@ index 161ed85..5df2852 100644
          Field::Toggle(index) => TOGGLES[index].3,
          Field::FrameSkip => "Skips up to this many frames when the GPU falls behind. Off is smoother.",
          Field::Language => "System language reported to the game.",
-@@ -1241,7 +1241,7 @@ fn help(field: Field, profile: &Profile) -> &str {
+@@ -1241,7 +1244,7 @@ fn help(field: Field, profile: &Profile) -> &str {
          Field::GlDriver => "OpenGL ES driver to use. Needs a restart.",
          Field::ImportDriver => "Pick a driver .zip or .so file.",
          Field::Restart => "Restart the game to apply settings that need it.",
@@ -3584,7 +4994,7 @@ index 161ed85..5df2852 100644
          Field::Compatible => "Turns off all speed hacks, then restart. If it helps, turn them back on one by one.",
          Field::Defaults => "Resets this game's advanced settings and frame skipping. Frame cap and power stay.",
          Field::Back => "Previous page.",
-@@ -1271,7 +1271,7 @@ fn help(field: Field, profile: &Profile) -> &str {
+@@ -1271,7 +1274,7 @@ fn help(field: Field, profile: &Profile) -> &str {
          Field::Layer => "Edit bindings for this game only, or for all games.",
          Field::Shortcut(index) => SHORTCUTS[index].1,
          Field::Unbind => "Restores the default shortcuts.",
@@ -3593,7 +5003,292 @@ index 161ed85..5df2852 100644
          Field::Cheat(index) if crate::cheats::lock().builds_code(index) => CODE_HELP,
          Field::Cheat(_) => "Some cheats only work while a button is held.",
          Field::Import => "Adds new cheats from this file in the cheats folder.",
-@@ -2847,7 +2847,7 @@ pub mod tests {
+@@ -1596,6 +1599,7 @@ impl Menu {
+         if self.binding.is_some() {
+             return self.bind(keys, settings, game, Instant::now());
+         }
++        let keys = &input::steered(keys);
+         let direction = [UP, DOWN, LEFT, RIGHT].into_iter().find(|key| keys.contains(key));
+         self.held = if direction.is_some_and(|key| self.last.contains(&key)) { self.held + 1 } else { 0 };
+         let repeat = self.held == 0 || (self.held >= 18 && self.held.is_multiple_of(5));
+@@ -1907,44 +1911,57 @@ impl Menu {
+         if profile.under != Under::Game {
+             return self.draw_page(canvas, settings, game, profile, title);
+         }
+-        canvas.fill([0.0, 0.0, 640.0, 480.0], rgba([0, 0, 0], 150));
+-        let (x0, y0, x1, y1) = (120.0, 16.0, 520.0, 464.0);
+-        canvas.fill([x0, y0, x1, y1], rgba(PANEL, 255));
+-        canvas.fill([x0 + 2.0, y0 + 2.0, x1 - 2.0, y0 + 30.0], rgba(HEADER, 255));
+-        canvas.outline([x0, y0, x1, y1], 2.0, rgba(EDGE, 255));
++        let (width, height) = (crate::manage::PANEL.0 as f32, crate::manage::PANEL.1 as f32);
++        canvas.fill([0.0, 0.0, width, height], rgba([0, 0, 0], 150));
++        let (x0, y0, x1, y1) = (width / 2.0 - 225.0, 12.0, width / 2.0 + 225.0, 468.0);
++        canvas.round([x0 - 1.0, y0 - 1.0, x1 + 1.0, y1 + 1.0], 13.0, rgba(LINE, 255));
++        canvas.round([x0, y0, x1, y1], 12.0, rgba(PANEL, 255));
++        canvas.fill([x0, y0 + 34.0, x1, y0 + 34.5], rgba(LINE, 255));
+         let (heading, state) = self.page.heading();
+         let state = if self.page == Page::Buttons && self.all_games { "All games" } else { state };
+-        canvas.text(BIG, heading, x0 + 14.0, y0 + 7.0, rgba(TEXT, 255), false);
++        canvas.text(BIG, heading, x0 + 14.0, y0 + 9.0, rgba(TEXT, 255), false);
+         let mut left = x0 + 14.0 + canvas.measure(BIG, heading) + 16.0;
+         if self.page == Page::Main || self.page.alone() {
+             let version = concat!("v", env!("CARGO_PKG_VERSION"));
+-            canvas.text(SMALL, version, left - 8.0, y0 + 9.0, rgba(DIM, 255), false);
++            canvas.text(SMALL, version, left - 8.0, y0 + 11.0, rgba(DIM, 255), false);
+             left += canvas.measure(SMALL, version);
+         }
+         let state = format!(" · {state}");
+         let title = shortened(canvas, SMALL, title, x1 - 14.0 - left - canvas.measure(SMALL, &state));
+         if !self.page.alone() {
+-            canvas.text(SMALL, &format!("{title}{state}"), x1 - 14.0, y0 + 9.0, rgba(DIM, 255), true);
++            canvas.text(SMALL, &format!("{title}{state}"), x1 - 14.0, y0 + 11.0, rgba(DIM, 255), true);
+         }
+ 
+         // two lines of help above the footer
+         let help_top = y1 - 66.0;
+-        self.draw_rows(canvas, [x0, y0 + 41.0, x1, help_top - 4.0], [y1 - 21.0, ROW, ROW], settings, game, profile);
+-        canvas.fill([x0 + 10.0, help_top, x1 - 10.0, help_top + 1.0], rgba([32, 48, 72], 255));
+-        self.draw_help(canvas, [x0 + 14.0, help_top + 6.0, x1 - 14.0], settings, game, profile);
+-        canvas.fill([x0 + 10.0, y1 - 27.0, x1 - 10.0, y1 - 26.0], rgba([32, 48, 72], 255));
+-        let (keys, change) = match self.page {
+-            Page::Buttons => ("A  bind    X  clear    B  back", "Left/right  change"),
+-            Page::Shortcuts => ("A  bind    X  clear    B  back", ""),
+-            _ => ("A  select    B  back", "Left/right  change"),
+-        };
+-        canvas.text(SMALL, keys, x0 + 14.0, y1 - 21.0, rgba(DIM, 255), false);
+-        canvas.text(SMALL, change, x1 - 14.0, y1 - 21.0, rgba(DIM, 255), true);
++        self.draw_rows(canvas, [x0, y0 + 41.0, x1, help_top - 4.0], [y1 - 22.0, ROW, ROW], settings, game, profile);
++        canvas.fill([x0, help_top, x1, help_top + 0.5], rgba(LINE, 255));
++        self.draw_help(canvas, [x0 + 14.0, help_top + 5.0, x1 - 14.0], settings, game, profile);
++        hints(canvas, x1 - 14.0, y1 - 25.0, &self.buttons(settings, profile));
++    }
++
++    /// what the buttons do on the page, the main ones first.
++    pub fn buttons(&self, settings: &Settings, profile: &Profile) -> Vec<(&'static str, &'static str)> {
++        if self.binding.is_some() {
++            return vec![("B", "Cancel")];
++        }
++        let field = fields(self.page, profile, settings).get(self.cursor).copied();
++        let mut buttons = Vec::new();
++        match field {
++            Some(Field::Map(_) | Field::Shortcut(_)) => buttons.extend([("A", "Bind"), ("X", "Clear")]),
++            Some(field) if field.action() => buttons.push(("A", "Select")),
++            _ => {}
++        }
++        if field.is_some_and(|field| !field.action()) {
++            buttons.push(("← →", "Change"));
++        }
++        buttons.push(("B", "Back"));
++        buttons
+     }
+ 
+     /// a page of the app's, over all of the screen.
+     fn draw_page(&self, canvas: &mut Canvas, settings: &Settings, game: &GameSettings, profile: &Profile, title: &str) {
+-        let (width, height) = (640.0, 480.0);
++        let (width, height) = (crate::manage::PANEL.0 as f32, crate::manage::PANEL.1 as f32);
+         canvas.fill([0.0, 0.0, width, height], rgba(PANEL, 255));
+         let left = header(canvas, self.page.title(profile.under));
+         let whose = match self.page {
+@@ -1952,23 +1969,19 @@ impl Menu {
+             _ if profile.under == Under::AllGames => "All games",
+             _ => title,
+         };
+-        canvas.text(SMALL, &shortened(canvas, SMALL, whose, width - 20.0 - left), width - 20.0, 14.0, rgba(DIM, 255), true);
+-        self.draw_rows(canvas, [0.0, 50.0, width, 404.0], [454.0, TALL, 26.0], settings, game, profile);
+-        canvas.fill([0.0, 408.0, width, 409.0], rgba([32, 48, 72], 255));
+-        self.draw_help(canvas, [20.0, 415.0, width - 20.0], settings, game, profile);
+-        let keys = match self.page {
+-            Page::Buttons => "A Bind   X Clear   Left/Right Change   B Back",
+-            Page::Shortcuts => "A Bind   X Clear   B Back",
+-            _ => "A Select   Left/Right Change   B Back",
+-        };
+-        canvas.text(SMALL, keys, width - 20.0, 454.0, rgba(DIM, 255), true);
++        let right = status(canvas, width - 28.0, 21.0) - 20.0;
++        canvas.text(SMALL, &shortened(canvas, SMALL, whose, right - left), left, 23.0, rgba(DIM, 255), false);
++        self.draw_rows(canvas, [20.0, 62.0, width - 20.0, 370.0], [442.0, TALL, 28.0], settings, game, profile);
++        canvas.round([28.0, 378.0, width - 28.0, 426.0], 10.0, rgba(CARD, 255));
++        self.draw_help(canvas, [44.0, 385.0, width - 44.0], settings, game, profile);
++        footer(canvas, &self.buttons(settings, profile), "");
+     }
+ 
+     /// the page's headings and fields in the area given, how far down the arrows
+     /// for more are and how tall a field's row and a heading's.
+     fn draw_rows(&self, canvas: &mut Canvas, [x0, top, x1, bottom]: [f32; 4], [more_at, tall, head]: [f32; 3], settings: &Settings, game: &GameSettings, profile: &Profile) {
+         // the text in its row, and the lit part of it
+-        let (inset, lit) = if tall > ROW { (7.0, [0.0, tall - 2.0]) } else { (0.0, [2.0, 2.0 + tall]) };
++        let (inset, lit) = if tall > ROW { (9.0, [1.0, tall - 1.0]) } else { (3.0, [0.5, tall - 0.5]) };
+         // from the top of the list, scrolled to keep the selected field in view
+         let mut rows = Vec::new();
+         let (mut y, mut index, mut selected) = (0.0, 0, 0.0);
+@@ -1998,7 +2011,7 @@ impl Menu {
+             (false, true) => "↓",
+             (false, false) => "",
+         };
+-        canvas.text(SMALL, more, if tall > ROW { x0 + 20.0 } else { (x0 + x1) / 2.0 + 6.0 }, more_at, rgba(ACCENT, 255), false);
++        canvas.text(SMALL, more, if tall > ROW { x0 + 8.0 } else { x0 + 14.0 }, more_at, rgba(ACCENT, 255), false);
+         for (y, field, text) in rows {
+             let y = y - scroll;
+             if y < 0.0 || y + if field.is_some() { tall } else { head } > height {
+@@ -2007,12 +2020,13 @@ impl Menu {
+             let y = top + y + if field.is_some() { inset } else { 0.0 };
+             let Some((index, field)) = field else {
+                 let color = if text.starts_with("Nothing") { DIM } else { ACCENT };
+-                canvas.text(SMALL, text, x0 + if color == DIM { 22.0 } else { 14.0 }, y, rgba(color, 255), false);
++                let (x, y) = if tall > ROW { (x0 + 18.0, y + 9.0) } else { (x0 + if color == DIM { 22.0 } else { 14.0 }, y) };
++                canvas.text(SMALL, text, x, y, rgba(color, 255), false);
+                 continue;
+             };
+             let selected = index == self.cursor;
+             if selected {
+-                canvas.fill([x0 + 8.0, y - inset + lit[0], x1 - 8.0, y - inset + lit[1]], rgba(HIGHLIGHT, 255));
++                canvas.round([x0 + 8.0, y - inset + lit[0], x1 - 8.0, y - inset + lit[1]], if tall > ROW { 8.0 } else { 5.0 }, rgba(HIGHLIGHT, 255));
+             }
+             let (name, value, dim) = self.row(field, settings, game, profile);
+             // a cheat's name, the file's, cut short to stay clear of its value
+@@ -2042,7 +2056,7 @@ impl Menu {
+                 canvas.text(SMALL, &wait, x1 - 18.0, y + 2.0, rgba(WARNING, 255), true);
+             } else {
+                 canvas.text(BIG, &name, x0 + 22.0, y, rgba(TEXT, 255), false);
+-                let value = if selected && field == Field::Layout { format!("<  {value}  >") } else { value };
++                let value = if selected && field == Field::Layout { format!("‹  {value}  ›") } else { value };
+                 let color = match (selected, dim) {
+                     (true, _) => TEXT,
+                     (false, true) => DIM,
+@@ -2087,15 +2101,81 @@ impl Menu {
+     }
+ }
+ 
+-/// a row in the app.
++/// a row in the app, and how tall its top is.
+ pub const TALL: f32 = 36.0;
++pub const HEAD: f32 = 58.0;
+ 
+ /// the app's top line: the logo, then what the page is. where the line goes on.
+ pub fn header(canvas: &mut Canvas, title: &str) -> f32 {
+-    canvas.fill([0.0, 0.0, 640.0, 44.0], rgba(HEADER, 255));
+-    canvas.color_logo(14.0, 5.0, 34.0);
+-    canvas.text(BIG, title, 62.0, 10.0, rgba(TEXT, 255), false);
+-    62.0 + canvas.measure(BIG, title) + 24.0
++    canvas.color_logo(28.0, 14.0, 30.0);
++    canvas.text(TITLE, title, 72.0, 15.0, rgba(TEXT, 255), false);
++    canvas.fill([0.0, HEAD, crate::manage::PANEL.0 as f32, HEAD + 0.5], rgba(LINE, 255));
++    72.0 + canvas.measure(TITLE, title) + 14.0
++}
++
++/// the battery and the time, up to x. where they start.
++pub fn status(canvas: &mut Canvas, x: f32, y: f32) -> f32 {
++    let clock = clock();
++    canvas.text(BIG, &clock, x, y, rgba(TEXT, 255), true);
++    let mut left = x - canvas.measure(BIG, &clock);
++    if let Some(battery) = battery() {
++        let text = format!("{battery}%");
++        canvas.text(SMALL, &text, left - 16.0, y + 1.5, rgba(DIM, 255), true);
++        left -= 16.0 + canvas.measure(SMALL, &text) + 32.0;
++        let color = if battery <= 15 { WARNING } else { DIM };
++        let y = y + 4.0;
++        canvas.round([left, y, left + 23.0, y + 11.5], 3.0, rgba(color, 255));
++        canvas.round([left + 1.2, y + 1.2, left + 21.8, y + 10.3], 2.0, rgba(PANEL, 255));
++        canvas.round([left + 24.0, y + 3.8, left + 25.8, y + 7.7], 0.9, rgba(color, 255));
++        canvas.round([left + 2.6, y + 2.6, left + 2.6 + 17.8 * battery.clamp(4, 100) as f32 / 100.0, y + 8.9], 1.2, rgba(color, 255));
++    }
++    left
++}
++
++/// a button as it is on the handheld, a round one or a longer one, 20 tall. how
++/// wide it is.
++pub fn button(canvas: &mut Canvas, name: &str, x: f32, y: f32) -> f32 {
++    let text = canvas.measure(SMALL, name);
++    let wide = if name.chars().count() == 1 { 20.0 } else { text + 14.0 };
++    let radius = if name.len() == 1 { 10.0 } else { 6.0 };
++    canvas.round([x, y, x + wide, y + 20.0], radius, rgba([214, 220, 227], 255));
++    canvas.text(SMALL, name, x + (wide - text) / 2.0, y + 2.0, rgba(PANEL, 255), false);
++    wide
++}
++
++/// what the buttons do in a line up to x, the first at its left. where it
++/// starts.
++pub fn hints(canvas: &mut Canvas, x: f32, y: f32, buttons: &[(&str, &str)]) -> f32 {
++    let wide = |canvas: &Canvas, name: &str| if name.chars().count() == 1 { 20.0 } else { canvas.measure(SMALL, name) + 14.0 };
++    let whole: f32 = buttons.iter().map(|(name, does)| wide(canvas, name) + 6.0 + canvas.measure(SMALL, does) + 18.0).sum();
++    let start = x - whole + 18.0;
++    let mut at = start;
++    for (name, does) in buttons {
++        at += button(canvas, name, at, y) + 6.0;
++        canvas.text(SMALL, does, at, y + 2.0, rgba(TEXT, 255), false);
++        at += canvas.measure(SMALL, does) + 18.0;
++    }
++    start
++}
++
++/// the app's bottom line: what there is to say, and the buttons.
++pub fn footer(canvas: &mut Canvas, buttons: &[(&str, &str)], note: &str) {
++    let (width, height) = (crate::manage::PANEL.0 as f32, crate::manage::PANEL.1 as f32);
++    let left = hints(canvas, width - 28.0, height - 33.0, buttons);
++    if !note.is_empty() {
++        let note = shortened(canvas, SMALL, note, left - 28.0 - 50.0);
++        canvas.disc([34.0, height - 23.0], 3.5, rgba(WARNING, 255));
++        canvas.text(SMALL, &note, 46.0, height - 31.0, rgba(WARNING, 255), false);
++    }
++}
++
++/// how far along something is, part of 1.
++pub fn track(canvas: &mut Canvas, [left, top, right, bottom]: [f32; 4], part: f32) {
++    let radius = (bottom - top) / 2.0;
++    canvas.round([left, top, right, bottom], radius, rgba(LINE, 255));
++    if part > 0.0 {
++        canvas.round([left, top, left + ((right - left) * part).max(radius * 2.0), bottom], radius, rgba(ACCENT, 255));
++    }
+ }
+ 
+ /// the screen a start shows while it builds the shaders the game's list
+@@ -2134,8 +2214,7 @@ pub fn bar(canvas: &mut Canvas, (width, height): (u32, u32), title: &str, part:
+     let centred = |canvas: &mut Canvas, size: usize, text: &str, y: f32, color: [u8; 3]| canvas.text(size, text, (width - canvas.measure(size, text)) / 2.0, y, rgba(color, 255), false);
+     centred(canvas, BIG, title, height / 2.0 - 40.0, TEXT);
+     let (left, right, top) = (width * 0.2, width * 0.8, height / 2.0);
+-    canvas.fill([left, top, right, top + 10.0], rgba([32, 48, 72], 255));
+-    canvas.fill([left, top, left + (right - left) * part, top + 10.0], rgba(TEXT, 255));
++    track(canvas, [left, top, right, top + 8.0], part);
+     for (line, (down, color)) in lines.into_iter().zip([(22.0, DIM), (44.0, DIM), (80.0, TEXT)]) {
+         centred(canvas, SMALL, line, top + down, color);
+     }
+@@ -2189,7 +2268,7 @@ impl Status {
+         let backing = rgba([0, 0, 0], 160);
+         if let Some(note) = &self.note {
+             let half = canvas.measure(BIG, note) / 2.0 + 6.0;
+-            canvas.fill([width / 2.0 - half, 8.0, width / 2.0 + half, 32.0], backing);
++            canvas.round([width / 2.0 - half, 8.0, width / 2.0 + half, 32.0], 6.0, backing);
+             canvas.text(BIG, note, width / 2.0 - half + 6.0, 11.0, rgba(TEXT, 255), false);
+         }
+         if let Some((building, (stand_ins, of))) = self.building {
+@@ -2200,15 +2279,15 @@ impl Status {
+             } else {
+                 format!("Building shaders ({building})")
+             };
+-            canvas.fill([8.0, 8.0, 20.0 + canvas.measure(BIG, &line), 32.0], backing);
++            canvas.round([8.0, 8.0, 20.0 + canvas.measure(BIG, &line), 32.0], 6.0, backing);
+             canvas.text(BIG, &line, 14.0, 11.0, rgba(TEXT, 255), false);
+         }
+         if self.saving {
+-            canvas.fill([width - 20.0 - canvas.measure(BIG, "Saving"), 8.0, width - 8.0, 32.0], backing);
++            canvas.round([width - 20.0 - canvas.measure(BIG, "Saving"), 8.0, width - 8.0, 32.0], 6.0, backing);
+             canvas.text(BIG, "Saving", width - 14.0, 11.0, rgba(TEXT, 255), true);
+         }
+         if let Some(line) = &self.fps {
+-            canvas.fill([width - 20.0 - canvas.measure(BIG, line), top, width - 8.0, bottom], backing);
++            canvas.round([width - 20.0 - canvas.measure(BIG, line), top, width - 8.0, bottom], 6.0, backing);
+             canvas.text(BIG, line, width - 14.0, top + 3.0, rgba(TEXT, 255), true);
+         }
+         let Some(clock) = &self.clock else { return };
+@@ -2226,7 +2305,7 @@ impl Status {
+             Some(battery) => format!("{battery}%   {clock}"),
+             None => clock.clone(),
+         };
+-        canvas.fill([8.0, top, x + canvas.measure(BIG, &text) + 6.0, bottom], backing);
++        canvas.round([8.0, top, x + canvas.measure(BIG, &text) + 6.0, bottom], 6.0, backing);
+         for (area, outline, color) in drawn {
+             if outline > 0.0 { canvas.outline(area, outline, color) } else { canvas.fill(area, color) }
+         }
+@@ -2847,7 +2926,7 @@ pub mod tests {
          let labels = [Field::Cheat(0), Field::Cheat(1), Field::Cheat(2)].map(|field| label(field, &settings, &game, &profile));
          assert_eq!(labels, [("Max money", "Off"), ("Code patch", "Off"), ("Code jump", "Off, no effect")].map(|(name, value)| (name.to_owned(), value.to_owned())));
          assert_eq!(help(Field::Cheat(1), &profile), CODE_HELP);
@@ -3834,3 +5529,66 @@ index f034f0b..107214b 100644
  }
  
  /// false when the parts there are don't make the game.
+diff --git a/tools/bake_font.py b/tools/bake_font.py
+index b680384..4ecbc83 100755
+--- a/tools/bake_font.py
++++ b/tools/bake_font.py
+@@ -1,13 +1,15 @@
+ #!/usr/bin/env python3
+ """Bakes the menu font into assets/fonts/menu.font.
+ 
+-    tools/bake_font.py MPLUSRounded1c-Medium.ttf assets/fonts/menu.font
++    tools/bake_font.py Inter-Medium.otf Inter-SemiBold.otf assets/fonts/menu.font
+ 
+-M PLUS Rounded 1c comes from https://github.com/google/fonts (ofl/mplusrounded1c).
+-The file holds one alpha atlas and, for each size, its glyphs:
++Inter comes from https://github.com/rsms/inter (Ubuntu's fonts-inter). The
++faces are drawn at the pixels they have on a panel 1080 tall, where a unit of
++the menu's 480 is two and a quarter of them, for a texel to be a pixel there.
++The file holds one alpha atlas and, for each face, its glyphs:
+ 
+-    b"PNF1", u16 atlas width, u16 atlas height, u16 sizes
+-    per size: u16 pixels, u16 line height, u16 ascent, u16 glyphs
++    b"PNF2", u16 atlas width, u16 atlas height, u16 faces, u16 texels in 100 units
++    per face: u16 pixels, u16 line height, u16 ascent, u16 glyphs
+         per glyph: u32 code point, u16 x, u16 y, u16 width, u16 height,
+                    i16 left, i16 top (from the baseline), u16 advance
+     atlas width * atlas height alpha bytes
+@@ -17,13 +19,15 @@ import sys
+ 
+ from PIL import Image, ImageDraw, ImageFont
+ 
+-SIZES = (15, 13)
+-CHARACTERS = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(160, 256)] + list("…←→↑↓")
+-WIDTH = 512
++# the text, the small print and the headings, which are bolder
++FACES = ((34, 0), (29, 0), (50, 1))
++TEXELS = 225
++CHARACTERS = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(160, 256)] + list("…←→↑↓‹›–—‘’“”•™")
++WIDTH = 1024
+ 
+ 
+-def main(ttf, out):
+-    fonts = [ImageFont.truetype(ttf, size) for size in SIZES]
++def main(medium, bold, out):
++    fonts = [ImageFont.truetype((medium, bold)[which], size) for size, which in FACES]
+     placed, x, y, row = [], 1, 1, 0
+     for font in fonts:
+         glyphs = []
+@@ -38,8 +42,8 @@ def main(ttf, out):
+     height = y + row + 1
+     atlas = Image.new("L", (WIDTH, height), 0)
+     draw = ImageDraw.Draw(atlas)
+-    out_bytes = bytearray(b"PNF1" + struct.pack("<HHH", WIDTH, height, len(fonts)))
+-    for font, size, glyphs in zip(fonts, SIZES, placed):
++    out_bytes = bytearray(b"PNF2" + struct.pack("<HHHH", WIDTH, height, len(fonts), TEXELS))
++    for font, (size, _), glyphs in zip(fonts, FACES, placed):
+         ascent, descent = font.getmetrics()
+         out_bytes += struct.pack("<HHHH", size, ascent + descent, ascent, len(glyphs))
+         for char, gx, gy, w, h, left, top, advance in glyphs:
+@@ -52,4 +56,4 @@ def main(ttf, out):
+ 
+ 
+ if __name__ == "__main__":
+-    main(*sys.argv[1:3])
++    main(*sys.argv[1:4])

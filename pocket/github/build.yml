@@ -1,0 +1,77 @@
+# Pocket Armada's AppImage, on GitHub's arm64 runner. Each push to main, and each new Pocket Native release found, is tested, built and published
+# under Pocket Native's version: v0.7.5, then v0.7.5-2 for changes of our own.
+name: build
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * *'
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: look for a new Pocket Native
+        id: update
+        run: |
+          said=current
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            ./update.sh > said.txt 2> why.txt || { cat why.txt; exit 1; }
+            said=$(tail -1 said.txt); rm -f said.txt why.txt
+          fi
+          echo "$said"
+          read -r tag _ < <(grep -v '^#' upstream.txt)
+          version=${tag#v}; number=2
+          while gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; do version=${tag#v}-$number; number=$((number + 1)); done
+          # the daily look has nothing to build where nothing is new
+          build=true; [ "$GITHUB_EVENT_NAME" != schedule ] || [[ "$said" == updated* ]] || build=false
+          { echo "version=$version"; echo "tag=$tag"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: steps.update.outputs.build == 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            work/dl
+          key: build-${{ hashFiles('upstream.txt', 'build.sh') }}
+          restore-keys: build-
+      - if: steps.update.outputs.build == 'true'
+        run: ./build.sh out
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
+      - uses: actions/upload-artifact@v4
+        if: steps.update.outputs.build == 'true'
+        with:
+          name: PocketArmada-aarch64
+          path: out/
+      - name: publish
+        if: steps.update.outputs.build == 'true' && github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
+          TAG: ${{ steps.update.outputs.tag }}
+        run: |
+          if ! git diff --quiet -- upstream.txt patches; then
+            git config user.name github-actions; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+            git commit -qm "Pocket Native ${TAG#v}" -- upstream.txt patches
+            git push -q origin HEAD:main
+          fi
+          printf '3DS games on the AYN Thor with ArmadaOS, made from [Pocket Native %s](https://github.com/whovian64/pocket-native/releases/tag/%s). To update, replace the AppImage; games and saves stay.\n\nMultiplayer code from Pocket Native by whovian (https://github.com/whovian64/pocket-native)\n' "${TAG#v}" "$TAG" > notes.md
+          gh release create "v$VERSION" out/PocketArmada-aarch64.AppImage out/PocketArmada-aarch64.AppImage.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --title "Pocket Armada $VERSION" --notes-file notes.md
+      - name: say that it failed
+        if: failure() && github.event_name == 'schedule'
+        run: |
+          title="A new Pocket Native needs a hand"
+          [ -z "$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[].number')" ] || exit 0
+          { echo "The daily update stopped: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; [ ! -s why.txt ] || { echo; echo '```'; cat why.txt; echo '```'; }; } > issue.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file issue.md
