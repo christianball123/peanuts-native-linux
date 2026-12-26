@@ -33,7 +33,7 @@ items = page(5, live(0, 100, 1240, 212, 'bh', need_bind='xv.ready'), *[tap(30 + 
 pages = [fighter, battle, quests, roster, masters, items]
 for p in pages: p['widgets'] = [w for w in p['widgets'] if w]
 module = lambda a: {'kind': 'module', 'action': a, 'argument': '$payload'}
-man = {'format': 1, 'title_id': '010078D000F88000', 'name': 'DRAGON BALL XENOVERSE 2', 'version': '1.1.0', 'min_runtime': 22, 'requires_module': True,
+man = {'format': 1, 'title_id': '010078D000F88000', 'name': 'DRAGON BALL XENOVERSE 2', 'version': '1.2.0', 'min_runtime': 22, 'requires_module': True,
        '_about': "Peanuts Native for Linux: names, quests, portraits and texts are read from the player's own game files, fighters from the player's own save. Made by make_manifest.py.",
        'module': {'abi': 1, 'build_ids': BUILDS}, 'canvas_w': 1240, 'canvas_h': 1080, 'background': '#FF0A0F22', 'nav': False, 'haptics': {'enabled': True, 'respect_system': True, 'tap': 'click', 'refused': 'off'},
        'derived': [{'name': 'xv.qlist', 'expr': 'xv.ready > 0 && xv.qopen < 1'}, {'name': 'xv.clist', 'expr': 'xv.ready > 0 && xv.copen < 1'}],

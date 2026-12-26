@@ -2,7 +2,7 @@
  "format": 1,
  "title_id": "010078D000F88000",
  "name": "DRAGON BALL XENOVERSE 2",
- "version": "1.1.0",
+ "version": "1.2.0",
  "min_runtime": 22,
  "requires_module": true,
  "_about": "Peanuts Native for Linux: names, quests, portraits and texts are read from the player's own game files, fighters from the player's own save. Made by make_manifest.py.",

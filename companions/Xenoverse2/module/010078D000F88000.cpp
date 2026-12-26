@@ -3,9 +3,8 @@
 // Made to go on working when the game is updated, so nothing here is an address of one build:
 //  - names, quests, items, skills and portraits come from the game's archives (xv2_files.h), whatever archives this version has;
 //  - fighters, sets, masters, quest ranks and bags come from the save (xv2_save.h), read again whenever the game writes it;
-//  - the live bars are found by their shape: the public cheats of 1.14 to 1.17.01 all reach the player's fighter as [[main + G] + 0x20] + 0x90, with its number at
-//    +0x40, health at +0xF8 (most +0xFC), ki at +0x104 and stamina at +0x164 (most +0x168). Only G moves with an update, so the module looks for the one pointer
-//    in the program's variables behind which such a fighter stands.
+//  - once the game runs, its own copy of the save is looked up in its memory (xv2_live.h) and read every second, so money, medals and levels are those of the moment;
+//  - fighters are found in its memory by their looks, and shown once their values move.
 // It only ever reads: neither the game's memory nor the save is written.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <atomic>
@@ -20,7 +19,7 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "core/mods/modules/dsmod_module_sdk.h"
 #include "xv2_draw.h"
-#include "xv2_save.h"
+#include "xv2_live.h"
 
 namespace xv2 {
 namespace {
@@ -64,8 +63,6 @@ struct Tables {
     std::string chara(const std::string& c, u32 costume = 0) const { char b[24]; std::snprintf(b, sizeof b, "chara_%s_%03u", c.c_str(), costume); std::string s = name[TChara].named(b); return s.empty() && costume ? chara(c) : s; }
     std::string who(u32 id, u32 costume = 0) const { auto i = code.find(id); return i == code.end() ? std::string() : chara(i->second, costume); }
 };
-struct Fighter { u64 at{}; int number{}; float hp{}, hp_max{}, ki{}, ki_max{}, st{}, st_max{}; };
-
 struct Module {
     EdenDsmodHostApi host{}; const EdenDsmodHostSaveApi* save_api{}; EdenDsmodHostSaveApi save_copy{};
     std::thread worker, seeker; std::mutex mu; std::condition_variable cv; std::atomic<bool> stop{false}, have_save_api{false};
@@ -74,7 +71,10 @@ struct Module {
     // what is on show (under mu)
     int hero{-1}, set{0}, filter{0}, bag{0}, open_quest{-1}, open_chara{-1}; bool hero_chosen{};
     std::shared_ptr<const std::vector<u32>> quest_list = std::make_shared<std::vector<u32>>(); std::shared_ptr<const std::vector<std::pair<u32, u32>>> bag_list = std::make_shared<std::vector<std::pair<u32, u32>>>();
-    std::atomic<u64> slot{0}; std::vector<Fighter> live; std::chrono::steady_clock::time_point seen{}, sampled{}; float ki_top{};
+    using Clock = std::chrono::steady_clock;
+    struct Seen { Fighter f; Clock::time_point moved{}; bool ok{}; };
+    Kind kind; std::vector<Seen> pool; std::vector<Fighter> live; Clock::time_point stirred{}, sampled{}; float ki_top{};   // the objects of the fighters' class, and who of them is on show
+    std::shared_ptr<const Needle> needle; std::vector<u64> found_saves; std::atomic<bool> live_save{false};
     Font big, bold, body; bool fonts{}; std::mutex pics;
     std::map<std::string, Image> faces; std::vector<std::string> face_order;   // under pics
 
@@ -199,22 +199,26 @@ struct Module {
     }
 
     // ---- the save -----------------------------------------------------------------------------------------------------------------------------------------
+    static std::string top_of(const Bytes& b) { std::string s = "; its top:"; for (u32 i = 8; i < 0x60; i += 4) s += fmt(" %x", View(b).w(i)); return s; }   // for the log: money and the like
+    void adopt(std::shared_ptr<const Save> s) {   // under mu
+        if (save && *save == *s) return;
+        save = std::move(s); if (!hero_chosen || hero < 0 || size_t(hero) >= save->heroes.size()) { hero = 0; for (size_t i = 1; i < save->heroes.size(); ++i) if (save->heroes[i].xp > save->heroes[size_t(hero)].xp) hero = int(i); }
+        relist(); ++rev;
+    }
     void save_loop() {
         Bytes head; bool said = false;
         while (!stop) {
             if (have_save_api) {
                 const auto& a = save_copy; size_t n = a.read_save_file(a.userdata, "savefile1.dat", 0, nullptr, 0); Bytes h(0x80);
                 if (n > 0x200 && n < (16u << 20) && a.read_save_file(a.userdata, "savefile1.dat", 0, h.data(), h.size()) == h.size() && h != head) {   // the first block's key is new in every save
-                    Bytes b(n); auto s = a.read_save_file(a.userdata, "savefile1.dat", 0, b.data(), n) == n ? parse(unlock(std::move(b))) : nullptr;
+                    Bytes b(n); Bytes raw; if (a.read_save_file(a.userdata, "savefile1.dat", 0, b.data(), n) == n) raw = unlock(std::move(b)); auto s = parse(raw);
                     if (s) {
-                        head = h; log(EDEN_DSMOD_LOG_INFO, fmt("save: version %d, %zu fighters, offsets %d/%d%s", s->version, s->heroes.size(), s->base, s->late, s->late_ok ? "" : " (the late quests were not found)"));
-                        std::scoped_lock l(mu); save = s;
-                        if (!hero_chosen || hero < 0 || size_t(hero) >= s->heroes.size()) { hero = 0; for (size_t i = 1; i < s->heroes.size(); ++i) if (s->heroes[i].xp > s->heroes[size_t(hero)].xp) hero = int(i); }
-                        relist(); ++rev;
+                        head = h; log(EDEN_DSMOD_LOG_INFO, fmt("save: version %d, %zu fighters, offsets %d/%d%s", s->version, s->heroes.size(), s->base, s->late, s->late_ok ? "" : " (the late quests were not found)") + top_of(raw));
+                        std::scoped_lock l(mu); needle = std::make_shared<Needle>(Needle::of(raw, *s)); if (!live_save) adopt(s);
                     } else if (!said) { said = true; log(EDEN_DSMOD_LOG_WARNING, fmt("savefile1.dat (%zu bytes) cannot be read yet", n)); }
                 }
             }
-            if (!nap(2000)) return;
+            follow_save(); if (!nap(1000)) return;
         }
     }
     const Hero* shown(const Save* s) const { return s && hero >= 0 && size_t(hero) < s->heroes.size() ? &s->heroes[size_t(hero)] : nullptr; }
@@ -228,49 +232,121 @@ struct Module {
     }
 
     // ---- the fight ----------------------------------------------------------------------------------------------------------------------------------------
-    bool fighter(u64 at, Fighter& f) const {
-        u8 b[0x170]; if (at < 0x10000 || at & 7 || !guest(at, b, sizeof b)) return false;
-        View v(b, sizeof b); f.at = at; f.number = int(v.w(0x40)); f.hp = v.f(0xf8); f.hp_max = v.f(0xfc); f.ki = v.f(0x104); f.ki_max = v.f(0x108); f.st = v.f(0x164); f.st_max = v.f(0x168);
-        auto in = [](float x, float lo, float hi) { return std::isfinite(x) && x >= lo && x <= hi; };
-        if (!in(f.ki_max, 100, 3000) || f.ki_max < f.ki) f.ki_max = 0;   // not known for sure to be the most ki, so only when it could be
-        return f.number >= 0 && f.number < 32 && in(f.hp_max, 500, 5e7f) && in(f.hp, 0, f.hp_max) && in(f.st_max, 50, 5000) && in(f.st, 0, f.st_max * 1.01f) && in(f.ki, 0, 5000) && v.q(0) >= 0x10000 && !(v.q(0) & 7);
+    static constexpr size_t Part = 64 << 10;
+    /// Memory as it is; what cannot be read is 0. False when nothing could be.
+    bool scoop(u64 at, u8* out, size_t n) const { if (guest(at, out, n)) return true; bool any = false; for (size_t o = 0; o < n; o += 4096) { const size_t k = std::min<size_t>(4096, n - o); if (guest(at + o, out + o, k)) any = true; else std::memset(out + o, 0, k); } return any; }
+    bool nudge(int us) const { std::this_thread::sleep_for(std::chrono::microseconds(us)); return !stop; }
+    struct Copy { u64 at{}; Bytes b; };   // a save in the game's memory
+    struct Find { std::map<Kind, std::vector<Fighter>> kinds; std::vector<u64> saves; u64 looked{}, objects{}; std::map<std::tuple<u64, u32, float>, u32> alike; };
+    std::unordered_map<u64, bool> tables;   // the seeker's: is this address in the program the table of a class
+    bool table(u64 p) {
+        if (p < host.main_base || p >= host.main_base + host.main_size || p & 7) return false;
+        if (auto i = tables.find(p); i != tables.end()) return i->second;
+        u64 e[3]{}; bool ok = guest(p, e, sizeof e); for (u64 x : e) ok = ok && x >= host.main_base && x < host.main_base + host.main_size && !(x & 3); if (tables.size() > 200000) tables.clear(); return tables[p] = ok;
     }
-    u64 group(u64 g) const { u64 a = peek<u64>(g); if (a < 0x10000 || a & 7 || a >> 48) return 0; u64 q = peek<u64>(a + 0x20); return q < 0x10000 || q & 7 || q >> 48 ? 0 : q; }
+    /// One pass over lo..hi of the game's heap. only: just objects of this class. It rests after every megabyte: the game goes first.
+    Find sweep(u64 lo, u64 hi, const Kind* only, const Needle* want, bool tell) {
+        Find r; lo &= ~u64(7); std::vector<u64> b(Part / 8); const u8* raw = reinterpret_cast<const u8*>(b.data()); u8 edge[FighterSize]; const u64 first = want && want->b.size() > 8 ? want->first() : 0; int k = 0;
+        for (u64 at = lo; at < hi; at += Part) {
+            if (++k % 16 == 0 && !nudge(1000)) break;
+            const size_t n = size_t(std::min<u64>(Part, hi - at)); if (!scoop(at, reinterpret_cast<u8*>(b.data()), n)) { if (stop) break; continue; } r.looked += n;
+            for (size_t i = 0; i < n / 8; ++i) {
+                const u64 q = b[i]; if (!q && !(first == 0 && want)) continue;
+                if (want && q == first && r.saves.size() < 6) { Bytes c(want->b.size()); const u64 a = at + i * 8; if ((i * 8 + c.size() <= n ? !std::memcmp(raw + i * 8, want->b.data(), c.size()) : guest(a, c.data(), c.size()) && c == want->b) && a > want->from) r.saves.push_back(a - want->from); }
+                if (only ? q != only->table : (q - host.main_base >= host.main_size || !table(q))) continue;
+                ++r.objects; const u8* p = raw + i * 8; if (i * 8 + FighterSize > n) { std::memset(edge, 0, sizeof edge); if (!scoop(at + i * 8, edge, sizeof edge)) continue; p = edge; }
+                const View v(p, FighterSize); auto add = [&](const Kind& kd, Fighter f) { f.at = at + i * 8; auto& l = r.kinds[kd]; if (l.size() < 65) l.push_back(f); };
+                if (only) { Fighter f; if (xv2::fighter(v, *only, f)) add(*only, f); } else looks(v, q, add);
+                if (tell && r.alike.size() < 4000) for (u32 o = 0x40; o < FighterSize - 20; o += 4) { const float m = v.f(o + 4), c = v.f(o); if (in(m, 1000, 2e6f) && in(c, 1, m) && m * 2 == std::floor(m * 2)) { ++r.alike[{q, o, m}]; break; } }
+            }
+        }
+        return r;
+    }
+    bool look(u64 at, const Kind& k, Fighter& f) const { u8 b[FighterSize]; if (!guest(at, b, sizeof b)) return false; const View v(b, sizeof b); f.at = at; return v.q(0) == k.table && xv2::fighter(v, k, f); }
+    static bool differs(const Fighter& a, const Fighter& b) { return a.hp != b.hp || a.ki != b.ki || a.st != b.st; }
+    /// Of the classes that could be fighters, the one that is: there is a number 0 and another, and the values of number 0 move.
+    void choose(Find& r) {
+        std::vector<std::pair<Kind, std::vector<Fighter>>> c;
+        for (auto& e : r.kinds) { std::set<int> n; for (auto& f : e.second) n.insert(f.number); if (e.second.size() > 64 || !n.count(0) || (n.size() < 2 && e.first.off()) || (kind.table && e.first.off() >= kind.off())) continue; c.emplace_back(e.first, std::move(e.second)); }
+        std::stable_sort(c.begin(), c.end(), [](const auto& a, const auto& b) { return a.first.off() < b.first.off(); }); if (c.size() > 48) c.resize(48); if (c.empty()) return;
+        for (int t = 0; t < 16; ++t) {
+            if (!nap(200)) return;
+            for (auto& e : c) for (Fighter& was : e.second) {
+                Fighter f; if (was.number || !look(was.at, e.first, f) || !differs(f, was) || f.hp <= 0) continue;
+                const Kind k = e.first; std::string s; { std::scoped_lock l(mu); kind = k; pool.clear(); const auto now = Clock::now(); for (auto& o : e.second) pool.push_back({o, o.at == was.at ? now : Clock::time_point{}, true}); stirred = now; }
+                log(EDEN_DSMOD_LOG_INFO, fmt("the fight is found: class main+0x%llx, health +0x%x, stamina +0x%x, number +0x%x, %zu objects, the player's at heap+0x%llx", (unsigned long long)(k.table - host.main_base), k.hp, k.hp + k.st, k.num, e.second.size(), (unsigned long long)(was.at - host.get_heap_begin(host.userdata))));
+                note_fighter(f); for (auto& o : e.second) if (o.number) { note_fighter(o); break; }
+                return;
+            }
+        }
+        if (!told_still++) { std::string s; for (size_t i = 0; i < c.size() && i < 12; ++i) s += fmt(" main+%llx:+%x/+%x/+%x x%zu %g/%g", (unsigned long long)(c[i].first.table - host.main_base), c[i].first.hp, c[i].first.st, c[i].first.num, c[i].second.size(), double(c[i].second[0].hp), double(c[i].second[0].hp_max)); log(EDEN_DSMOD_LOG_INFO, "look like fighters, but nothing moves:" + s); }
+    }
+    int told_still{};
+    void note_fighter(const Fighter& f) {   // once, for the log: what stands around the values, so a later version can show more
+        std::string s; for (u32 i = 0; i < FighterSize; i += 4) s += fmt("%s%08x", i % 32 ? " " : fmt("\nxv2:  +%03x ", i).c_str(), peek<u32>(f.at + i)); log(EDEN_DSMOD_LOG_INFO, fmt("fighter %d (health %g of %g, ki %g, stamina %g of %g):", f.number, double(f.hp), double(f.hp_max), double(f.ki), double(f.st), double(f.st_max)) + s);
+    }
+    /// The save the game works on, out of the copies in its memory: the one that changes.
+    std::vector<Copy> copies; size_t copy{}; int header_lines{};   // the save thread's
+    void take_saves(const std::vector<u64>& at, size_t size, const std::shared_ptr<const Save>& file) {
+        copies.clear(); copy = 0; for (u64 a : at) { Bytes b(size); if (!scoop(a, b.data(), b.size())) continue; Bytes c = b; if (parse_live(c)) copies.push_back({a, std::move(b)}); }
+        for (size_t i = 0; i < copies.size(); ++i) { Bytes b = copies[i].b; auto s = parse_live(b); if (s && file) { s->version = file->version; if (!(*s == *file)) { copy = i; break; } } }   // ahead of the file: the one in use
+        for (auto& c : copies) log(EDEN_DSMOD_LOG_INFO, fmt("the game's own save is at heap+0x%llx", (unsigned long long)(c.at - host.get_heap_begin(host.userdata))) + top_of(c.b));
+    }
+    void follow_save() {
+        std::vector<u64> at; size_t size = 0; std::shared_ptr<const Save> file; { std::scoped_lock l(mu); at.swap(found_saves); if (needle) size = needle->size; file = save; }
+        if (!size) return;
+        if (!at.empty()) take_saves(at, size, file);
+        std::vector<bool> moved(copies.size());
+        for (size_t i = 0; i < copies.size(); ++i) { Bytes n(size); if (!scoop(copies[i].at, n.data(), n.size())) n.clear(); moved[i] = n != copies[i].b; if (i == copy && moved[i] && header_lines < 60 && n.size() == copies[i].b.size()) for (u32 o = 8; o < 0x60; o += 4) if (View(n).w(o) != View(copies[i].b).w(o)) { ++header_lines; log(EDEN_DSMOD_LOG_INFO, fmt("the save's +0x%x: %u -> %u", o, View(copies[i].b).w(o), View(n).w(o))); } copies[i].b = std::move(n); }
+        if (copy < copies.size() && !moved[copy]) for (size_t i = 0; i < copies.size(); ++i) if (moved[i] && copies[i].b != copies[copy].b) { Bytes b = copies[i].b; if (parse_live(b)) { copy = i; break; } }
+        if (copy >= copies.size() || (!moved[copy] && live_save)) return;
+        Bytes b = copies[copy].b; auto s = parse_live(b); std::scoped_lock l(mu); bool same = false; if (s && save) for (auto& x : s->heroes) for (auto& y : save->heroes) same |= x.slot == y.slot && x.name == y.name;
+        if (same) { if (!live_save.exchange(true)) ++rev; s->version = save->version; adopt(s); } else { copies.erase(copies.begin() + std::ptrdiff_t(copy)); copy = 0; live_save = !copies.empty() && live_save; ++rev; }
+    }
     void seek_loop() {
         setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 19);   // this thread only: the game goes first
-        // the program's variables: from MOD0's .bss when the module header is there, else the later part of the image
-        u64 lo = host.main_size / 3, hi = host.main_size; u64 mod = peek<u32>(host.main_base + 4); char m[4]{};
-        if (mod && mod < host.main_size && guest(host.main_base + mod, m, 4) && !std::memcmp(m, "MOD0", 4)) { u64 a = mod + peek<u32>(host.main_base + mod + 8), e = mod + peek<u32>(host.main_base + mod + 12); if (a < e && e <= host.main_size + 0x10000) { lo = a > (4u << 20) ? a - (4u << 20) : 0; hi = std::min(e, host.main_size); } }
-        lo &= ~u64(7); std::vector<u64> b(1 << 15); u64 maybe = 0; int rounds = 0;
-        while (nap(slot ? 1000 : 2500)) {
-            if (slot) continue;
-            u64 hit = 0; u32 looked = 0, groups = 0, near = 0; const bool tell = rounds == 12 || rounds == 60 || rounds == 150; std::string close; /* now and then the log says what was found instead */ const u64 end = host.main_base + host.main_size;
-            for (u64 o = lo; o < hi && !stop && !hit; o += b.size() * 8) {
-                size_t k = size_t(std::min<u64>(b.size() * 8, hi - o)); if (!guest(host.main_base + o, b.data(), k)) continue;
-                for (size_t i = 0; i < k / 8; ++i) { u64 p = b[i]; if (p < 0x10000 || p & 7 || p >> 48 || (p >= host.main_base && p < end)) continue; if (++looked % 512 == 0) { std::this_thread::sleep_for(std::chrono::microseconds(500)); if (stop) return; } u64 g = host.main_base + o + i * 8, q = group(g); Fighter f; groups += q != 0; const u64 o1 = q ? peek<u64>(q + 0x90) : 0; if (o1 && fighter(o1, f) && f.number == 0 && f.hp > 0) { hit = g; break; }
-                        if (tell && o1 >= 0x10000 && !(o1 & 7) && !(o1 >> 48) && near < 40) { u8 raw[0x200]; if (guest(o1, raw, sizeof raw)) { View v(raw, sizeof raw); for (u32 k = 0x40; k < 0x1f8; k += 4) { float a = v.f(k), m = v.f(k + 4); if (m >= 1000 && m <= 1e6f && a > 0 && a <= m && a == std::floor(a) && m == std::floor(m)) { ++near; close += fmt(" main+%llx:+%x=%g/%g(n%d)", (unsigned long long)(g - host.main_base), k, double(a), double(m), int(v.w(0x40))); break; } } } } }
-                if ((o / (b.size() * 8)) % 16 == 15) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (!host.get_heap_begin || !host.get_heap_end) return;
+        int round = 0; auto next = Clock::now(); u64 near = 0; Kind known;
+        while (nap(1000)) {
+            const u64 lo = host.get_heap_begin(host.userdata), hi = host.get_heap_end(host.userdata); if (!lo || hi <= lo || hi - lo > (16ull << 30)) continue;
+            std::shared_ptr<const Needle> want; bool fighting; { std::scoped_lock l(mu); want = needle; fighting = !live.empty(); if (!live.empty()) near = live[0].at; known = kind; }
+            const auto now = Clock::now(); if (now < next) continue;
+            if (known.table && near) {   // where the last fight was: others who join, and the next fight
+                const u64 a = near - std::min<u64>(near - lo, 48 << 20); Find r = sweep(a, std::min(hi, near + (48 << 20)), &known, nullptr, false); const bool any = join(r); if (stop) return;
+                if (fighting || any) { next = Clock::now() + std::chrono::seconds(3); continue; }
             }
-            if (hit && hit == maybe) { log(EDEN_DSMOD_LOG_INFO, fmt("the fight is at main+0x%llx (round %d)", (unsigned long long)(hit - host.main_base), rounds)); note_fighter(hit); slot = hit; }
-            if (tell && !hit) log(EDEN_DSMOD_LOG_INFO, fmt("no fight seen so far: %u pointers in main+0x%llx..0x%llx, %u lead on; alike:", looked, (unsigned long long)lo, (unsigned long long)hi, groups) + close);
-            maybe = hit; ++rounds;
+            const bool save_too = want && want->b.size() > 8 && !live_save, tell = round == 6 || round == 25 || round == 70; const bool only = known.table && !(known.off() && round % 3 == 0); const auto t0 = Clock::now();
+            Find r = sweep(lo, hi, only ? &known : nullptr, save_too ? want.get() : nullptr, tell && !known.table);  if (stop) return;
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+            if (round == 0 || tell) log(EDEN_DSMOD_LOG_INFO, fmt("search %d: %llu MB of the game's memory in %lld ms, %llu objects, %zu classes alike, %zu saves", round, (unsigned long long)(r.looked >> 20), (long long)ms, (unsigned long long)r.objects, r.kinds.size(), r.saves.size()));
+            if (save_too && !r.saves.empty()) {
+                std::scoped_lock l(mu); found_saves = r.saves;
+            }
+            if (only) join(r); else { choose(r); if (tell && !kind.table) { std::vector<std::pair<u32, std::tuple<u64, u32, float>>> v; for (auto& e : r.alike) v.emplace_back(e.second, e.first); std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; }); std::string s; for (size_t i = 0; i < v.size() && i < 60; ++i) s += fmt(" main+%llx:+%x=%g x%u", (unsigned long long)(std::get<0>(v[i].second) - host.main_base), std::get<1>(v[i].second), double(std::get<2>(v[i].second)), v[i].first); log(EDEN_DSMOD_LOG_INFO, "no fight found so far; alike:" + s); } }
+            ++round; next = Clock::now() + std::chrono::seconds(std::clamp<long long>(ms / 1000, save_too ? 2 : 4, 12));   // never more than half of the time
         }
     }
-    void note_fighter(u64 g) {   // once, for the log: what stands around the values, so a later version can show more
-        u64 q = group(g), c = peek<u64>(q + 0x90); std::string s; for (int i = 0; i < 0x180; i += 4) s += fmt("%s%08x", i % 32 ? " " : fmt("\nxv2:  +%03x ", i).c_str(), peek<u32>(c + u64(i))); log(EDEN_DSMOD_LOG_INFO, "the player's fighter:" + s);
+    bool join(const Find& r) {   // objects of the fighters' class that are new, watched from now on
+        bool any = false; std::scoped_lock l(mu); for (auto& e : r.kinds) for (const Fighter& f : e.second) { bool had = false; for (auto& p : pool) had |= p.f.at == f.at; if (!had && pool.size() < 64) { pool.push_back({f, {}, true}); any = true; } } return any;
     }
     void watch() {
-        auto now = std::chrono::steady_clock::now(); if (now - sampled < std::chrono::milliseconds(60)) return; sampled = now;
-        std::vector<Fighter> n; u64 g = slot;
-        if (g) { u64 q = group(g); Fighter f; if (q && fighter(peek<u64>(q + 0x90), f)) { n.push_back(f); std::set<u64> had{f.at}; u64 row[128]; if (guest(q, row, sizeof row)) for (u64 p : row) if (n.size() < 7 && p >= 0x10000 && !(p & 7) && !(p >> 48) && had.insert(p).second && fighter(p, f) && f.number) n.push_back(f); } }
-        std::scoped_lock l(mu);
-        if (!n.empty()) { std::stable_sort(n.begin() + 1, n.end(), [](const Fighter& a, const Fighter& b) { return a.number < b.number; }); seen = now; if (live.empty()) ++rev; live = std::move(n); }
-        else if (!live.empty() && now - seen > std::chrono::seconds(3)) { live.clear(); ki_top = 0; ++rev; }
+        const auto now = Clock::now(); if (now - sampled < std::chrono::milliseconds(60)) return; sampled = now; std::scoped_lock l(mu); if (!kind.table) return;
+        bool zero = false;
+        for (size_t i = 0; i < pool.size();) {
+            Seen& p = pool[i]; Fighter f; const bool ok = look(p.f.at, kind, f);
+            if (!ok) { if (p.ok) { p.ok = false; p.moved = now; } else if (now - p.moved > std::chrono::seconds(2)) { pool.erase(pool.begin() + std::ptrdiff_t(i)); continue; } ++i; continue; }   // gone, or caught in the middle of a change
+            if (differs(f, p.f)) { p.moved = stirred = now; } else if (!p.ok) p.moved = {};
+            p.ok = true; p.f = f; zero |= !f.number; ++i;
+        }
+        std::map<int, const Seen*> by; for (const Seen& p : pool) if (p.ok) { auto [i, fresh] = by.emplace(p.f.number, &p); if (!fresh && p.moved > i->second->moved) i->second = &p; }   // what is left of an earlier fight stands still
+        const auto me = by.find(0); const bool on = zero && me != by.end() && me->second->moved != Clock::time_point{} && now - stirred < std::chrono::seconds(20);
+        if (on) { std::vector<Fighter> n; for (auto& e : by) if (n.size() < 7) n.push_back(e.second->f); if (live.empty()) ++rev; live = std::move(n); }
+        else if (!live.empty() && now - stirred > std::chrono::seconds(zero ? 20 : 2)) { live.clear(); ki_top = 0; ++rev; }
     }
 
     // ---- the pictures -------------------------------------------------------------------------------------------------------------------------------------
-    struct Shot { std::shared_ptr<const Tables> t; std::shared_ptr<const Save> s; std::shared_ptr<const std::vector<u32>> q; std::shared_ptr<const std::vector<std::pair<u32, u32>>> b; int hero, set, filter, bag, quest, chara; std::string note; bool fight; const Hero* h() const { return s && hero >= 0 && size_t(hero) < s->heroes.size() ? &s->heroes[size_t(hero)] : nullptr; } };
-    Shot shot() { std::scoped_lock l(mu); return {tab, save, quest_list, bag_list, hero, set, filter, bag, open_quest, open_chara, note, !live.empty()}; }
+    struct Shot { std::shared_ptr<const Tables> t; std::shared_ptr<const Save> s; std::shared_ptr<const std::vector<u32>> q; std::shared_ptr<const std::vector<std::pair<u32, u32>>> b; int hero, set, filter, bag, quest, chara; std::string note; bool fight, now; const Hero* h() const { return s && hero >= 0 && size_t(hero) < s->heroes.size() ? &s->heroes[size_t(hero)] : nullptr; } };
+    Shot shot() { std::scoped_lock l(mu); return {tab, save, quest_list, bag_list, hero, set, filter, bag, open_quest, open_chara, note, !live.empty(), live_save}; }
     void open_fonts() {   // under pics
         if (fonts) return; fonts = true; auto get = [&](const char* p) { Bytes b(romfs(p, 0, nullptr, 0)); if (!b.empty() && romfs(p, 0, b.data(), b.size()) != b.size()) b.clear(); return b; }; if (!big.open(get("file:fonts/display.ttf")) || !bold.open(get("file:fonts/bold.ttf")) || !body.open(get("file:fonts/body.ttf"))) log(EDEN_DSMOD_LOG_ERROR, "the page's fonts are missing");
     }
@@ -334,7 +410,7 @@ struct Module {
         card(c, 20, 282, 590, 398); head(c, 44, 300, 420, "ATTRIBUTES"); static const char* sn[6] = {"Max Health", "Max Ki", "Basic Attack", "Strike Supers", "Ki Blast Supers", "Max Stamina"}; static const int so[6] = {0, 1, 5, 2, 3, 4}; static const u32 si[6] = {Green, Ki, Gold, 0xFF7A2E, 0xB07CFF, 0x3FE0C0};
         int top = 125; for (int v : h->stat) top = std::max(top, v);
         for (int i = 0; i < 6; ++i) { float y = 378 + float(i) * 51; int k = so[i], v = std::clamp(h->stat[size_t(k)], 0, 9999); c.text(bold, 25, 48, y, sn[k], {0xD5DEF6}); meter(c, 238, y - 9, 272, 18, float(v) / float(top), si[k]); c.text(big, 30, 582, y, std::to_string(v), {White}, 2); }
-        card(c, 20, 696, 590, 270); head(c, 44, 714, 420, "PROGRESS", 0x2E7BFF);
+        card(c, 20, 696, 590, 270); head(c, 44, 714, 420, "PROGRESS", 0x2E7BFF); if (s.now) { c.glow(516, 735, 16, {Green, .6f}); c.box(510, 729, 12, 12, 6, {Green}); c.text(bold, 23, 582, 735, "LIVE", {Green}, 2); }
         int done = 0; if (t) for (const Quest& q : t->pq) if (auto k = h->pq.find(q.id); k != h->pq.end() && k->second.state == 3) ++done;
         const std::pair<const char*, std::string> w[4] = {{"Zeni", grouped(s.s->zeni)}, {"TP Medals", grouped(s.s->medals)}, {"Parallel Quests", t ? fmt("%d / %zu", done, t->pq.size()) : "-"}, {"Best combo", grouped(h->combo)}};
         for (int i = 0; i < 4; ++i) { float x = 44 + float(i % 2) * 276, y = 774 + float(i / 2) * 92; c.box(x, y, 266, 82, 5, {0x070C20, .6f}); c.box(x, y, 4, 82, 1, {i < 2 ? Gold : Ki}); c.text(body, 22, x + 20, y + 24, w[i].first, {Dim}); c.text(big, 31, x + 20, y + 56, w[i].second, {i < 2 ? Gold : White}, 0, 236, true); }

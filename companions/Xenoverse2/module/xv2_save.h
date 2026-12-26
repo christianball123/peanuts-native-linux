@@ -41,14 +41,16 @@ inline Bytes unlock(Bytes b) {
     if (std::memcmp(b.data() + 0x80, "#SAV", 5)) return {};
     return Bytes(b.begin() + 0x80, b.begin() + 0x80 + std::ptrdiff_t(n));
 }
-struct Done { int state{}, rank{}, win{}, score{}; };
-struct Preset { std::array<u32, 6> wear{}; std::array<u32, 9> skill{}; };   // top, bottom, gloves, shoes, accessory, super soul; 4 supers, 2 ultimates, evasive, blast, awoken
+struct Done { int state{}, rank{}, win{}, score{}; bool operator==(const Done&) const = default; };
+struct Preset { std::array<u32, 6> wear{}; std::array<u32, 9> skill{}; bool operator==(const Preset&) const = default; };   // top, bottom, gloves, shoes, accessory, super soul; 4 supers, 2 ultimates, evasive, blast, awoken
 struct Hero {
     int slot{}, race{}, level{}; u32 xp{}, points{}; std::array<int, 6> stat{}; std::string name; std::array<Preset, 8> sets; std::array<std::array<u16, 2>, 33> master{};
     u32 missions{}, foes{}, combo{}, damage{}; std::unordered_map<u32, Done> pq;
+    bool operator==(const Hero&) const = default;
 };
 struct Save {
     int version{}; u32 zeni{}, medals{}; std::vector<Hero> heroes; std::array<std::vector<std::pair<u32, u8>>, 9> bag; std::array<std::vector<u32>, 6> skills; int base{}, late{}; bool late_ok{};
+    bool operator==(const Save&) const = default;
 };
 inline std::shared_ptr<Save> parse(const Bytes& b) {
     View v(b); if (!v.magic("#SAV")) return {};
