@@ -1,4 +1,6 @@
 """android/emulator_run.sh: what the build engine needs of Python on the phone, tried with small things"""
+import ctypes, glob, os   # where arm64 code runs translated LD_LIBRARY_PATH does not reach it: the libraries by their paths first
+for _l in sorted(glob.glob(os.environ['APPDIR'] + '/usr/lib/lib*_python.so'), key=lambda x: 'crypto' not in x): ctypes.CDLL(_l, ctypes.RTLD_GLOBAL)
 import concurrent.futures as cf, ctypes, multiprocessing as mp, os, ssl, sqlite3, subprocess, sys, traceback, urllib.request
 def sq(x): return x * x
 def try_(name, f):
@@ -27,7 +29,7 @@ if __name__ == '__main__':
     for k in ('fork', 'spawn'): try_('Pool ' + k, lambda: pool(k))
     try_('ProcessPoolExecutor', execu); try_('InterpreterPoolExecutor', inter); try_('sqlite', lambda: sqlite3.connect(':memory:').execute('select sqlite_version()').fetchone())
     try_('https', lambda: urllib.request.urlopen('https://api.github.com/zen', timeout=20).status)
-    for l in ('libdmsh_xlate.so', 'libSPIRV-Tools-shared.so', 'libdmsh_spvn.so', 'libdmsh_rwspin.so', 'libcra.so', 'libunoodle.so', 'librewrite_scan.so'): try_(l, lambda: bool(ctypes.CDLL(l)))
+    for l in ('libdmsh_xlate.so', 'libSPIRV-Tools-shared.so', 'libdmsh_spvn.so', 'libdmsh_rwspin.so', 'libcra.so', 'libunoodle.so', 'librewrite_scan.so'): try_(l, lambda: bool(ctypes.CDLL(os.environ['APPDIR'] + '/usr/lib/' + l)))
     for p in ('PIL', 'numpy', 'zstandard', 'capstone', 'lz4', 'Crypto', 'fontTools'): 
         try: __import__(p); print('has ', p)
         except ImportError: print('no  ', p)
