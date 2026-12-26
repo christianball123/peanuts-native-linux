@@ -12,7 +12,9 @@ CODE=$(echo "$VER" | awk -F. '{ printf "%d%d%03d%02d", $1, $2, $3, $4 }')
 echo "--- the app's tree"
 A=$W/AppDir; mkdir -p "$A/usr/bin"; cp "$W/native/pnl-wait" "$A/usr/bin/"; "$NB/llvm-strip" "$A/usr/bin/pnl-wait"; rm -f "$A/LINKS" "$A/EXEC"
 python3 - "$A" "$P/x/assets/app.zip" "$P/x/assets/app.stamp" "$VER" <<'PY'
-import os, sys, zipfile, hashlib
+import os, re, sys, zipfile, hashlib
+# What nothing here reads: the pictures of the engine's documentation, its tests, a compiler's leftovers
+UNUSED = re.compile(r'usr/share/peanuts-native/(cherry-)?engine/(peanuts-docs/images/|(.*/)?(tests|obj)/|dm/gfx/tools/dmsh_xlate_android/bin/)')
 a, out, stamp, ver = sys.argv[1:]; links, ex, files, total = [], [], [], 0; h = hashlib.sha256()
 for r, ds, fs in os.walk(a):
     ds.sort()
@@ -20,10 +22,11 @@ for r, ds, fs in os.walk(a):
         if os.path.islink(os.path.join(r, d)): links.append((os.path.relpath(os.path.join(r, d), a), os.readlink(os.path.join(r, d)))); ds.remove(d)
     for f in sorted(fs):
         p = os.path.join(r, f); n = os.path.relpath(p, a)
+        if UNUSED.match(n): continue
         if os.path.islink(p): links.append((n, os.readlink(p))); continue
         files.append((n, p)); total += os.path.getsize(p)
         if os.access(p, os.X_OK): ex.append(n)
-    if r != a and not ds and not fs: files.append((os.path.relpath(r, a) + '/', None))
+    if r != a and not ds and not fs and not UNUSED.match(os.path.relpath(r, a) + '/'): files.append((os.path.relpath(r, a) + '/', None))
 T = (2026, 1, 1, 0, 0, 0)
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     def put(n, b):
