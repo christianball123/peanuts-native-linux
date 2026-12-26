@@ -65,9 +65,9 @@ jobs:
             git commit -qm "Pocket Native ${TAG#v}" -- upstream.txt patches
             git push -q origin HEAD:main
           fi
-          printf '3DS games on the AYN Thor with ArmadaOS, made from [Pocket Native %s](https://github.com/whovian64/pocket-native/releases/tag/%s). To update, replace the AppImage; games and saves stay.\n\nMultiplayer code from Pocket Native by whovian (https://github.com/whovian64/pocket-native)\n' "${TAG#v}" "$TAG" > notes.md
+          printf '3DS games on the AYN Thor with ArmadaOS, made from [Pocket Native %s](https://github.com/whovian64/pocket-native/releases/tag/%s). To update, open Settings > Updates in the app, or replace the AppImage; games and saves stay.\n\nMultiplayer code from Pocket Native by whovian (https://github.com/whovian64/pocket-native)\n' "${TAG#v}" "$TAG" > notes.md
           gh release create "v$VERSION" out/PocketArmada-aarch64.AppImage out/PocketArmada-aarch64.AppImage.sha256 \
-            --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --title "Pocket Armada $VERSION" --notes-file notes.md
+            --latest --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --title "Pocket Armada $VERSION" --notes-file notes.md
       - name: say that it failed
         if: failure() && github.event_name == 'schedule'
         run: |

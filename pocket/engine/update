@@ -1,0 +1,83 @@
+#!/bin/bash
+# engine/update check [now] | get <version>: looks for a newer Pocket Armada
+# among its releases on GitHub, and puts it in place of the AppImage it runs
+# from, the one before kept beside it as <name>.old. Nothing is sent but the
+# request itself.
+#
+# check says "new <version>", "current" or "failed <why>", from its last look
+# within six hours unless it is to look now. get prints how far it is as the
+# app reads it, and ends with 0 once the new one is in place.
+#
+#   POCKET_ARMADA_RELEASES=<url>   in place of GitHub's, for tests
+dir="$(cd "$(dirname "$0")" && pwd)"
+config="$(dirname "$dir")/config"
+name=PocketArmada-aarch64.AppImage
+have="$(cat "$dir/VERSION" 2>/dev/null)"
+from="$(sed -n 's|^Pocket Armada .*: \(https://github\.com/[^/ ]*/[^/ ,]*\), commit .*|\1|p' "$dir/SOURCE.txt" 2>/dev/null)"
+releases="${POCKET_ARMADA_RELEASES:-${from:-https://github.com/christianball123/pocket-armada}/releases}"
+unset LD_PRELOAD
+
+ask() { curl -fsSL --proto-default https --connect-timeout 10 --retry 2 "$@"; }
+# 0.7.5, 0.7.5-2, 0.7.5-10, 0.7.6
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+is_version() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)+(-[0-9]+)?$ ]]; }
+
+check() {
+    command -v curl >/dev/null || { echo "failed curl is missing"; return; }
+    local seen="$config/newest" newest=""
+    if [ "$1" != now ] && [ -n "$(find "$seen" -mmin -360 2>/dev/null)" ]; then newest="$(cat "$seen")"; fi
+    if ! is_version "$newest"; then
+        # where the newest one's page is
+        newest="$(ask -o /dev/null -I -w '%{url_effective}' --max-time 20 "$releases/latest" 2>/dev/null)" || { echo "failed no connection"; return; }
+        newest="${newest##*/v}"
+        is_version "$newest" || { echo "failed no release found"; return; }
+        echo "$newest" > "$seen"
+    fi
+    if newer "$newest" "$have"; then echo "new $newest"; else echo current; fi
+}
+
+fail() { [ -z "$new" ] || rm -f "$new" "$new.head"; echo "== failed $1"; exit 1; }
+
+get() {
+    local version="$1" app sum size
+    is_version "$version" || fail "no such version"
+    command -v curl >/dev/null || fail "curl is missing"
+    app="$(cat "$config/appimage" 2>/dev/null)"
+    [ -f "$app" ] || fail "The AppImage was moved, start it once"
+    app="$(readlink -f "$app")"
+    [ -w "$app" ] && [ -w "$(dirname "$app")" ] || fail "The AppImage's folder is read-only"
+    # a stopped one's
+    rm -f "$app".new.*
+    new="$app.new.$$"
+    trap 'rm -f "$new" "$new.head"; exit 1' TERM INT HUP
+    echo "== downloading"
+    sum="$(ask --max-time 30 "$releases/download/v$version/$name.sha256" | cut -d' ' -f1)"
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail "No connection"
+    ask --speed-limit 1 --speed-time 30 -D "$new.head" -o "$new" "$releases/download/v$version/$name" &
+    local loading=$!
+    while kill -0 $loading 2>/dev/null; do
+        # the last answer's, after where GitHub sends it on to
+        [ ! -f "$new.head" ] || size="$(tr -d '\r' 2>/dev/null < "$new.head" | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -1)"
+        [ "${size:-0}" -le 100000 ] || echo "downloaded $(( $(stat -c %s "$new" 2>/dev/null || echo 0) * 100 / size )) of 100"
+        sleep 0.3
+    done
+    if ! wait $loading; then
+        [ "$(df --output=avail -k "$(dirname "$app")" | tail -1)" -gt 1024 ] || fail "Card full"
+        fail "The download stopped"
+    fi
+    rm -f "$new.head"
+    echo "== checking"
+    [ "$(sha256sum "$new" | cut -d' ' -f1)" = "$sum" ] || fail "The download is damaged, try again"
+    chmod 755 "$new" && sync "$new" || fail "Card full"
+    # the file that runs stays as it is under its other name, and the new one
+    # takes its place at once
+    ln -f "$app" "$app.old" 2>/dev/null || cp -f "$app" "$app.old" || fail "Card full"
+    mv -f "$new" "$app" || fail "The AppImage could not be replaced"
+    echo "== done"
+}
+
+case "$1" in
+    check) check "$2" ;;
+    get) get "$2" ;;
+    *) echo "usage: engine/update check [now] | get <version>" >&2; exit 2 ;;
+esac

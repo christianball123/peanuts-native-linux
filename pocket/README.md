@@ -34,7 +34,8 @@ Azahar's files are only read, never moved. A save it replaces is kept in the gam
 pack you put in here yourself stays. Updates, DLC and games Azahar keeps
 compressed are unpacked on the way in. Not brought over: save states, and Azahar's settings and buttons. Pressed again, it brings only what changed in Azahar since. The two don't stay in step by themselves, and nothing goes back to Azahar.
 
-Saves are in `~/Pocket Armada/saves`. To update, replace the AppImage; games stay. `POCKET_ARMADA_BOTTOM=0` keeps both screens on the top one and
+Saves are in `~/Pocket Armada/saves`. The app looks for a newer version as it
+starts and offers it: press Y, or **Settings → Updates**. The one before stays beside it as `.old`. `POCKET_ARMADA_BOTTOM=0` keeps both screens on the top one and
 `POCKET_ARMADA_HOME=<folder>` moves everything elsewhere, both as environment variables (Steam launch options: `POCKET_ARMADA_BOTTOM=0 %command%`).
 
 If something goes wrong: `~/Pocket Armada/saves/<title id>/log.txt`, `config/manage/log.txt` for the app itself, `config/bottom.txt` for the bottom screen.

@@ -507,7 +507,7 @@ index bd5ccf0..8ec4b14 100644
      pub linear: bool,
  }
 diff --git a/engine/gpu/src/raster/gles.rs b/engine/gpu/src/raster/gles.rs
-index 4ff9bbe..e9ac565 100644
+index 4ff9bbe..0764ea3 100644
 --- a/engine/gpu/src/raster/gles.rs
 +++ b/engine/gpu/src/raster/gles.rs
 @@ -33,6 +33,7 @@ mod lists;
@@ -526,7 +526,60 @@ index 4ff9bbe..e9ac565 100644
  pub use display::{set_filter, set_filter_failed, filter_failed, set_look, Look, ask_frame_rate, asked_frame_rate, clipboard, laid_out, layout_scale, layout_size, PanelClock, paste, refresh_rate, second_window, set_second_shows_top, set_second_stretched, set_refresh_rate, set_second_window, set_stacked, set_top_crop, set_typing, set_window, stacked, stay_off_screen, typed, Typed};
  pub use programs::{compiling, compiling_stand_ins, note_compiler_crash, preparing, skip_preparing, start_playing, waited_draws};
  pub(crate) use programs::{COMPILING, WAITED};
-@@ -2439,6 +2441,13 @@ fn next_job(receiver: &std::sync::mpsc::Receiver<(bool, Job)>, gl: GlRef) -> Opt
+@@ -2108,6 +2110,32 @@ unsafe fn through_buffer(gl: &glow::Context, texture: glow::Texture, slot: usize
+     }
+ }
+ 
++/// whether the screens go from Vulkan to GL over the processor, with Mesa's
++/// drivers for Adreno: on the AYN Thor the GPU stood still for 1.3 seconds
++/// every few hundred frames while each waited for the other's semaphores.
++/// ZAKURO_SHARE=1 shares them all the same, 0 with no driver.
++#[cfg(feature = "vulkan")]
++fn over_the_processor() -> bool {
++    static OVER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *OVER.get_or_init(|| {
++        let over = match std::env::var("ZAKURO_SHARE").as_deref() {
++            Ok("1") => false,
++            Ok("0") => true,
++            _ => programs::RENDERER.get().is_some_and(|renderer| freedreno(renderer)),
++        };
++        if over {
++            log::info!("Vulkan's screens read back for GL, not shared");
++        }
++        over
++    })
++}
++
++/// Mesa's name for an Adreno, FD740 say.
++#[cfg(feature = "vulkan")]
++fn freedreno(renderer: &str) -> bool {
++    renderer.strip_prefix("FD").is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
++}
++
+ /// a Vulkan screen as a GL texture of the top or bottom panel's, shared with
+ /// GL where it can be.
+ /// SAFETY: on the GL thread
+@@ -2118,7 +2146,7 @@ unsafe fn mirrored(gl: &glow::Context, texture: glow::Texture, slot: usize) -> O
+         return Some(shown);
+     }
+     let fns = SHARING.with(|sharing| {
+-        if SHARE_OFF.get() {
++        if SHARE_OFF.get() || over_the_processor() {
+             return None;
+         }
+         sharing
+@@ -2326,6 +2354,10 @@ impl Planes {
+ /// SAFETY: on the GL thread
+ #[cfg(feature = "vulkan")]
+ unsafe fn plane_later(gl: &glow::Context, texture: glow::Texture) -> Option<(vk::Read, usize)> {
++    #[cfg(not(target_os = "android"))]
++    if over_the_processor() {
++        return None;
++    }
+     #[cfg(not(target_os = "android"))]
+     return PLANES.with_borrow_mut(|planes| {
+         let open = planes.get_or_insert_with(|| {
+@@ -2439,6 +2471,13 @@ fn next_job(receiver: &std::sync::mpsc::Receiver<(bool, Job)>, gl: GlRef) -> Opt
              }
          }
      }
@@ -540,7 +593,7 @@ index 4ff9bbe..e9ac565 100644
      let _ = gl;
      receiver.recv().ok()
  }
-@@ -3245,7 +3254,7 @@ impl Worker {
+@@ -3245,7 +3284,7 @@ impl Worker {
                      if let Some(output) = output {
                          let ((width, height), turn) = panel_shape(&output);
                          set_layout(if turn.is_some_and(|turn| turn != 2) { (height, width) } else { (width, height) });
@@ -549,6 +602,56 @@ index 4ff9bbe..e9ac565 100644
                      }
                      // SAFETY: on the GL thread, its context current
                      let _ = programs::RENDERER.set(unsafe { format!("{} ({})", gl.get_parameter_string(glow::RENDERER), gl.get_parameter_string(glow::VERSION)) });
+@@ -8945,6 +8984,49 @@ impl Gles {
+ mod tests {
+     use super::*;
+ 
++    /// needs ZAKURO_VULKAN=1 and ZAKURO_SHARE=0, and a Vulkan driver.
++    #[test]
++    #[ignore]
++    #[cfg(feature = "vulkan")]
++    fn a_screen_goes_to_gl_over_the_processor() {
++        let gles = Gles::new().unwrap();
++        gles.worker.run(|| {
++            assert!(vulkan(), "Vulkan draws");
++            let gl = GL_CONTEXT.with(|gl| gl.get()).expect("the GL thread's context");
++            let extent = (480u32, 800u32);
++            for picture in 0..20u32 {
++                let bytes: Vec<u8> = (0..extent.0 * extent.1).flat_map(|at| (at.wrapping_mul(2654435761).wrapping_add(picture * 77)).to_le_bytes()).collect();
++                let texture = vk(|vk| vk.texture(ash::vk::Format::R8G8B8A8_UNORM, extent)).unwrap();
++                vk(|vk| vk.upload(texture, &bytes)).unwrap();
++                // SAFETY: on the GL thread
++                unsafe {
++                    assert!(mirrored(gl, texture, 0).is_none() && plane_later(gl, texture).is_none(), "nothing shared");
++                    let read = vk(|vk| vk.read_later(texture)).unwrap();
++                    vk(|vk| vk.send()).unwrap();
++                    while !vk::read_done(&read) {
++                        std::thread::sleep(std::time::Duration::from_millis(1));
++                    }
++                    let shown = vk::read_back(read, |pixels, size| mirror(gl, 0, pixels, size)).unwrap();
++                    let framebuffer = gl.create_framebuffer().unwrap();
++                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
++                    gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(shown), 0);
++                    let mut got = vec![0u8; bytes.len()];
++                    gl.read_pixels(0, 0, extent.0 as i32, extent.1 as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut got)));
++                    gl.delete_framebuffer(framebuffer);
++                    assert!(got == bytes, "picture {picture} came over as it was");
++                }
++                vk(|vk| vk.delete_texture(texture));
++            }
++        });
++    }
++
++    #[test]
++    #[cfg(feature = "vulkan")]
++    fn mesas_adrenos_are_told_by_their_name() {
++        assert!(freedreno("FD740 (OpenGL ES 3.2 Mesa 26.3.1)"));
++        assert!(!freedreno("Adreno (TM) 740 (OpenGL ES 3.2 V@0676)") && !freedreno("FDX") && !freedreno("Mali-G310 (Panfrost)"));
++    }
++
+     #[test]
+     fn indices_are_put_after_what_there_is() {
+         let mut out = vec![9];
 diff --git a/engine/gpu/src/raster/gles/display.rs b/engine/gpu/src/raster/gles/display.rs
 index 369f9fb..bf419a8 100644
 --- a/engine/gpu/src/raster/gles/display.rs
@@ -852,10 +955,10 @@ index 369f9fb..bf419a8 100644
              log::info!("the screens go to a {}x{} Wayland window", window.size.0, window.size.1);
 diff --git a/engine/gpu/src/raster/gles/sdl_window.rs b/engine/gpu/src/raster/gles/sdl_window.rs
 new file mode 100644
-index 0000000..ac32e30
+index 0000000..058df1e
 --- /dev/null
 +++ b/engine/gpu/src/raster/gles/sdl_window.rs
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,507 @@
 +//! the window the screens go to under a compositor, gamescope's in ArmadaOS's
 +//! Game Mode or a desktop's, made through the SDL3 the engine carries, on
 +//! Wayland or X11, and what its keyboard, mouse and touch screen do.
@@ -1005,7 +1108,11 @@ index 0000000..ac32e30
 +        while unsafe { (self.sdl.poll_event)(&mut event) } {
 +            match event.u32(0) {
 +                // SDL_EVENT_QUIT, SIGTERM's too, and SDL_EVENT_WINDOW_CLOSE_REQUESTED
-+                0x100 | 0x210 => CLOSED.store(true, Relaxed),
++                kind @ (0x100 | 0x210) => {
++                    if !CLOSED.swap(true, Relaxed) {
++                        log::info!("{}", if kind == 0x210 { "the window was asked to close" } else { "asked to end from outside, by a signal or the display" });
++                    }
++                }
 +                0x303 if self.typing => {
 +                    // SAFETY: SDL_TextInputEvent's text, SDL's until the next event is read
 +                    typed.extend(unsafe { sdl::text(event.u64(24) as usize as *const std::ffi::c_char) }.map(Typed::Text));
@@ -2999,7 +3106,7 @@ index e172554..9a54734 100644
  }
 diff --git a/frontend/src/gamepad.rs b/frontend/src/gamepad.rs
 new file mode 100644
-index 0000000..d0df606
+index 0000000..33b94ba
 --- /dev/null
 +++ b/frontend/src/gamepad.rs
 @@ -0,0 +1,237 @@
@@ -3216,7 +3323,7 @@ index 0000000..d0df606
 +                log::error!("asked to quit and still here, ended");
 +                zakuro_gpu::bottom::stop();
 +                // SAFETY: ends the process with none of its destructors
-+                unsafe { libc::_exit(1) };
++                unsafe { libc::_exit(crate::ASKED) };
 +            }
 +        }
 +        std::thread::sleep(Duration::from_millis(4));
@@ -3541,7 +3648,7 @@ index c2f1068..05767ef 100644
  }
  
 diff --git a/frontend/src/lib.rs b/frontend/src/lib.rs
-index 7703a05..387e4cd 100644
+index 7703a05..213d94d 100644
 --- a/frontend/src/lib.rs
 +++ b/frontend/src/lib.rs
 @@ -23,6 +23,7 @@
@@ -3560,7 +3667,24 @@ index 7703a05..387e4cd 100644
  mod hint;
  #[cfg(target_os = "linux")]
  mod installed;
-@@ -232,9 +234,15 @@ fn apply_power(power: Power) {
+@@ -71,6 +73,16 @@ use crate::settings::{Advanced, Cursor, Dpad, GameSettings, Layout, Power, Right
+ const RESET: i32 = 3;
+ /// Download Play started a child, which its folder's next names.
+ const NEXT: i32 = 4;
++/// Steam or the desktop closed it, which ends the launcher too rather than
++/// going back to the app.
++const ASKED: i32 = 5;
++/// the app was updated, the launcher starts the new one.
++const UPDATED: i32 = 6;
++/// how long a frame waits on the GPU to count as the GPU standing still, and
++/// how many of those within how many frames are too many for Vulkan.
++const STALL: u64 = 700_000;
++const STALLS: (usize, u64) = (3, 7200);
++const STALLS_NOTE: &str = "Vulkan keeps stalling, OpenGL ES from the next start";
+ 
+ /// Download Play, which has local wireless on for itself.
+ const DOWNLOAD_PLAY_NAME: &str = "Download Play";
+@@ -232,9 +244,15 @@ fn apply_power(power: Power) {
      }
  }
  
@@ -3577,7 +3701,7 @@ index 7703a05..387e4cd 100644
  /// and when one on changes code the interpreter runs instead: it took Ocarina
  /// from 30 fps to 16 (#163).
  const SLOW_MODS_NOTE: &str = "Mods run faster after a rebuild";
-@@ -415,7 +423,7 @@ pub fn run(mut args: Vec<String>) {
+@@ -415,7 +433,7 @@ pub fn run(mut args: Vec<String>) {
  
      let title_id = system.title.as_ref().map_or(0, |title| title.program_id());
      let title = if download_play { DOWNLOAD_PLAY_NAME.to_owned() } else { game_name(&profile, title_id) };
@@ -3586,7 +3710,7 @@ index 7703a05..387e4cd 100644
      log::info!("{}", settings::changed(&settings, &game, &profile));
      let base_drops = std::env::var("ZAKURO_DROP_DRAWS").unwrap_or_default();
      apply_options(&mut system, &game, &profile, &base_drops);
-@@ -435,12 +443,16 @@ pub fn run(mut args: Vec<String>) {
+@@ -435,12 +453,16 @@ pub fn run(mut args: Vec<String>) {
          None => {
              let pad = Arc::new(Mutex::new(Pad::default()));
              let pads = std::env::var_os("ZAKURO_INPUT").is_none() && probe.is_none() && !building;
@@ -3607,7 +3731,23 @@ index 7703a05..387e4cd 100644
                      input::read_touch(device, bottom, pad.clone());
                  }
                  input::read_motion(pad.clone());
-@@ -1031,10 +1043,10 @@ pub fn run(mut args: Vec<String>) {
+@@ -593,6 +615,7 @@ pub fn run(mut args: Vec<String>) {
+     // drew one picture in four and gained nothing
+     let waits = || zakuro_core::GPU_WAITED.load(std::sync::atomic::Ordering::Relaxed) + zakuro_core::PRESENT_WAITED.load(std::sync::atomic::Ordering::Relaxed);
+     let (mut frame_times, mut waited_before, mut waited_at) = ([(0u32, 0u64, 0u64); 2], waits(), Instant::now());
++    let mut stalls: Vec<u64> = Vec::new();
+     // the part of the last half second or so spent waiting on the GPU: a
+     // title held up by its own code gains nothing from a skip and loses the
+     // pictures, as Minecraft and Bravely's video did
+@@ -686,6 +709,7 @@ pub fn run(mut args: Vec<String>) {
+         layout::PAD_USED.store(pad_used, std::sync::atomic::Ordering::Relaxed);
+         if input::QUIT.load(std::sync::atomic::Ordering::Relaxed) {
+             log::info!("asked to quit");
++            exit_code = ASKED;
+             break;
+         }
+         // away: nothing runs, the screens only go up now and then, which is
+@@ -1031,10 +1055,10 @@ pub fn run(mut args: Vec<String>) {
              // they would lose it paused
              if menu.open && !download_play && !zakuro_core::services::uds::room(&system).is_empty() {
                  if !menu_drawn || menu_shown.is_none() {
@@ -3620,7 +3760,7 @@ index 7703a05..387e4cd 100644
                  }
              } else if menu.open {
                  if menu_shown.take().is_some() {
-@@ -1043,10 +1055,10 @@ pub fn run(mut args: Vec<String>) {
+@@ -1043,10 +1067,10 @@ pub fn run(mut args: Vec<String>) {
                  let drawn_controls = controls_overlay.as_ref().map(|overlay| Arc::as_ptr(overlay) as usize);
                  if !menu_drawn || drawn_controls != menu_controls {
                      if !menu_drawn {
@@ -3633,8 +3773,37 @@ index 7703a05..387e4cd 100644
                      }
                      system.present_panel(layout::shown(&settings), None, overlays(&overlay, &controls_overlay), settings.smooth, None, false);
                      (menu_drawn, menu_controls) = (true, drawn_controls);
+@@ -1143,6 +1167,20 @@ pub fn run(mut args: Vec<String>) {
+         gpu_share += (waited.saturating_sub(waited_before) as f64 / took.max(1) as f64 - gpu_share) / 30.0;
+         let times = &mut frame_times[usize::from(skipped > 0)];
+         *times = (times.0 + 1, times.1 + took, times.2 + waited.saturating_sub(waited_before));
++        // the GPU standing still is not the game being slow, and with Vulkan
++        // the other API may do without
++        if waited.saturating_sub(waited_before) >= STALL && frame_number >= 300 && probe.is_none() && zakuro_gpu::compiling() == 0 {
++            log::warn!("the GPU stood still for {} ms at frame {frame_number}", waited.saturating_sub(waited_before) / 1000);
++            stalls.retain(|&at| at + STALLS.1 > frame_number);
++            stalls.push(frame_number);
++            if stalls.len() >= STALLS.0 && settings.renderer(settings::defaults()) == settings::Renderer::Vulkan {
++                log::warn!("OpenGL ES from the next start");
++                settings.renderer = Some(settings::Renderer::Gles);
++                settings::save(&settings_path, &settings);
++                mods_note = Some(STALLS_NOTE);
++                stalls.clear();
++            }
++        }
+         (waited_before, waited_at) = (waited, Instant::now());
+         if frame_number.is_multiple_of(300) {
+             let times = std::mem::take(&mut frame_times);
+@@ -1489,6 +1527,7 @@ pub fn run(mut args: Vec<String>) {
+     read_ahead.finish();
+     // leaves the network and the room at once, rather than going quiet,
+     // unless a Download Play child comes next and joins its host
++    log::info!("the game ends, exit code {exit_code}");
+     if exit_code != NEXT {
+         zakuro_core::services::uds::configure(&mut system, None);
+     }
 diff --git a/frontend/src/manage.rs b/frontend/src/manage.rs
-index 5ead2f4..01b31f1 100644
+index 5ead2f4..a0cf516 100644
 --- a/frontend/src/manage.rs
 +++ b/frontend/src/manage.rs
 @@ -16,20 +16,28 @@ use zakuro_core::System;
@@ -3642,7 +3811,7 @@ index 5ead2f4..01b31f1 100644
  use crate::cheats::Cheats;
  use crate::font::{rgba, Canvas, Font};
 -use crate::input::{self, Pad, A, B, DOWN, L1, LEFT, LEFT_STICK, R1, RIGHT, START, UP, X};
-+use crate::input::{self, Pad, A, B, DOWN, L1, L2, LEFT, LEFT_STICK, R1, R2, RIGHT, START, UP, X};
++use crate::input::{self, Pad, A, B, DOWN, L1, L2, LEFT, LEFT_STICK, R1, R2, RIGHT, START, UP, X, Y};
  use crate::installed::{self, size_text, Found, Import, Installed};
  use crate::keyboard::{Keyboard, Outcome};
 -use crate::menu::{self, Action, Menu, ACCENT, BIG, DIM, HEADER, HIGHLIGHT, SMALL, TEXT, WARNING};
@@ -3674,7 +3843,7 @@ index 5ead2f4..01b31f1 100644
  /// the battery a build starts from and is stopped at, in percent, when
  /// nothing charges it.
  const STARTS: i64 = 20;
-@@ -46,6 +54,11 @@ struct Progress {
+@@ -46,12 +54,17 @@ struct Progress {
      done: usize,
      total: usize,
      error: Option<String>,
@@ -3686,6 +3855,13 @@ index 5ead2f4..01b31f1 100644
  }
  
  impl Progress {
+     fn take(&mut self, line: &str) {
+         let counts = |line: &str| line.split_once(" of ").and_then(|(done, total)| Some((done.parse().ok()?, total.parse().ok()?)));
+-        for (begins, step) in [("compiled ", "Compiling"), ("shaders ", "Building shaders"), ("copied ", "Copying")] {
++        for (begins, step) in [("compiled ", "Compiling"), ("shaders ", "Building shaders"), ("copied ", "Copying"), ("downloaded ", "Downloading")] {
+             if let Some((done, total)) = line.strip_prefix(begins).and_then(counts) {
+                 (self.step, self.done, self.total) = (step, done, total);
+                 return;
 @@ -59,6 +72,12 @@ impl Progress {
          }
          if let Some(error) = line.strip_prefix("== failed ") {
@@ -3699,15 +3875,78 @@ index 5ead2f4..01b31f1 100644
          } else if let Some(step) = line.strip_prefix("== ") {
              self.step = match step {
                  _ if step.starts_with("recompiling") => "Recompiling",
-@@ -125,6 +144,7 @@ impl Job {
+@@ -67,17 +86,21 @@ impl Progress {
+                 _ if step.starts_with("copying the game") => "Copying the ROM",
+                 _ if step.starts_with("decrypting") => "Decrypting",
+                 _ if step.starts_with("decompressing") => "Unpacking",
++                _ if step.starts_with("checking") => "Checking",
+                 _ => return,
+             };
+         }
+     }
+ 
+     fn counted(&self) -> bool {
+-        matches!(self.step, "Compiling" | "Building shaders" | "Copying")
++        matches!(self.step, "Compiling" | "Building shaders" | "Copying" | "Downloading")
+     }
+ 
+     /// as the screen says it, and the part of the bar.
+     fn said(&self) -> (String, f32) {
++        if self.step == "Downloading" && self.total > 0 {
++            return (format!("Downloading {}%", self.done * 100 / self.total), self.done as f32 / self.total as f32);
++        }
+         if self.counted() && self.total > 0 {
+             return (format!("{} {} of {}", self.step, self.done, self.total), self.done as f32 / self.total as f32);
+         }
+@@ -109,6 +132,8 @@ enum Job {
+     Update(String),
+     Shaders(String),
+     Import(String, Import, PathBuf),
++    /// the app itself, to that version.
++    App(String),
+ }
+ 
+ impl Job {
+@@ -117,14 +142,16 @@ impl Job {
+         match self {
+             Job::Add(rom) => rom.to_string_lossy().into_owned(),
+             Job::Update(id) | Job::Shaders(id) | Job::Import(id, ..) => id.clone(),
++            Job::App(version) => version.clone(),
+         }
+     }
+ 
+     fn doing(&self) -> &'static str {
+         match self {
              Job::Add(_) => "Adding",
-             Job::Update(_) => "Updating",
+-            Job::Update(_) => "Updating",
++            Job::Update(_) | Job::App(_) => "Updating",
              Job::Shaders(_) => "Preparing",
 +            Job::Import(_, Import::Azahar, _) => "Importing from",
              Job::Import(..) => "Importing for",
          }
      }
-@@ -278,6 +298,7 @@ enum Choice {
+@@ -165,6 +192,11 @@ impl Build {
+                 command.env_remove("ZAKURO_RECOMPILED").env_remove("POCKET_NATIVE_LOG");
+                 command
+             }
++            Job::App(version) => {
++                let mut command = Command::new(updater().unwrap_or_else(|| folders.engine().join("update").into()));
++                command.arg("get").arg(version);
++                command
++            }
+             Job::Import(id, what, from) => {
+                 let (folders, id, what, from) = (Folders::new(folders.root()), id.clone(), *what, from.clone());
+                 std::thread::spawn(move || {
+@@ -263,6 +295,8 @@ enum Page {
+     About,
+     /// a folder on the card to pick.
+     Browse,
++    /// a newer one of the app.
++    Updates,
+ }
+ 
+ const TABS: [(Page, &str); 3] = [(Page::Games, "Games"), (Page::Add, "Add games"), (Page::Settings, "Settings")];
+@@ -278,6 +312,7 @@ enum Choice {
      Mods,
      Textures,
      Save,
@@ -3715,18 +3954,25 @@ index 5ead2f4..01b31f1 100644
      Again,
      Remove,
      /// on the page that asks first.
-@@ -300,8 +321,8 @@ const SETTINGS: [(&str, &str, Opens); 6] = [
+@@ -295,13 +330,14 @@ enum Opens {
+     Own(Page),
+ }
+ 
+-const SETTINGS: [(&str, &str, Opens); 6] = [
++const SETTINGS: [(&str, &str, Opens); 7] = [
+     ("Display", "Layout, resolution, aspect ratio, filters", Opens::Menu(menu::Page::Settings)),
      ("Controls", "Button mapping, sticks, shortcuts", Opens::Menu(menu::Page::Controls)),
      ("Graphics", "Graphics API, GPU driver, frame cap", Opens::Menu(menu::Page::Device)),
      ("Multiplayer", "Download Play, local wireless, rooms", Opens::Menu(menu::Page::Multiplayer)),
 -    ("Storage", "ROM folder, logs, keys", Opens::Own(Page::Storage)),
 -    ("About", concat!("Pocket Native ", env!("CARGO_PKG_VERSION")), Opens::Own(Page::About)),
 +    ("Storage", "ROM folder, Azahar, logs, keys", Opens::Own(Page::Storage)),
++    ("Updates", "Newer versions of Pocket Armada", Opens::Own(Page::Updates)),
 +    ("About", crate::NAMED, Opens::Own(Page::About)),
  ];
  
  /// a row of the folder looked in.
-@@ -315,6 +336,11 @@ enum Row {
+@@ -315,6 +351,39 @@ enum Row {
      Folder(String),
  }
  
@@ -3735,10 +3981,47 @@ index 5ead2f4..01b31f1 100644
 +    std::env::var_os("POCKET_NATIVE_STEAM").filter(|program| !program.is_empty())
 +}
 +
++/// the program that looks for a newer app and puts it in place, where the
++/// launcher gives one: the app runs from an AppImage.
++fn updater() -> Option<std::ffi::OsString> {
++    std::env::var_os("POCKET_ARMADA_UPDATE").filter(|program| !program.is_empty())
++}
++
++/// what is known of a newer app.
++#[derive(Debug, PartialEq, Clone)]
++enum Newer {
++    Unknown,
++    Looking,
++    No,
++    Yes(String),
++    Failed(String),
++}
++
++impl Newer {
++    /// from what engine/update says.
++    fn of(said: &str) -> Newer {
++        match said.trim().split_once(' ') {
++            Some(("new", version)) => Newer::Yes(version.to_owned()),
++            Some(("failed", why)) => Newer::Failed(why.to_owned()),
++            _ if said.trim() == "current" => Newer::No,
++            _ => Newer::Failed("no answer".to_owned()),
++        }
++    }
++}
++
  #[derive(Default)]
  struct Browser {
      folder: PathBuf,
-@@ -363,6 +389,12 @@ struct App {
+@@ -338,7 +407,7 @@ struct App {
+     free: u64,
+     page: Page,
+     /// the row on, of each page.
+-    at: [usize; 8],
++    at: [usize; 9],
+     /// the game its pages are of, with what it has set.
+     id: String,
+     game: GameSettings,
+@@ -363,6 +432,16 @@ struct App {
      leaves: bool,
      /// the game that plays next.
      plays: Option<String>,
@@ -3748,29 +4031,91 @@ index 5ead2f4..01b31f1 100644
 +    azahar: Option<PathBuf>,
 +    /// how the last import from it went.
 +    said: Option<String>,
++    newer: Newer,
++    answer: Option<Receiver<String>>,
++    /// the app was updated and starts again.
++    updated: bool,
  }
  
  impl App {
-@@ -398,6 +430,9 @@ impl App {
+@@ -379,7 +458,7 @@ impl App {
+             direct,
+             free: 0,
+             page: Page::Games,
+-            at: [0; 8],
++            at: [0; 9],
+             id: String::new(),
+             game: GameSettings::default(),
+             profile: Profile::default(),
+@@ -398,7 +477,16 @@ impl App {
              since: 0,
              leaves: false,
              plays: None,
 +            asking: None,
 +            azahar: None,
 +            said: None,
++            newer: Newer::Unknown,
++            answer: None,
++            updated: false,
          };
++        if app.settings.look_for_updates {
++            app.look_for_newer(false);
++        }
          app.reload();
          if app.games.is_empty() && app.direct {
-@@ -447,7 +482,7 @@ impl App {
+             app.go(Page::Add);
+@@ -408,6 +496,40 @@ impl App {
+         app
+     }
+ 
++    /// asks for the newest version, beside everything else.
++    fn look_for_newer(&mut self, now: bool) {
++        let Some(program) = updater().filter(|_| self.answer.is_none()) else { return };
++        let (send, answer) = mpsc::channel();
++        std::thread::spawn(move || {
++            let mut command = Command::new(program);
++            command.arg("check").args(now.then_some("now")).stdin(Stdio::null()).stderr(Stdio::null());
++            let said = command.output().map_or_else(|error| format!("failed {error}"), |out| String::from_utf8_lossy(&out.stdout).into_owned());
++            let _ = send.send(said);
++        });
++        (self.newer, self.answer) = (Newer::Looking, Some(answer));
++    }
++
++    fn poll_newer(&mut self) -> bool {
++        let Some(said) = self.answer.as_ref().and_then(|answer| match answer.try_recv() {
++            Ok(said) => Some(said),
++            Err(TryRecvError::Disconnected) => Some(String::new()),
++            Err(TryRecvError::Empty) => None,
++        }) else {
++            return false;
++        };
++        (self.newer, self.answer) = (Newer::of(&said), None);
++        log::info!("a newer Pocket Armada: {:?}", self.newer);
++        true
++    }
++
++    /// the newer version, when there is one.
++    fn offered(&self) -> Option<&str> {
++        match &self.newer {
++            Newer::Yes(version) => Some(version),
++            _ => None,
++        }
++    }
++
+     /// the app's own folder.
+     fn own(&self) -> PathBuf {
+         self.folders.config().join(folders::MANAGE)
+@@ -447,7 +569,8 @@ impl App {
              Page::Add => self.found.len() + ADDING.len(),
              Page::Settings => SETTINGS.len(),
              Page::Game | Page::Remove => self.choices().len(),
 -            Page::Storage => 3,
 +            Page::Storage => 4,
++            Page::Updates => 2,
              Page::About => 1,
              Page::Browse => self.browser.rows.len(),
          }
-@@ -478,6 +513,7 @@ impl App {
+@@ -478,6 +601,7 @@ impl App {
                  (Choice::Mods, plays),
                  (Choice::Textures, plays),
                  (Choice::Save, plays),
@@ -3778,7 +4123,7 @@ index 5ead2f4..01b31f1 100644
                  (Choice::Again, plays && new),
                  (Choice::Remove, true),
              ],
-@@ -493,15 +529,30 @@ impl App {
+@@ -493,15 +617,30 @@ impl App {
          if page == Page::Add {
              self.look();
          }
@@ -3809,7 +4154,15 @@ index 5ead2f4..01b31f1 100644
          self.ticked.retain(|path| self.found.iter().any(|game| game.path == *path));
          self.at[Page::Add as usize] = self.at[Page::Add as usize].min(self.found.len() + ADDING.len() - 1);
      }
-@@ -562,13 +613,19 @@ impl App {
+@@ -555,25 +694,32 @@ impl App {
+     }
+ 
+     fn start(&mut self, jobs: Vec<Job>) {
+-        if jobs.first().is_some_and(|job| matches!(job, Job::Import(..))) || self.ready() {
++        if jobs.first().is_some_and(|job| matches!(job, Job::Import(..) | Job::App(_))) || self.ready() {
+             self.failed.clear();
+             (self.of, self.began, self.jobs) = (jobs.len(), jobs.first().cloned(), jobs.into());
+             self.next();
          }
      }
  
@@ -3830,15 +4183,22 @@ index 5ead2f4..01b31f1 100644
                  NEEDS + if copies { std::fs::metadata(rom).map_or(0, |meta| meta.len()) } else { 0 }
              }
              Job::Update(id) if !self.direct => self.games.iter().find(|game| game.id == *id).map_or(0, |game| game.needs),
-@@ -593,6 +650,7 @@ impl App {
+             Job::Update(_) => NEEDS,
+             Job::Shaders(_) | Job::Import(..) => 0,
++            Job::App(_) => 64 << 20,
+         }
+     }
+ 
+@@ -593,6 +739,8 @@ impl App {
      fn next(&mut self) {
          while let Some(job) = self.jobs.pop_front() {
              let name = match &job {
 +                Job::Import(_, Import::Azahar, _) => Some("Azahar".to_owned()),
++                Job::App(version) => Some(format!("Pocket Armada {version}")),
                  Job::Add(rom) => self.found.iter().find(|game| game.path == *rom).map(|game| game.name.clone()),
                  Job::Update(id) | Job::Shaders(id) | Job::Import(id, ..) => self.games.iter().find(|game| game.id == *id).map(|game| game.name.clone()),
              };
-@@ -601,7 +659,8 @@ impl App {
+@@ -601,7 +749,8 @@ impl App {
                  self.failed.insert(key, format!("Needs {} free", size_text(needs)));
                  continue;
              }
@@ -3848,19 +4208,20 @@ index 5ead2f4..01b31f1 100644
                  Ok(build) => {
                      self.build = Some(build);
                      return;
-@@ -619,6 +678,7 @@ impl App {
+@@ -619,6 +768,8 @@ impl App {
              (_, Some(why)) if self.of == 1 => why.clone(),
              (Some(began), Some(_)) => format!("{done} {}, {failed} failed", done_to(began)),
              (Some(Job::Shaders(_)), _) => "Shaders built".to_owned(),
++            (Some(Job::App(_)), _) => "Updated, starting again".to_owned(),
 +            (Some(Job::Import(_, Import::Azahar, _)), _) => self.said.take().unwrap_or_default(),
              (Some(Job::Import(_, what, _)), _) => format!("{} imported", what.name()),
              (Some(began), _) if self.of == 1 => format!("Game {}", done_to(began)),
              (Some(began), _) => format!("{done} games {}", done_to(began)),
-@@ -643,6 +703,11 @@ impl App {
+@@ -643,6 +794,11 @@ impl App {
      /// takes up what the build did since the last look, whether there is
      /// anything new to show.
      fn poll(&mut self) -> bool {
-+        let asked = self.poll_steam();
++        let asked = self.poll_steam() | self.poll_newer();
 +        self.poll_build() || asked
 +    }
 +
@@ -3868,7 +4229,7 @@ index 5ead2f4..01b31f1 100644
          let Some(build) = &mut self.build else { return false };
          let before = (build.progress.step, build.progress.done);
          let Some(ended) = build.poll() else {
-@@ -653,6 +718,10 @@ impl App {
+@@ -653,6 +809,10 @@ impl App {
              }
              return changed;
          };
@@ -3879,7 +4240,15 @@ index 5ead2f4..01b31f1 100644
          let Some(job) = self.build.take().map(|build| build.job.clone()) else { return false };
          let had: HashSet<String> = self.games.iter().map(|game| game.id.clone()).collect();
          self.reload();
-@@ -676,12 +745,17 @@ impl App {
+@@ -666,6 +826,7 @@ impl App {
+                 let why = match job {
+                     _ if full => "Card full".to_owned(),
+                     // these are for the player as they are
++                    Job::App(_) => error,
+                     Job::Import(..) if !error.contains("os error") => error,
+                     _ => reason(&error),
+                 };
+@@ -676,12 +837,17 @@ impl App {
              }
              (Ok(()), Job::Add(rom)) => {
                  self.ticked.remove(&rom);
@@ -3897,7 +4266,7 @@ index 5ead2f4..01b31f1 100644
                  if self.settings.precache {
                      new.into_iter().for_each(|id| self.jobs.push_front(Job::Shaders(id)));
                  }
-@@ -691,6 +765,25 @@ impl App {
+@@ -691,8 +857,28 @@ impl App {
                      self.jobs.push_front(Job::Shaders(id));
                  }
              }
@@ -3922,8 +4291,11 @@ index 5ead2f4..01b31f1 100644
 +            }
              (Ok(()), Job::Import(id, ..)) => self.open(&id),
              (Ok(()), Job::Shaders(_)) => {}
++            (Ok(()), Job::App(_)) => (self.updated, self.leaves) = (true, true),
          }
-@@ -701,6 +794,13 @@ impl App {
+         self.next();
+         true
+@@ -701,6 +887,13 @@ impl App {
      /// the buttons held now, and a finger on the keyboard when that is up;
      /// whether there is anything new to show.
      fn step(&mut self, mut keys: HashSet<u16>, finger: Option<(f32, f32)>) -> bool {
@@ -3937,7 +4309,7 @@ index 5ead2f4..01b31f1 100644
          if let Some((open, asks)) = &mut self.typing {
              let outcome = open.input(&keys, finger);
              let asks = *asks;
-@@ -715,23 +815,16 @@ impl App {
+@@ -715,23 +908,16 @@ impl App {
              }
              return true;
          }
@@ -3959,11 +4331,11 @@ index 5ead2f4..01b31f1 100644
          let again = moving.filter(|_| self.since >= 18 && self.since.is_multiple_of(5));
          let mut new = false;
 -        for key in [UP, DOWN, LEFT, RIGHT, L1, R1, A, B, X, START] {
-+        for key in [UP, DOWN, LEFT, RIGHT, L1, R1, L2, R2, A, B, X, START] {
++        for key in [UP, DOWN, LEFT, RIGHT, L1, R1, L2, R2, A, B, X, Y, START] {
              if !self.menu.open && !self.leaves && (again == Some(key) || keys.contains(&key) && !held.contains(&key)) {
                  self.input(key);
                  new = true;
-@@ -796,13 +889,21 @@ impl App {
+@@ -796,14 +982,24 @@ impl App {
          let tab = TABS.iter().position(|(page, _)| *page == self.page);
          match key {
              UP | DOWN => self.at[self.page as usize] = (self.on() + if key == UP { rows - 1 } else { 1 }) % rows,
@@ -3981,12 +4353,24 @@ index 5ead2f4..01b31f1 100644
                  }
              }
 -            B if tab.is_some() => self.leaves = true,
-+            B if tab.is_some() && asked => self.leaves = true,
++            A if tab.is_some() && asked => self.leaves = true,
++            B if tab.is_some() && asked => {}
 +            B if tab.is_some() => self.confirm = true,
              B => self.back(),
++            Y if tab.is_some() && self.offered().is_some() => self.go(Page::Updates),
              X if self.page == Page::Games => match self.listed() {
                  Some(game) if game.plays() => {
-@@ -852,8 +953,8 @@ impl App {
+                     let id = game.id.clone();
+@@ -827,7 +1023,7 @@ impl App {
+             Page::Remove => self.go(Page::Game),
+             // onto the row it was opened from
+             Page::Browse => self.page = self.browser.from.unwrap_or(Page::Games),
+-            Page::Storage | Page::About => self.go(Page::Settings),
++            Page::Storage | Page::About | Page::Updates => self.go(Page::Settings),
+             _ => self.go(Page::Games),
+         }
+     }
+@@ -852,8 +1048,8 @@ impl App {
              Page::Add => {
                  match on - self.found.len() {
                      0 if a => return self.browse(None),
@@ -3997,15 +4381,27 @@ index 5ead2f4..01b31f1 100644
                      3 if a => return self.add(),
                      _ => return,
                  }
-@@ -870,6 +971,7 @@ impl App {
+@@ -870,6 +1066,19 @@ impl App {
                          self.note = self.report(&id).to_owned();
                      }
                  }
 +                3 => self.browse(Some(Import::Azahar)),
++                _ => {}
++            },
++            Page::Updates => match on {
++                0 if a => match self.offered().map(str::to_owned) {
++                    Some(version) => self.start(vec![Job::App(version)]),
++                    None if updater().is_none() => self.note = "Start it from its AppImage to update".to_owned(),
++                    None => self.look_for_newer(true),
++                },
++                1 => {
++                    self.settings.look_for_updates = !self.settings.look_for_updates;
++                    settings::save(&self.settings_path, &self.settings);
++                }
                  _ => {}
              },
              Page::Browse if a => self.pick_folder(on, asked),
-@@ -887,6 +989,7 @@ impl App {
+@@ -887,6 +1096,7 @@ impl App {
                          Choice::Mods => self.menu.show_page(menu::Page::Mods, Under::OneGame, &self.held),
                          Choice::Textures => self.browse(Some(Import::Textures)),
                          Choice::Save => self.browse(Some(Import::Save)),
@@ -4013,7 +4409,7 @@ index 5ead2f4..01b31f1 100644
                          Choice::Remove => {
                              self.delete_saves = false;
                              self.go(Page::Remove);
-@@ -902,6 +1005,39 @@ impl App {
+@@ -902,6 +1112,39 @@ impl App {
          }
      }
  
@@ -4053,7 +4449,7 @@ index 5ead2f4..01b31f1 100644
      fn remove(&mut self) {
          let Some(name) = self.opened().map(|game| game.name.clone()) else { return };
          self.note = match installed::remove(&self.folders, &self.id, self.delete_saves) {
-@@ -925,6 +1061,7 @@ impl App {
+@@ -925,6 +1168,7 @@ impl App {
      fn browse(&mut self, what: Option<Import>) {
          let start = match what {
              None => self.rom_folder(),
@@ -4061,7 +4457,7 @@ index 5ead2f4..01b31f1 100644
              Some(_) if self.browser.what.is_some() && self.browser.folder.is_dir() => self.browser.folder.clone(),
              Some(_) => self.rom_folder(),
          };
-@@ -935,7 +1072,9 @@ impl App {
+@@ -935,7 +1179,9 @@ impl App {
  
      /// the folder shown, on the row of the one come from.
      fn look_in(&mut self, folder: PathBuf, from: Option<Row>) {
@@ -4072,7 +4468,7 @@ index 5ead2f4..01b31f1 100644
          let mut inside: Vec<String> = entries.iter().filter(|(_, folder)| *folder).map(|(name, _)| name.clone()).collect();
          inside.sort_by_key(|name| name.to_lowercase());
          let pack = self.browser.what == Some(Import::Textures) && self.folders.textures(&self.id).is_dir();
-@@ -965,7 +1104,11 @@ impl App {
+@@ -965,7 +1211,11 @@ impl App {
              Some(Row::Use) => {
                  self.back();
                  match self.browser.what {
@@ -4085,7 +4481,7 @@ index 5ead2f4..01b31f1 100644
                      None => {
                          self.settings.rom_folder = Some(folder);
                          settings::save(&self.settings_path, &self.settings);
-@@ -990,6 +1133,84 @@ impl App {
+@@ -990,6 +1240,92 @@ impl App {
          }
      }
  
@@ -4101,7 +4497,10 @@ index 5ead2f4..01b31f1 100644
 +        if self.menu.open {
 +            return self.menu.buttons(&self.settings, &self.profile);
 +        }
-+        match self.page {
++        if self.confirm && self.page != Page::Browse {
++            return vec![("A", "Quit"), ("B", "Stay")];
++        }
++        let mut buttons = match self.page {
 +            Page::Games if self.games.is_empty() => vec![("B", "Quit")],
 +            Page::Games if self.listed().is_none() => vec![("A", "Update all"), ("B", "Quit")],
 +            Page::Games => vec![("A", "Open"), ("X", "Play"), ("B", "Quit")],
@@ -4110,7 +4509,11 @@ index 5ead2f4..01b31f1 100644
 +            Page::Settings => vec![("A", "Open"), ("B", "Quit")],
 +            Page::About => vec![("B", "Back")],
 +            _ => vec![("A", "Select"), ("B", "Back")],
++        };
++        if self.offered().is_some() && TABS.iter().any(|(page, _)| *page == self.page) {
++            buttons.insert(buttons.len() - 1, ("Y", "Update app"));
 +        }
++        buttons
 +    }
 +
 +    /// what moves through the page, for the bottom screen's list.
@@ -4138,6 +4541,7 @@ index 5ead2f4..01b31f1 100644
 +            Page::Remove => "Remove game".to_owned(),
 +            Page::Storage => "Storage".to_owned(),
 +            Page::About => "About".to_owned(),
++            Page::Updates => "Updates".to_owned(),
 +            Page::Browse => self.browser.what.map_or("ROM folder".to_owned(), |what| match what {
 +                Import::Azahar => "Import from Azahar".to_owned(),
 +                what => format!("Import {}", what.name().to_lowercase()),
@@ -4170,7 +4574,7 @@ index 5ead2f4..01b31f1 100644
      fn draw(&self, canvas: &mut Canvas) {
          let (width, height) = (PANEL.0 as f32, PANEL.1 as f32);
          if let (true, None) = (self.menu.open, &self.build) {
-@@ -1000,28 +1221,14 @@ impl App {
+@@ -1000,28 +1336,14 @@ impl App {
          if let Some(build) = &self.build {
              return self.draw_build(canvas, build);
          }
@@ -4202,8 +4606,11 @@ index 5ead2f4..01b31f1 100644
          match self.page {
              Page::Games => self.draw_games(canvas),
              Page::Add => self.draw_add(canvas),
-@@ -1031,136 +1238,253 @@ impl App {
+@@ -1029,138 +1351,260 @@ impl App {
+             Page::Game | Page::Remove => self.draw_game(canvas),
+             Page::Storage => self.draw_storage(canvas),
              Page::About => self.draw_about(canvas),
++            Page::Updates => self.draw_updates(canvas),
              Page::Browse => self.draw_browser(canvas),
          }
 -        canvas.text(SMALL, hint, width - 20.0, height - 26.0, rgba(DIM, 255), true);
@@ -4212,7 +4619,7 @@ index 5ead2f4..01b31f1 100644
 -        canvas.text(SMALL, &note, 20.0, height - 26.0, rgba(WARNING, 255), false);
 +        let note = match self.confirm {
 +            true if self.page == Page::Browse => "Press A again to remove it",
-+            true => "Press B again to quit",
++            true => "Quit Pocket Armada?",
 +            false => &self.note,
 +        };
 +        menu::footer(canvas, &self.buttons(), note);
@@ -4290,7 +4697,8 @@ index 5ead2f4..01b31f1 100644
 +        canvas.text(BIG, if line.is_empty() { "Starting" } else { &line }, x0 + 24.0, top + 126.0, rgba(TEXT, 255), false);
 +        canvas.text(SMALL, &of.into_iter().chain(time).collect::<Vec<_>>().join("  ·  "), x1 - 24.0, top + 128.0, rgba(DIM, 255), true);
 +        canvas.fill([x0 + 24.0, top + 156.0, x1 - 24.0, top + 156.5], rgba(menu::LINE, 255));
-+        canvas.text(SMALL, "This can take a few minutes for a big game.", x0 + 24.0, top + 171.0, rgba(DIM, 255), false);
++        let below = if matches!(build.job, Job::App(_)) { "Pocket Armada starts again when it is done." } else { "This can take a few minutes for a big game." };
++        canvas.text(SMALL, below, x0 + 24.0, top + 171.0, rgba(DIM, 255), false);
 +        menu::footer(canvas, &self.buttons(), "");
      }
  
@@ -4467,7 +4875,7 @@ index 5ead2f4..01b31f1 100644
 +                canvas.text(BIG, value, x1 - 20.0, top + 8.0, rgba(if value == "On" { ACCENT } else { DIM }, 255), true);
 +                canvas.text(SMALL, help, x0 + 20.0, top + 32.0, rgba(DIM, 255), false);
 +            }
-+        }
+         }
 +        let (label, needs) = match ticked.len() {
 +            0 => ("Add games".to_owned(), "Nothing selected".to_owned()),
 +            count => (format!("Add {}", games(count)), size_text(ticked.iter().map(|game| game.size).sum())),
@@ -4482,7 +4890,7 @@ index 5ead2f4..01b31f1 100644
 +        if lit {
 +            canvas.round([area[0] - 3.0, area[1] - 3.0, area[2] + 3.0, area[3] + 3.0], 12.0, rgba(TEXT, 255));
 +            canvas.round([area[0] - 1.0, area[1] - 1.0, area[2] + 1.0, area[3] + 1.0], 10.0, rgba(menu::CARD, 255));
-         }
++        }
 +        canvas.round(area, 9.0, rgba(if ready { ACCENT } else { menu::LINE }, 255));
 +        canvas.text(BIG, &label, (area[0] + area[2] - canvas.measure(BIG, &label)) / 2.0, area[1] + 11.0, rgba(if ready { menu::PANEL } else { DIM }, 255), false);
      }
@@ -4492,10 +4900,13 @@ index 5ead2f4..01b31f1 100644
 -            canvas.text(BIG, SETTINGS[row].0, 20.0, top + 4.0, rgba(TEXT, 255), false);
 -            canvas.text(SMALL, SETTINGS[row].1, 20.0, top + 28.0, rgba(DIM, 255), false);
 +        let right = PANEL.0 as f32 - EDGE;
-+        for (row, top) in rows(canvas, [EDGE, right], TOP, 58.0, 6, self.on(), SETTINGS.len(), true) {
-+            canvas.text(BIG, SETTINGS[row].0, EDGE + 18.0, top + 11.0, rgba(TEXT, 255), false);
-+            canvas.text(SMALL, SETTINGS[row].1, EDGE + 18.0, top + 31.0, rgba(DIM, 255), false);
-+            canvas.text(BIG, "›", right - 20.0, top + 19.0, rgba(DIM, 255), true);
++        for (row, top) in rows(canvas, [EDGE, right], TOP, ROW, PAGE, self.on(), SETTINGS.len(), true) {
++            canvas.text(BIG, SETTINGS[row].0, EDGE + 18.0, top + 7.0, rgba(TEXT, 255), false);
++            canvas.text(SMALL, SETTINGS[row].1, EDGE + 18.0, top + 27.0, rgba(DIM, 255), false);
++            canvas.text(BIG, "›", right - 20.0, top + 16.0, rgba(DIM, 255), true);
++            if let (Opens::Own(Page::Updates), Some(version)) = (&SETTINGS[row].2, self.offered()) {
++                canvas.text(BIG, &format!("{version} is out"), right - 42.0, top + 16.0, rgba(ACCENT, 255), true);
++            }
          }
      }
  
@@ -4532,7 +4943,7 @@ index 5ead2f4..01b31f1 100644
                  Choice::Shaders => ("Build shaders", String::new()),
                  Choice::Settings => ("Settings", some(self.changed(), "changed", "Default")),
                  Choice::Cheats => {
-@@ -1175,13 +1499,15 @@ impl App {
+@@ -1175,13 +1619,15 @@ impl App {
                  }
                  Choice::Textures => ("Texture pack", if self.folders.textures(&self.id).is_dir() { "On" } else { "None" }.to_owned()),
                  Choice::Save => ("Import save", String::new()),
@@ -4551,7 +4962,7 @@ index 5ead2f4..01b31f1 100644
          }
      }
  
-@@ -1191,79 +1517,155 @@ impl App {
+@@ -1191,79 +1637,179 @@ impl App {
          let keys = [self.rom_folder(), self.folders.root().to_owned()].iter().any(|place| place.join("aes_keys.txt").is_file());
          let rows = [
              ("ROM folder", self.rom_folder().display().to_string(), "Where new games are looked for."),
@@ -4563,16 +4974,40 @@ index 5ead2f4..01b31f1 100644
          for (index, (name, value, _)) in rows.iter().enumerate() {
 -            option(canvas, 56.0 + index as f32 * 36.0, [8.0, width - 8.0], index == self.on(), name, value, DIM);
 +            option_in(canvas, TOP + index as f32 * 44.0, 44.0, [EDGE, width - EDGE], index == self.on(), name, value, TEXT, if value == "Found" { ACCENT } else { DIM });
-         }
--        canvas.fill([0.0, 408.0, width, 409.0], rgba([32, 48, 72], 255));
--        for (line, text) in menu::wrap(canvas, SMALL, rows[self.on().min(2)].2, width - 40.0).iter().take(2).enumerate() {
--            canvas.text(SMALL, text, 20.0, 415.0 + line as f32 * 16.0, rgba(DIM, 255), false);
++        }
 +        let free = if self.free == u64::MAX { String::new() } else { format!("{} free", size_text(self.free)) };
 +        canvas.round([EDGE, FOOT - 78.0, width - EDGE, FOOT], 12.0, rgba(menu::CARD, 255));
 +        for (line, text) in menu::wrap(canvas, SMALL, rows[self.on().min(3)].2, width - 2.0 * EDGE - 160.0).iter().take(3).enumerate() {
 +            canvas.text(SMALL, text, EDGE + 18.0, FOOT - 64.0 + line as f32 * 18.0, rgba(DIM, 255), false);
-         }
++        }
 +        canvas.text(SMALL, &free, width - EDGE - 18.0, FOOT - 64.0, rgba(TEXT, 255), true);
++    }
++
++    fn draw_updates(&self, canvas: &mut Canvas) {
++        let width = PANEL.0 as f32;
++        let (name, value, color) = match &self.newer {
++            Newer::Yes(version) => ("Update now", version.clone(), ACCENT),
++            Newer::Looking => ("Check for updates", "Checking...".to_owned(), DIM),
++            Newer::No => ("Check for updates", "Up to date".to_owned(), ACCENT),
++            Newer::Failed(why) => ("Check for updates", format!("Could not check, {why}"), WARNING),
++            Newer::Unknown => ("Check for updates", String::new(), DIM),
++        };
++        let automatic = if self.settings.look_for_updates { "On" } else { "Off" };
++        let rows = [
++            (name, value, color, "Downloads the new version, checks it and starts it. Games, saves, settings and Steam shortcuts stay. The version before is kept beside the new one, as .old."),
++            ("Check when it starts", automatic.to_owned(), DIM, "Asks GitHub for the newest version, at most every six hours. It never updates without asking you."),
++        ];
++        for (index, (name, value, color, _)) in rows.iter().enumerate() {
++            option_in(canvas, TOP + index as f32 * 44.0, 44.0, [EDGE, width - EDGE], index == self.on(), name, value, TEXT, *color);
+         }
+-        canvas.fill([0.0, 408.0, width, 409.0], rgba([32, 48, 72], 255));
+-        for (line, text) in menu::wrap(canvas, SMALL, rows[self.on().min(2)].2, width - 40.0).iter().take(2).enumerate() {
+-            canvas.text(SMALL, text, 20.0, 415.0 + line as f32 * 16.0, rgba(DIM, 255), false);
++        canvas.round([EDGE, FOOT - 78.0, width - EDGE, FOOT], 12.0, rgba(menu::CARD, 255));
++        for (line, text) in menu::wrap(canvas, SMALL, rows[self.on().min(1)].3, width - 2.0 * EDGE - 210.0).iter().take(3).enumerate() {
++            canvas.text(SMALL, text, EDGE + 18.0, FOOT - 64.0 + line as f32 * 18.0, rgba(DIM, 255), false);
+         }
++        canvas.text(SMALL, crate::NAMED, width - EDGE - 18.0, FOOT - 64.0, rgba(TEXT, 255), true);
      }
  
      fn draw_about(&self, canvas: &mut Canvas) {
@@ -4639,17 +5074,10 @@ index 5ead2f4..01b31f1 100644
 +            let value_color = if color == ACCENT && value != files_text(self.browser.files) { ACCENT } else { DIM };
 +            let name = menu::shortened(canvas, BIG, name, right - EDGE - 180.0);
 +            option_text(canvas, top, 36.0, [EDGE, right], &name, &value, if color == DIM { TEXT } else { color }, value_color);
-         }
--        let help = match self.browser.what {
--            Some(Import::Save) => "A save folder from Checkpoint, JKSM or Citra. The save there is now is kept.",
--            Some(Import::Textures) => "A Citra or Azahar texture pack folder. It replaces the one there is.",
--            Some(Import::Mod) => "A folder with a romfs folder, code.ips or code.bps in it.",
--            None => "New games are looked for in this folder.",
--        };
--        canvas.text(SMALL, help, 20.0, 424.0, rgba(DIM, 255), false);
-     }
- }
- 
++        }
++    }
++}
++
 +fn files_text(files: usize) -> String {
 +    if files == 1 { "1 file".to_owned() } else { format!("{files} files") }
 +}
@@ -4684,10 +5112,17 @@ index 5ead2f4..01b31f1 100644
 +            canvas.round([at[0], at[1], at[0] + wide, at[1] + wide], wide / 6.0, rgba(menu::LINE, 255));
 +            let face = if wide > 60.0 { TITLE } else { SMALL };
 +            canvas.text(face, "3DS", at[0] + (wide - canvas.measure(face, "3DS")) / 2.0, at[1] + wide / 2.0 - if wide > 60.0 { 14.0 } else { 8.0 }, rgba(DIM, 255), false);
-+        }
-+    }
-+}
-+
+         }
+-        let help = match self.browser.what {
+-            Some(Import::Save) => "A save folder from Checkpoint, JKSM or Citra. The save there is now is kept.",
+-            Some(Import::Textures) => "A Citra or Azahar texture pack folder. It replaces the one there is.",
+-            Some(Import::Mod) => "A folder with a romfs folder, code.ips or code.bps in it.",
+-            None => "New games are looked for in this folder.",
+-        };
+-        canvas.text(SMALL, help, 20.0, 424.0, rgba(DIM, 255), false);
+     }
+ }
+ 
 +/// what is on: a lit row with a bar at its left.
 +fn select(canvas: &mut Canvas, [left, top, right, bottom]: [f32; 4]) {
 +    canvas.round([left, top, right, bottom], 8.0, rgba(HIGHLIGHT, 255));
@@ -4747,7 +5182,7 @@ index 5ead2f4..01b31f1 100644
  }
  
  impl Found {
-@@ -1277,22 +1679,6 @@ impl Found {
+@@ -1277,22 +1823,6 @@ impl Found {
      }
  }
  
@@ -4770,7 +5205,7 @@ index 5ead2f4..01b31f1 100644
  /// the game's name, its id for one the font has nothing of.
  fn named<'a>(canvas: &Canvas, game: &'a Installed) -> &'a str {
      if canvas.draws(&game.name) { &game.name } else { &game.id }
-@@ -1304,8 +1690,8 @@ pub fn run(system: &mut System, font: &Font, settings: Settings, settings_path:
+@@ -1304,8 +1834,8 @@ pub fn run(system: &mut System, font: &Font, settings: Settings, settings_path:
      let mut app = App::new(folders, settings, settings_path.to_owned());
      log::info!("{} games, {} to update, {} free", app.games.len(), app.outdated(), size_text(app.free));
      app.held = pad.lock().unwrap().keys.clone();
@@ -4781,7 +5216,7 @@ index 5ead2f4..01b31f1 100644
      while !app.leaves && !input::QUIT.load(std::sync::atomic::Ordering::Relaxed) {
          let (mut keys, axes, fingers, second_touch) = {
              let mut pad = pad.lock().unwrap();
-@@ -1320,19 +1706,15 @@ pub fn run(system: &mut System, font: &Font, settings: Settings, settings_path:
+@@ -1320,26 +1850,29 @@ pub fn run(system: &mut System, font: &Font, settings: Settings, settings_path:
          redraw |= app.step(keys, finger);
          redraw |= app.poll();
          // the time left goes down between two files too
@@ -4806,7 +5241,22 @@ index 5ead2f4..01b31f1 100644
          // what builds has the processor
          std::thread::sleep(Duration::from_millis(if app.build.is_some() { 50 } else { 16 }));
      }
-@@ -1364,8 +1746,10 @@ mod tests {
+     if app.menu.open {
+         app.save();
+     }
+-    let Some(id) = &app.plays else { return 0 };
++    if app.updated {
++        log::info!("updated, starting again");
++        return crate::UPDATED;
++    }
++    let Some(id) = &app.plays else {
++        log::info!("{}", if app.leaves { "the player quit the app" } else { "the app was asked to end" });
++        return if app.leaves { 0 } else { crate::ASKED };
++    };
+     let _ = std::fs::create_dir_all(app.own()).and_then(|()| std::fs::write(app.own().join(LAST), id));
+     match std::fs::write(app.folders.engine().join("next"), id) {
+         Ok(()) => crate::NEXT,
+@@ -1364,8 +1897,10 @@ mod tests {
          }
          assert_eq!(progress, Progress { step: "Recompiling", ..Default::default() });
          assert_eq!(progress.said(), ("Recompiling".into(), 0.0));
@@ -4818,7 +5268,7 @@ index 5ead2f4..01b31f1 100644
          progress.take("shaders 312 of 1248");
          assert_eq!(progress.said(), ("Building shaders 312 of 1248".into(), 0.25));
          progress.take("== failed title.so, No space left on device (os error 28)");
-@@ -1501,6 +1885,10 @@ mod tests {
+@@ -1501,6 +2036,10 @@ mod tests {
          let size = std::fs::metadata(dir.join("a new one.3DS")).unwrap().len();
          assert_eq!(app.needs(&Job::Add(dir.join("a new one.3DS"))), NEEDS + size);
          assert_eq!(app.needs(&Job::Add(folders.rom(TWO))), NEEDS);
@@ -4829,16 +5279,45 @@ index 5ead2f4..01b31f1 100644
          app.settings.keep_rom = false;
          assert_eq!(app.needs(&Job::Add(dir.join("a new one.3DS"))), NEEDS);
          app.settings.keep_rom = true;
-@@ -1572,6 +1960,8 @@ mod tests {
+@@ -1572,10 +2111,37 @@ mod tests {
          press(&mut app, &[DOWN, A]);
          assert!(app.games.is_empty() && app.page == Page::Games && !app.leaves);
          press(&mut app, &[B]);
 +        assert!(app.confirm && !app.leaves, "it asks first");
-+        press(&mut app, &[B]);
++        press(&mut app, &[B, B]);
++        assert!(app.confirm && !app.leaves, "B pressed over and over stays");
++        press(&mut app, &[A]);
          assert!(app.leaves && app.plays.is_none());
          std::fs::remove_dir_all(dir).unwrap();
      }
-@@ -1658,25 +2048,30 @@ mod tests {
+ 
++    /// what engine/update says, the button to it on every tab, and the app
++    /// starting again once it is in place.
++    #[test]
++    fn a_newer_app_is_offered_and_put_in_place() {
++        assert_eq!(["new 0.7.6-2\n", "current\n", "failed no connection", ""].map(Newer::of), [Newer::Yes("0.7.6-2".into()), Newer::No, Newer::Failed("no connection".into()), Newer::Failed("no answer".into())]);
++        let (dir, folders) = card("newer");
++        let mut app = app(&folders, true);
++        press(&mut app, &[Y]);
++        assert_eq!(app.page, Page::Games, "nothing newer, nothing to press");
++        app.newer = Newer::Yes("9.0.0".into());
++        assert!(app.buttons().contains(&("Y", "Update app")));
++        tool(folders.engine().join("update"), "echo 'downloaded 40 of 100'; echo '== failed The download stopped'; exit 1");
++        press(&mut app, &[Y, A]);
++        until(&mut app, 20, |app| app.build.is_none());
++        assert_eq!((app.page, app.note.as_str(), app.leaves), (Page::Updates, "The download stopped", false));
++        tool(folders.engine().join("update"), "[ \"$1 $2\" = 'get 9.0.0' ] && echo 'downloaded 40 of 100' && echo '== done'");
++        press(&mut app, &[A]);
++        until(&mut app, 20, |app| app.build.is_none());
++        assert!(app.leaves && app.updated && app.plays.is_none());
++        press(&mut app, &[B]);
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
+     /// X plays the game on, a Download Play child doesn't.
+     #[test]
+     fn a_game_plays_from_the_list() {
+@@ -1658,25 +2224,30 @@ mod tests {
          std::fs::remove_dir_all(dir).unwrap();
      }
  
@@ -4879,7 +5358,7 @@ index 5ead2f4..01b31f1 100644
                          }
                      }
                  }
-@@ -1692,9 +2087,9 @@ mod tests {
+@@ -1692,9 +2263,9 @@ mod tests {
          let (card, out) = (std::env::var("PN_CARD").unwrap(), PathBuf::from(std::env::var("PN_SHOTS").unwrap()));
          let font = Font::load();
          let shot = |app: &App, name: &str| {
@@ -4892,7 +5371,18 @@ index 5ead2f4..01b31f1 100644
          };
          let mut app = app(&Folders::new(card), true);
          shot(&app, "01-games");
-@@ -1726,8 +2121,19 @@ mod tests {
+@@ -1715,8 +2286,9 @@ mod tests {
+         press(&mut app, &[B, B, R1, A, DOWN, A, DOWN]);
+         shot(&app, "09-add");
+         press(&mut app, &[R1]);
++        app.newer = Newer::Yes("0.7.6".into());
+         shot(&app, "10-settings");
+-        for (row, name) in ["11-display", "12-controls", "13-graphics", "14-multiplayer", "15-storage", "16-about"].into_iter().enumerate() {
++        for (row, name) in ["11-display", "12-controls", "13-graphics", "14-multiplayer", "15-storage", "16-updates", "16b-about"].into_iter().enumerate() {
+             app.at[Page::Settings as usize] = row;
+             press(&mut app, &[A, DOWN, DOWN]);
+             shot(&app, name);
+@@ -1726,8 +2298,19 @@ mod tests {
          let job = Job::Add("Kingdom Hearts 3D.3ds".into());
          (app.of, app.began, app.jobs) = (2, Some(job.clone()), [Job::Add("another".into())].into());
          let from = Instant::now().checked_sub(Duration::from_secs(80)).map(|at| (at, 0));
@@ -5298,41 +5788,72 @@ index 161ed85..95b43e7 100644
          let font = Font::load();
          let canvas = Canvas::new(&font, (640, 480));
 diff --git a/frontend/src/report.rs b/frontend/src/report.rs
-index c763d08..1589da6 100644
+index c763d08..dd0bff2 100644
 --- a/frontend/src/report.rs
 +++ b/frontend/src/report.rs
-@@ -12,7 +12,7 @@ const MOST: usize = 2 << 20;
+@@ -1,5 +1,5 @@
+ //! report.txt, what a bug report needs in one file: the last two logs, the
+-//! shader list and missing code. nothing of the game or its saves.
++//! app's own and the bottom screen's, the shader list and missing code. nothing of the game or its saves.
+ 
+ use std::io::Write;
+ use std::path::Path;
+@@ -12,11 +12,14 @@ const MOST: usize = 2 << 20;
  /// one, from the folder its saves are in and its build's.
  pub fn save(folders: &Folders, id: &str, saves: &Path) -> std::io::Result<()> {
      let game = folders.game(id);
 -    let mut text = format!("Pocket Native {}, report for {id}\n", env!("CARGO_PKG_VERSION")).into_bytes();
 +    let mut text = format!("{} on Pocket Native {}, report for {id}\n", crate::NAMED, env!("CARGO_PKG_VERSION")).into_bytes();
      let kept = ["log.txt", "log.prev.txt", "child-log.txt", "shaders.txt"].map(|name| saves.join(name));
-     for path in kept.into_iter().chain([game.join("title.hints"), game.join("built.txt")]) {
+-    for path in kept.into_iter().chain([game.join("title.hints"), game.join("built.txt")]) {
++    let config = folders.root().join("config");
++    let app = ["manage/log.txt", "manage/log.prev.txt", "bottom.txt"].map(|name| config.join(name));
++    for path in kept.into_iter().chain([game.join("title.hints"), game.join("built.txt")]).chain(app) {
          let Ok(bytes) = std::fs::read(&path) else { continue };
+-        text.extend(format!("\n== {}\n", path.file_name().unwrap_or_default().to_string_lossy()).into_bytes());
++        let name = path.strip_prefix(&config).map_or_else(|_| path.file_name().unwrap_or_default().to_string_lossy(), |name| name.to_string_lossy());
++        text.extend(format!("\n== {name}\n").into_bytes());
+         text.extend(&bytes[bytes.len().saturating_sub(MOST)..]);
+     }
+     let mut file = std::fs::File::create(folders.root().join("report.txt"))?;
+@@ -44,9 +47,10 @@ mod tests {
+         write(folders.saves(id).join("shaders.txt.vertex/ab.pica"), "the game's shader");
+         write(folders.saves(id).join("user/save.bin"), "a save");
+         write(folders.game(id).join("title.hints"), "00100000");
++        write(root.join("config/manage/log.txt"), "the app");
+         save(&folders, id, &folders.saves(id)).unwrap();
+         let text = std::fs::read_to_string(root.join("report.txt")).unwrap();
+-        for kept in ["== log.txt\nthis run", "the crash", "== shaders.txt\na list", "== title.hints\n00100000"] {
++        for kept in ["== log.txt\nthis run", "the crash", "== shaders.txt\na list", "== title.hints\n00100000", "== manage/log.txt\nthe app"] {
+             assert!(text.contains(kept), "{kept}");
+         }
+         assert!(!text.contains("a save") && !text.contains("the game's shader") && text.len() < MOST + 1000);
 diff --git a/frontend/src/settings.rs b/frontend/src/settings.rs
-index 9a7fc4a..00c027a 100644
+index 9a7fc4a..b7d852f 100644
 --- a/frontend/src/settings.rs
 +++ b/frontend/src/settings.rs
-@@ -418,6 +418,9 @@ pub struct Settings {
+@@ -418,6 +418,11 @@ pub struct Settings {
      /// Pocket Native's.
      #[serde(skip_serializing_if = "Option::is_none")]
      pub rom_folder: Option<PathBuf>,
 +    /// Azahar's folder where the player picked it.
 +    #[serde(skip_serializing_if = "Option::is_none")]
 +    pub azahar_folder: Option<PathBuf>,
++    /// whether the app looks for a newer one as it starts.
++    pub look_for_updates: bool,
      /// a game's shaders built as the app adds or updates it.
      pub precache: bool,
      /// a game's file left where it was once added.
-@@ -477,6 +480,7 @@ impl Default for Settings {
+@@ -477,6 +482,8 @@ impl Default for Settings {
              gpu_driver: None,
              carried_gl: false,
              rom_folder: None,
 +            azahar_folder: None,
++            look_for_updates: true,
              precache: true,
              keep_rom: true,
          }
-@@ -1166,7 +1170,7 @@ pub fn told(path: &Path) -> (bool, bool) {
+@@ -1166,7 +1173,7 @@ pub fn told(path: &Path) -> (bool, bool) {
  }
  
  /// the player's own, no log's business.
