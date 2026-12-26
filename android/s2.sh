@@ -42,5 +42,8 @@ cp "$W/xl/lib/libdmsh_xlate.so" "$OUT/lib/"; "$NB/llvm-strip" "$OUT/lib/libdmsh_
 cp "$SPV_LIB" "$OUT/lib/"
 "$NB/clang" --target=aarch64-linux-android33 -O3 -Wall -shared -fPIC -DREWRITE_SOURCE_SHA256="\"$(sha256sum "$C/dm/tools/rewrite_scan.c" | cut -d' ' -f1)\"" -o "$OUT/lib/librewrite_scan.so" "$C/dm/tools/rewrite_scan.c" -ldl -Wl,-z,max-page-size=16384
 "$NB/llvm-strip" "$OUT/lib/librewrite_scan.so"
+"$NB/clang" --target=aarch64-linux-android33 -O2 -Wall -march=armv8-a+crypto -shared -fPIC -o "$OUT/lib/libnxaes.so" "$C/dm/gfx/tools/aes_ecb.c" -Wl,-z,max-page-size=16384   # (uepak.py: Unreal's encrypted paks)
+"$NB/llvm-strip" "$OUT/lib/libnxaes.so"
 echo "--- the packer's tree"
+find "$C/dm/third_party/ryujinx" -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +   # what building the translator left
 rm -rf "$OUT/engine"; sed -n '/^# the packer.s tree: /,$p' "$HERE/ci/build_s2.sh" > "$W/engine.sh"; grep -q 'CHERRY_COMMIT' "$W/engine.sh"; . "$W/engine.sh"

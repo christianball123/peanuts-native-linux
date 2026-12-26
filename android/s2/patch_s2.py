@@ -83,4 +83,9 @@ open(p, 'w', encoding='utf-8').write(s.replace('malloc_trim(0);', 'mallopt(M_PUR
 import glob, os
 d = os.path.relpath(os.path.dirname(glob.glob(f'{C}/dm/third_party/*/aw_companion.h')[0]), C)
 edit(f'{d}/CMakeLists.txt', ('  set(runtime_kind SHARED)\n', '  set(runtime_kind STATIC)\n'), ('  target_link_options(aw_companion PRIVATE -fexperimental-library)\n', '  target_link_options(aw_companion PUBLIC -fexperimental-library)\n'))
+# Unreal games' shaders, as the Linux port does: read from the archives the Peanuts build decoded (DM_UE_SHADERS), and a line that says so where there are none
+# (the launcher knows it). The branches for the phone decode them with a host program of the engine's own app, which this port does not have
+edit('dm/gfx/tools/shader_split.py',
+     ("        if sys.platform == 'android':\n            uniq, pairs = last_entries(found), var_pairs(found)\n", "        if False:   # PNL: as on Linux\n            uniq, pairs = last_entries(found), var_pairs(found)\n"),
+     ("        if sys.platform == 'android':\n            uniq = {}\n            parent = os.path.dirname", "        if False:   # PNL: as on Linux\n            uniq = {}\n            parent = os.path.dirname"))
 print('patch_s2: the Switch 2 front end for Android in')
