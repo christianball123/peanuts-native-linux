@@ -67,7 +67,10 @@ static void test_choice(const std::string &base) {
     g = scan(); check(g.built_version == "0" && g.version == 65536 && g.state == GameState::NeedsRebuild, "built without the update: the next build takes it");
     put(("bad [" + tid.substr(0, 13) + "800].nsp").c_str()); g = scan(); check(g.broken.size() == 1, "an update that does not read is named");
     write_file(own + "/.pnl-built", "current 65536\n"); write_file(pack + "/pack.tsv", "version\t65536\nromfs\tT.nup:base/romfs\n"); CAT.by_tid[tid].builds = {{"1.0", 0}}; g = scan(); check(g.version == 65536, "no way back to an older one");
-    fs::remove_all(own); fs::remove_all(d); C.kv["games_dir"] = was; P.python = py; P.bin = bin; CAT.by_tid.erase(tid);
+    // a profile guessed here from the base game alone (Xenoverse 2, 11218.jpg): the update added since is what the next build takes
+    CAT.by_tid[tid].builds = {{"v0", 0}}; CAT.by_tid[tid].provisional = CAT.by_tid[tid].guessed = true; write_file(own + "/.pnl-built", "current 0\n"); write_file(pack + "/pack.tsv", "version\t0\nromfs\tT.nup:base/romfs\n");
+    g = scan(); check(g.version == 65536 && g.version_supported && g.state == GameState::NeedsRebuild, "a guessed profile does not hold the update back");
+    C.set(tid + ".version_pick", ""); fs::remove_all(own); fs::remove_all(d); C.kv["games_dir"] = was; P.python = py; P.bin = bin; CAT.by_tid.erase(tid);
 }
 
 // A build of the official app: found, played where it is, ours first, and one that does not fit is only named

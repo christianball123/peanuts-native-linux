@@ -67,4 +67,7 @@ with tempfile.TemporaryDirectory(prefix='official test ') as t:
     out, rc = run('official-import', t / 'x.zip', nup, TID, dest); assert rc and not (dest.parent / 'evil').exists(), out
     assert sorted(x.name for x in dest.parent.iterdir()) == ['pack']
     make(p); out, rc = run('official-import', p, nup, TID, dest); assert rc == 0 and not (dest / 'mark').exists() and (p / 'pack.tsv').is_file(), out
+sys.path.insert(0, str(tool.parent)); import pnl_tool
+mine = '# x\tPeanuts Native for Linux (Try it anyway)\nname\tX\nbuild\tv0\tv0\tmain=ab\n'
+assert pnl_tool.guessed_for_another(mine, 2686976) and not pnl_tool.guessed_for_another(mine, 0) and not pnl_tool.guessed_for_another(mine.replace('Try it', 'x'), 5)
 print('official: ok')

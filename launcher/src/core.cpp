@@ -375,7 +375,7 @@ void Catalog::load_extra(const std::string &dir) {
     while (dirent *e = readdir(d)) {
         std::string tid = e->d_name; if (tid.size() != 16 || tid.find('.') != std::string::npos) continue;
         std::string tsv = read_file(dir + "/" + tid + "/game.tsv"); if (tsv.empty()) continue;
-        CatalogEntry ce; ce.tid = tid; ce.provisional = true;
+        CatalogEntry ce; ce.tid = tid; ce.provisional = true; ce.guessed = tsv.find("Peanuts Native for Linux (Try it anyway)") != std::string::npos;
         for (auto &l : split(tsv, '\n')) {
             auto c = split(l, '\t');
             if (c.size() >= 2 && c[0] == "name") ce.name = c[1];
@@ -828,13 +828,14 @@ void Library::rescan() {
             if (!g.is_nup) {
                 g.version = g.updates.empty() ? 0 : g.updates[0].version; g.version_supported = false;
                 std::vector<uint32_t> have = {}; if (!g.base.empty()) have.push_back(0); for (auto &u : g.updates) have.push_back(u.version);
-                if (g.cat) for (uint32_t v : have) { for (auto &b : g.cat->builds) if (b.second == v && (!g.version_supported || v > g.version)) { g.version = v; g.version_supported = true; } }
+                if (g.cat && g.cat->guessed) g.version_supported = true;   // its profile is of the update it was built with then: the newest one gets its own
+                else if (g.cat) for (uint32_t v : have) { for (auto &b : g.cat->builds) if (b.second == v && (!g.version_supported || v > g.version)) { g.version = v; g.version_supported = true; } }
                 // the version the player chose in Game settings, when that file is here
                 std::string pick = C.game(g.tid, "version_pick", "");
                 if (!pick.empty() && pick.find_first_not_of("0123456789") == std::string::npos) {
                     uint32_t pv = (uint32_t)strtoul(pick.c_str(), nullptr, 10);
                     if (std::find(have.begin(), have.end(), pv) != have.end()) {
-                        g.version = pv; g.version_supported = false;
+                        g.version = pv; g.version_supported = g.cat && g.cat->guessed;
                         if (g.cat) for (auto &b : g.cat->builds) if (b.second == pv) g.version_supported = true;
                     }
                 }
@@ -846,7 +847,7 @@ void Library::rescan() {
                 uint32_t bv = (uint32_t)strtoul(g.built_version.c_str(), nullptr, 10);
                 bool here = bv == 0 ? !g.base.empty() : std::any_of(g.updates.begin(), g.updates.end(), [&](const GameFile &u) { return u.version == bv; });
                 if (here && bv > g.version) {   // (a newer update the player added since is taken)
-                    g.version = bv; g.version_supported = false;
+                    g.version = bv; g.version_supported = g.cat && g.cat->guessed;
                     if (g.cat) for (auto &b : g.cat->builds) if (b.second == bv) g.version_supported = true;
                     refresh_build(g);
                 }
@@ -1081,7 +1082,7 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
             argv.insert(argv.end(), {"--keys", C.get("keys"), "--nup", g.build_dir});
             if (!g.is_nup && g.version) { argv.push_back("--update"); argv.push_back(std::to_string(g.version)); }
             if (force) argv.push_back("--force-nup");
-            if (!g.version_supported) argv.push_back("--any-version");
+            if (!g.version_supported || experimental) argv.push_back("--any-version");
             // code mods (exefs / exefs_patches of the mods that are on): pack_android.py patches the modules before it rewrites them
             {
                 std::vector<std::string> modules;

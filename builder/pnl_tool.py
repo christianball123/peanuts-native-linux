@@ -1372,6 +1372,11 @@ def steam_accent():
 
 
 # ---- a provisional profile (Try it anyway): what build_ipa_from_nsp.py does for a game without a profile, on the .nup, without its Mac heap check ----
+def guessed_for_another(tsv, ver):
+    """Whether a profile was guessed here (Try it anyway) from another update of the game: its modules and shader tables are that one's"""
+    return 'Peanuts Native for Linux (Try it anyway)' in tsv and not any(l.split('\t')[:2] == ['build', f'v{ver}'] for l in tsv.splitlines())
+
+
 def new_profile(nup_path, tid, out_root, name=''):
     import subprocess
     tid = tid.upper()
@@ -1395,6 +1400,8 @@ def new_profile(nup_path, tid, out_root, name=''):
         if seedx.is_file() and have.is_file() and 'Peanuts Native for Linux (Try it anyway)' in have.read_text(encoding='utf-8', errors='replace'):
             # a profile an earlier release guessed for a game this one brings a tested profile of (Bayonetta Origins): replaced
             print('provisional profile: the one guessed by an earlier release is replaced by 3decker-NX\'s', flush=True); shutil.rmtree(out)
+        if have.is_file() and guessed_for_another(have.read_text(encoding='utf-8', errors='replace'), ver):
+            print(f'provisional profile: the one here is of another update of the game, so it is made again for v{ver}', flush=True); shutil.rmtree(out)
         if not have.is_file() and ((seed / 'game.tsv').is_file() or seedx.is_file()):
             # another project's profile of the game in place of the survey's guess, with its shader tables: Cherry Native's (ci/s1_cherry.txt: imported from Banana Native,
             # not yet run there or here) or 3decker-NX's (ci/s1_3decker.txt). The stamp says the tables are the ones for this game as it is now, so they are made again

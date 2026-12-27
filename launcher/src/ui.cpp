@@ -1004,7 +1004,7 @@ static void screen_game() {
     { PlayRecord r = play_record(g.tid); if (r.starts || r.seconds) info_row("Played", play_time_text(r.seconds) + (r.last ? " · last played " + play_last_text(r.last) : "")); }
     { static std::string nt, note; static Uint64 na = 0; if (nt != g.tid || SDL_GetTicks() - na > 2000) { nt = g.tid; na = SDL_GetTicks(); note = session_of(g.tid).note; } if (!note.empty()) info_row("Your note", note, C_ACCENT_SOFT); }
     if (g.cat) {
-        info_row("Supported", g.supported_versions().empty() ? "base game" : "update " + g.supported_versions());
+        if (!g.cat->guessed) info_row("Supported", g.supported_versions().empty() ? "base game" : "update " + g.supported_versions());
         info_row("Builds with", version_label(g, g.version) + (g.version_supported ? "" : "  (not a supported update: it may not work)"), g.version_supported ? C_TEXT : C_WARN);
         { std::string lab = companion_label(g); if (lab.empty() && own_companion(g.tid)) lab = "Star Fox companion";
           if (!lab.empty()) info_row("Bottom screen", C.game(g.tid, "bottom_screen", "1") == "1" ? lab : lab + " (off in Game settings)", C.game(g.tid, "bottom_screen", "1") == "1" ? C_OK : C_DIM);
