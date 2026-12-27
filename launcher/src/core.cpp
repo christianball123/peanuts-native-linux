@@ -612,9 +612,63 @@ static std::map<std::string, std::vector<ProbeLine>> load_probe_cache() {
 }
 static std::string cache_key(const std::string &p) { struct stat st; if (stat(p.c_str(), &st)) return p; return p + "|" + std::to_string(st.st_size) + "|" + std::to_string(st.st_mtime); }
 
+// ---------- builds of the official Peanuts Native app: played where they are, never changed ----------
+// <folder>/<title ID>/pack, with the folder chosen in Settings (official_dir), the build folder or the games folder; or one imported from its Export pack
+// (<our build>/official/pack). pnl_tool.py official-check says whether this engine plays it with the game's .nup; asked once for each state of the two files
+static std::string official_nup(const Game &g, const std::string &pack, const std::string &name) {
+    std::string up = pack.substr(0, pack.rfind('/')), top = up.substr(0, up.rfind('/'));
+    if (is_file(up + "/game.nup")) return up + "/game.nup";
+    if (!name.empty()) for (auto &d : {up, top, C.get("games_dir"), C.get("official_dir"), g.build_dir}) if (!d.empty() && is_file(d + "/" + name)) return d + "/" + name;
+    if (g.is_nup && !g.is_dump && is_file(g.base)) return g.base;
+    std::string got;
+    if (DIR *d = opendir(up.c_str())) { while (dirent *e = readdir(d)) { std::string n = e->d_name; if (n.size() > 4 && n[0] != '.' && lower(n.substr(n.size() - 4)) == ".nup") got = up + "/" + n; } closedir(d); }
+    return got;
+}
+static void official_find(Game &g) {
+    static std::mutex mu; static std::map<std::string, std::string> known;
+    std::vector<std::string> packs = {g.build_dir + "/official/pack"};
+    for (auto &r : {C.get("official_dir"), builds_root(), C.get("games_dir")}) if (!r.empty()) { std::string p = r + "/" + g.tid + "/pack"; if (std::find(packs.begin(), packs.end(), p) == packs.end()) packs.push_back(p); }
+    for (auto &p : packs) {
+        std::string tsv = read_file(p + "/pack.tsv"), name, ver; if (tsv.empty()) continue;
+        for (auto &l : split(tsv, '\n')) { auto c = split(l, '\t'); if (c.size() < 2) continue; if (c[0] == "version") ver = c[1]; if (c[0] == "romfs") if (size_t k = c[1].find(".nup:"); k != std::string::npos) name = basename_of(c[1].substr(0, k + 4)); }
+        std::string nup = official_nup(g, p, name), key = cache_key(p + "/pack.tsv") + "|" + cache_key(nup) + "|" + P.engine_version, why;
+        std::lock_guard<std::mutex> l(mu);
+        if (auto i = known.find(key); i != known.end()) why = i->second;
+        else {
+            std::string out; run_capture({P.python, P.engine + "/pnl_tool.py", "official-check", p, nup.empty() ? "-" : nup, g.tid}, tool_env(), out);
+            why = "it could not be checked"; for (auto &x : split(out, '\n')) { if (x == "state=ok") why.clear(); else if (x.rfind("why=", 0) == 0) why = x.substr(4); }
+            known[key] = why;
+        }
+        if (!why.empty()) { if (g.official_why.empty()) g.official_why = why; continue; }
+        g.official = true; g.official_why.clear(); g.pack_dir = p; g.nup = nup; g.built_version = ver; return;
+    }
+}
+std::shared_ptr<Job> official_import_job(const Game &g0, const std::string &src) {
+    Game g = g0;
+    return start_job("Importing the official build of " + g.name, P.logs + "/official-" + g.tid + "-" + now_stamp() + ".log", {[g, src](Job &j) {
+        if (!engine_ok()) { j.add_line("[RED] the build engine is not ready: restart Peanuts Native"); return 1; }
+        std::string dir = g.build_dir + "/official", nup = g.is_nup && !g.is_dump ? g.base : g.nup; mkdirs(dir); bool made = false;
+        if (nup.empty()) {   // the player has .nsp / .xci files: the .nup the official app reads is made from them, as a build does
+            if (g.base.empty()) { j.add_line("[RED] the base game's file is not in your games folder"); return 1; }
+            nup = dir + "/game.nup"; std::string part = nup + ".partial"; unlink(part.c_str());
+            std::vector<std::string> cmd = {P.bin + "/nximport_cli", "--keys", C.get("keys"), "nup", part, lower(g.tid), g.base};
+            for (auto &u : g.updates) if (u.version == g.version) cmd.push_back(u.path);
+            for (auto &d : g.dlcs) cmd.push_back(d);
+            j.set_phase("Importing your game files"); int rc = job_run(j, cmd, tool_env());
+            if (rc || j.cancelled) { unlink(part.c_str()); return rc ? rc : 130; }
+            if (rename(part.c_str(), nup.c_str())) { j.add_line("[RED] cannot write " + nup); return 1; }
+            made = true;
+        }
+        j.set_phase("Checking and copying the official build");
+        int rc = job_run(j, {P.python, P.engine + "/pnl_tool.py", "official-import", src, nup, g.tid, dir + "/pack"}, tool_env(), [](Job &j, const std::string &l) { if (l.rfind("error: ", 0) == 0) j.add_line("[RED] " + l.substr(7)); });
+        if (rc) { if (made && !is_file(dir + "/pack/pack.tsv")) unlink(nup.c_str()); return rc; }
+        j.set_phase("Ready to play"); j.progress = 1.f; return 0;
+    }});
+}
+
 void refresh_build(Game &g) {
     g.build_dir = build_root_of(g.tid) + "/" + g.tid; g.new_dlc = 0;
-    g.pack_dir.clear(); g.nup.clear(); g.direct_manifest.clear(); g.built_version.clear();
+    g.pack_dir.clear(); g.nup.clear(); g.direct_manifest.clear(); g.built_version.clear(); g.official = false; g.official_why.clear();
     std::string pack = g.build_dir + "/" + g.tid + "-work/android-pack";
     std::string tsv = read_file(pack + "/pack.tsv");
     if (g.cat && g.cat->s2) {   // a Switch 2 game: Cherry Native's pack, played from the game's own .nup or dump folder; its stamp names the engine's commit
@@ -640,8 +694,10 @@ void refresh_build(Game &g) {
     if (!g.cat && (g.cat = CAT.find(g.tid))) {   // an experimental profile made since the scan (Try it anyway)
         g.version_supported = false; for (auto &b : g.cat->builds) if (b.second == g.version) g.version_supported = true;
     }
+    if (g.cat && g.pack_dir.empty() && !aw_mode(g)) official_find(g);
     if (!g.cat) g.state = GameState::Unsupported;
     else if (g.pack_dir.empty()) g.state = GameState::NeedsBuild;
+    else if (g.official) g.state = GameState::NeedsRebuild;
     else {
         std::string stamp = trim(read_file(g.build_dir + "/.pnl-built"));   // "<engine version> <game version>"
         std::string mk = code_mods_key(g.tid), kit = kit_in_use(g.tid);
@@ -730,14 +786,15 @@ void Library::rescan() {
         for (auto &f : files) if (found[f.first].empty()) { auto it = by.find(app_of_title(title_in_name(f.first))); if (it != by.end()) it->second.broken.push_back(f.first); }
         // Installed packages survive removal of the original dump. Only read the
         // package named by a completed build, never loose files in a work tree.
-        for (const std::string &root : build_roots()) if (DIR *d = opendir(root.c_str())) {
+        std::vector<std::string> placed = build_roots(); if (!C.get("official_dir").empty()) placed.push_back(C.get("official_dir"));
+        for (const std::string &root : placed) if (DIR *d = opendir(root.c_str())) {
             while (auto *entry = readdir(d)) {
                 std::string id = entry->d_name;
                 if (id.size() != 16 || id.find_first_not_of("0123456789ABCDEF") != std::string::npos) continue;
                 auto existing = by.find(id);
                 if (existing != by.end() && !existing->second.base.empty()) continue;
                 Game installed;
-                installed.tid = id;
+                installed.tid = id; installed.cat = CAT.find(id);
                 refresh_build(installed);
                 if (installed.nup.empty() || installed.built_version.empty()) continue;
                 const auto &version = installed.built_version;
@@ -1112,7 +1169,7 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
             // the title's icon the builder writes beside the .nup
             std::string icon = P.cache + "/icons/" + g.tid + ".png";
             if (!is_file(icon)) { std::string o; run_capture({"sh", "-c", "for f in \"$1\"/*.png; do [ -f \"$f\" ] && cp \"$f\" \"$2\" && break; done", "sh", g.build_dir, icon}, {}, o); }
-            if (drop_old) {   // the game files of older builds (another update's, a cut-off import's), now that this one is whole
+            if (drop_old && !is_file(g.build_dir + "/pack/pack.tsv")) {   // (nothing goes beside the official app's own build) the game files of older builds (another update's, a cut-off import's), now that this one is whole
                 refresh_build(t); std::vector<std::string> used = {g.base, trim(read_file(g.build_dir + "/asterwake/.aw-src"))}, gone;
                 for (auto &u : g.updates) used.push_back(u.path); for (auto &d : g.dlcs) used.push_back(d);
                 if (uint64_t n = t.nup.empty() ? 0 : storage_drop_old_nups(g.build_dir, g.tid, t.nup, used, gone); !gone.empty()) {
@@ -1120,6 +1177,8 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                     j.add_line(human_size(n) + " free again");
                 }
             }
+            // our copy of an official build (Import official build) is not needed any more; the official app's own files are never touched
+            if (std::string of = g.build_dir + "/official"; drop_old && is_dir(of) && g.base.rfind(of + "/", 0) != 0) { std::string o; run_capture({"rm", "-rf", of}, {}, o); j.add_line("Deleted the imported official build: this one replaces it"); }
             j.set_phase("Ready to play"); j.progress = 1.f;
             return 0;
         }});

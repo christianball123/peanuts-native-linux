@@ -140,6 +140,8 @@ struct Game {
     // its build
     std::string build_dir, pack_dir, nup, direct_manifest;
     std::string built_version;
+    bool official = false;           // pack_dir is a build of the official app (official_find), read where it is
+    std::string official_why;        // one was found that cannot be played here: why
     std::string icon_path;
     GameState state = GameState::Unsupported;
     std::string supported_versions() const;
@@ -197,6 +199,7 @@ void helpers_ask_again();    // after a setup
 std::string clocks_installer_path();              // writes the one-time installer script and returns its path
 
 // ---------- Build and play ----------
+std::shared_ptr<Job> official_import_job(const Game &g, const std::string &src);   // a build exported by the official app (Export pack), checked and kept beside ours
 std::shared_ptr<Job> build_job(const Game &g, bool force);   // a game without a profile, or with an experimental one, is built with PNL_NEW_PROFILE (Try it anyway)
 struct PlayResult { int rc = 0; bool crashed = false; std::string log; double seconds = 0; };
 // ---------- Online play on Rustendo (rustendo.cpp) ----------

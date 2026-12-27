@@ -527,7 +527,7 @@ static void screen_setup() {
 static const char *state_text(const Game &g, ImU32 &fg, ImU32 &bg) {
     switch (g.state) {
     case GameState::Ready: fg = C_OK; bg = alpha(C_OK, 0.16f); return "Ready";
-    case GameState::NeedsRebuild: fg = C_WARN; bg = alpha(C_WARN, 0.16f); return "Installed · older build";
+    case GameState::NeedsRebuild: fg = C_WARN; bg = alpha(C_WARN, 0.16f); return g.official ? "Official build" : "Installed · older build";
     case GameState::NeedsBuild: fg = C_ACCENT_SOFT; bg = alpha(C_ACCENT, 0.16f); return g.version_supported ? "Build" : "Build · update?";
     case GameState::Building: fg = C_ACCENT_SOFT; bg = alpha(C_ACCENT, 0.16f); return "Building";
     default: fg = C_DIM; bg = alpha(C_DIM, 0.14f); return "Not supported yet";
@@ -1030,7 +1030,9 @@ static void screen_game() {
         if (at_tid != g.tid || SDL_GetTicks() - at_at > 3000) { at_tid = g.tid; at_at = SDL_GetTicks(); at_new = aw_new_saved_shaders(g); }
         if (at_new > 0) info_row("Shaders", std::to_string(at_new) + " new shaders were saved while you played. They are made while you play; Build again also puts them in the game's build.", C_DIM);
     }
-    if (!g.pack_dir.empty()) info_row("Build", g.state == GameState::Ready ? "ready, made from your " + version_label(g, g.version) : "older build available to play", g.state == GameState::Ready ? C_OK : C_WARN);
+    if (g.official) info_row("Build", "Made by the official Peanuts Native app. Play it as it is, or press Build again for this app's own fixes.", C_OK);
+    else if (!g.official_why.empty()) info_row("Official build", "One was found, but " + g.official_why + ".", C_WARN);
+    else if (!g.pack_dir.empty()) info_row("Build", g.state == GameState::Ready ? "ready, made from your " + version_label(g, g.version) : "older build available to play", g.state == GameState::Ready ? C_OK : C_WARN);
     static KitNews kn; static bool kn_share = false; { static std::string at; static Uint64 when = 0; if (at != g.tid || SDL_GetTicks() - when > 2000) { at = g.tid; when = SDL_GetTicks(); kn = kit_news(g.tid); kn_share = kit_shareable(g); } }
     const bool kit_new = kn.update && !aw_mode(g) && !(g.cat && g.cat->s2);
     if (kit_new) info_row("Build kit", (g.cat && !kn.have.empty() ? "A newer setup for this game is out: " : "There is a tested setup for this game: ") + kn.all[kn.newest].version, C_OK);
@@ -1053,11 +1055,13 @@ static void screen_game() {
         } else {
             bool can = !(g_job && g_job->running);
             if (!g.pack_dir.empty()) {
-                if (big_button("Play installed build", bw, true)) start_play(g);
+                if (big_button(g.official ? "Play official build" : "Play installed build", bw, true)) start_play(g);
                 focus_here();
             }
             if (big_button(g.state == GameState::NeedsRebuild ? "Build again" : "Build", bw, g.pack_dir.empty(), can && (g.is_nup || !g.base.empty()))) check_open(g, g.state == GameState::NeedsRebuild);
             focus_here();
+            if (g.pack_dir.empty() && !aw_mode(g) && !(g.cat && g.cat->s2) && big_button("Import official build", bw, false, can && (g.is_nup || !g.base.empty())))
+                browse("Choose the .zip the official app made (Export pack)", downloads(), false, {".zip"}, [g](const std::string &p) { g_job = official_import_job(g, p); g_job_tid = g.tid; go(Screen::Build); g_focus_first = true; });
             if (!can) { ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextUnformatted("Another build is running."); ImGui::PopStyleColor(); }
             if (!g.is_nup && g.base.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, v4(C_WARN)); ImGui::TextWrapped("The base game's file is not in your games folder. Add it and rescan."); ImGui::PopStyleColor(); }
             if (big_button("Game settings", bw)) { go(Screen::GameSettings); g_focus_first = true; }
@@ -1164,7 +1168,7 @@ static void screen_build() {
     else {
         if (ok && !g_job_tid.empty()) {
             Game g;
-            if (find_game(g_job_tid, g) && g.state == GameState::Ready) { if (big_button("Play now", px(300), true)) { g_job.reset(); back(); start_play(g); return; } focus_here(); ImGui::SameLine(); }
+            if (find_game(g_job_tid, g) && (g.state == GameState::Ready || g.official)) { if (big_button("Play now", px(300), true)) { g_job.reset(); back(); start_play(g); return; } focus_here(); ImGui::SameLine(); }
         }
         if (big_button("Done", px(300), g_job_tid.empty() || !ok)) { if (!ok && !g_job->cancelled) {} g_job.reset(); back(); g_focus_first = true; return; }
         if (!ok || g_job_tid.empty()) focus_here();
@@ -1457,6 +1461,9 @@ static void screen_settings() {
     link_row("Firmware (fonts)", is_file(P.data + "/firmware/fonts/standard.ttf") ? C.get("firmware") : std::string(), w, [] {
         browse("Choose your firmware folder or .zip", C.get("firmware").empty() ? home() : C.get("firmware"), false, {".zip", "/"}, [](const std::string &p) { C.set("firmware", p); g_job = extract_fonts_job(p); g_job_tid.clear(); go(Screen::Build); g_focus_first = true; }); });
     link_row("Build folder", builds_root(), w, [] { browse("Choose where builds are kept", builds_root(), true, {}, [](const std::string &p) { C.set("builds_dir", p); LIB.rescan(); }); });
+    link_row("Official app's build folder", C.get("official_dir").empty() ? "Play games the official Peanuts Native app already built" : C.get("official_dir"), w, [] {
+        browse("Choose the build folder of the official app", C.get("official_dir").empty() ? home() : C.get("official_dir"), true, {}, [](const std::string &p) { C.set("official_dir", p); LIB.rescan(); }); });
+    if (!C.get("official_dir").empty()) link_row("Stop using the official app's builds", "Nothing in that folder is changed or deleted", w, [] { C.set("official_dir", ""); LIB.rescan(); });
     if (toggle_row("Load NSP / XCI directly", "Keep original files and keys in place. Compressed games use a full .nup.", C.on("nsp_direct", false), w))
         C.set("nsp_direct", C.on("nsp_direct", false) ? "0" : "1");
     if (toggle_row("Delete old game files after a build", "Once a new build is ready, the .nup an older one left goes. Your own dumps and saves stay.", C.on("drop_old_nups", true), w))
@@ -3126,6 +3133,7 @@ int main(int argc, char **argv) {
         const char *sc = getenv("PNL_DEMO_SCREEN");
         if (sc && !strcmp(sc, "game")) { g_sel_tid = LIB.games[1].tid; go(Screen::Game); }
         if (sc && !strcmp(sc, "ready")) { g_sel_tid = LIB.games[0].tid; go(Screen::Game); }
+        if (sc && !strcmp(sc, "official")) { Game &o = LIB.games[1]; o.official = true; o.pack_dir = "/x"; o.state = GameState::NeedsRebuild; g_sel_tid = o.tid; go(Screen::Game); }
         if (sc && !strcmp(sc, "settings")) go(Screen::Settings);
         if (const char *lp = getenv("PNL_DEMO_PLAYERS")) for (std::string w; (int)players().size() < atoi(lp);) if (!player_add("Player " + std::to_string(players().size() + 1), w)) break;
         if (sc && !strcmp(sc, "gsettings")) { g_sel_tid = LIB.games[0].tid; go(Screen::GameSettings); }

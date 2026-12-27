@@ -48,6 +48,24 @@ static void test_installed(const std::string &base) {
     check(scan().empty(), "missing package listed");
 }
 
+// A build of the official app: found, played where it is, ours first, and one that does not fit is only named
+static void test_official(const std::string &base) {
+    const std::string tid = "0100000000000003", o = base + "/their builds", t = o + "/" + tid, own = base + "/builds/" + tid;
+    P.python = base + "/py"; mkdirs(t + "/pack"); CAT.by_tid[tid] = {tid, "Test", {{"1.1", 65536}}, false};
+    auto says = [&](const char *x) { write_file(P.python, "#!/bin/sh\necho x >> " + base + "/asked\nprintf '" + std::string(x) + "\\n'\n"); chmod(P.python.c_str(), 0755); };
+    says("state=ok"); write_file(t + "/T.nup", "fixture"); write_file(t + "/pack/pack.tsv", "title_id\t" + tid + "\nversion\t65536\nromfs\tT.nup:update/65536/romfs\n");
+    auto scan = [] { LIB.rescan(); for (int i = 0; i < 500 && LIB.scanning; ++i) usleep(10000); return LIB.snapshot(); };
+    check(scan().empty(), "their folder is not chosen yet"); C.kv["official_dir"] = o;
+    auto g = scan(); check(g.size() == 1 && g[0].official && g[0].pack_dir == t + "/pack" && g[0].nup == t + "/T.nup" && g[0].state == GameState::NeedsRebuild && g[0].official_why.empty(), "their build plays");
+    ImU32 a, b; check(state_text(g[0], a, b) == std::string("Official build"), "its label");
+    refresh_build(g[0]); refresh_build(g[0]); check(read_file(base + "/asked") == "x\n", "checked once");
+    says("state=no\\nwhy=it is old"); write_file(t + "/pack/pack.tsv", read_file(t + "/pack/pack.tsv") + "x\ty\n"); Game n; n.tid = tid; n.cat = CAT.find(tid); n.version = 65536; refresh_build(n);
+    check(!n.official && n.pack_dir.empty() && n.official_why == "it is old" && n.state == GameState::NeedsBuild, "one that does not fit");
+    const std::string pack = own + "/" + tid + "-work/android-pack"; mkdirs(pack); write_file(own + "/T.nup", "f"); write_file(own + "/.pnl-built", "current 65536\n"); write_file(pack + "/pack.tsv", read_file(t + "/pack/pack.tsv"));
+    refresh_build(n); check(!n.official && n.official_why.empty() && n.pack_dir == pack && n.state == GameState::Ready, "ours comes first");
+    check(is_file(t + "/T.nup") && is_file(t + "/pack/pack.tsv"), "their files stay"); fs::remove_all(own); fs::remove_all(o); C.kv.erase("official_dir"); CAT.by_tid.erase(tid);
+}
+
 // Players (issue #13): the list, whose folder saves go to, and what a game's process is given
 static void test_players(const std::string &base) {
     P.data = base + "/pdata"; P.config = base + "/pconf"; P.logs = base + "/plogs"; P.bin = base + "/pbin"; P.engine = base + "/peng"; P.python = base + "/pbin/py"; P.share = base + "/pshare";
@@ -344,7 +362,7 @@ int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
+    try { test_installed(tmp); test_official(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

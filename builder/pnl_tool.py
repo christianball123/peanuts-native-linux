@@ -12,6 +12,9 @@
       With a last argument "generic": the shared host runs it, and a pack made with Asterwake's own profile gets the runtime part as game.generic.tsv.
   pnl_tool.py aw-profile <title id> <engine repository URL> <commit> <profiles folder>
       Asterwake's own profile of the game, downloaded from its repository at that commit: "hand=1", "hand=0" (none) or "hand=?" (offline).
+  pnl_tool.py official-check <pack folder> <game .nup or -> <title id>
+      Whether a build of the official Peanuts Native app plays here: state=ok, or state=no and why=.
+  pnl_tool.py official-import <exported .zip or pack folder> <game .nup> <title id> <destination>
   pnl_tool.py probe-nup <file.nup>
       The title of a .nup the launcher found in the games folder: lines "title <id>", "app <id>", "version <n>", "name <text>", "addons <n>".
   pnl_tool.py catalog <games.json> <out.tsv>
@@ -309,6 +312,95 @@ def launch(pack_dir, nup_path, data):
     out += [f'DM_PROFILE_PATH={pbin}', f'DM_PROFILE_SEED={seed if seed.stat().st_size else ""}',
             f'DM_PROFILE_PAIRS={pf if pairs else ""}', f'DM_PROFILE_PROGRAMS={pg if pg.is_file() else ""}']
     print('\n'.join(out))
+
+
+def official_problem(pack, nup_path, tid):
+    """Why a build the official Peanuts Native app made cannot be played by this engine with this game file ('' when it can). Reads only"""
+    import re, nup
+    pack = Path(pack); rows = {}
+    if not (pack / 'pack.tsv').is_file(): return 'it has no pack.tsv, so it is not a finished build'
+    for line in (pack / 'pack.tsv').read_text(encoding='utf-8', errors='replace').splitlines():
+        k, _, v = line.partition('\t'); rows.setdefault(k, []).append(v)
+    one = lambda k: (rows.get(k) or [''])[0]
+    if one('format') != '1' or one('target') != 'android': return 'it is in a format this app does not read'
+    if one('title_id').upper() != tid.upper(): return f'it is a build of another game ({one("name") or one("title_id") or "unknown"})'
+    if not one('version').isdigit() or not one('modules').split(): return 'its pack.tsv is damaged'
+    text = lambda rel: (ENGINE / rel).read_text(encoding='utf-8', errors='replace')
+    newer = 'it comes from another version of the official app, whose code this engine does not run'
+    known, kinds = set(re.findall(r'"([A-Z][A-Z0-9_]+)"', text('dm/host/loader.c'))), set(re.findall(r'strcmp\(kind, "(\w+)"\)', text('dm/host/hle.c')))
+    for m in one('modules').split():
+        if '/' in m or not all((pack / f'{m}.{x}').is_file() for x in ('patched.bin', 'fixups.tsv', 'android.key')): return f'its code is not finished ({m})'
+        for l in (pack / f'{m}.fixups.tsv').read_text(encoding='utf-8', errors='replace').splitlines():
+            c = l[1:].split() if l.startswith('#') else []
+            if not c or not (c[0] in known or c[0].startswith(('KEY_', 'UE_CVAR:'))): return newer
+        g = pack / f'{m}.gates.tsv'
+        if g.is_file():
+            with open(g, encoding='utf-8', errors='replace') as f:
+                for l in f:
+                    c = l.split()
+                    if len(c) >= 4 and not l.startswith('#') and c[1] not in kinds: return newer
+    # the shaders: one library whose ABI this engine's renderer reads (dmsh_abi_vk.h dmsh_vk_header: the game at 40, the ABI at 116)
+    abi = re.search(r'define DMSH_VK_ABI "(\w+)"', text('dm/gfx/nvn/dmsh_chain_vk.h')).group(1)
+    compat = text('dm/gfx/vk_android/vka_abi_compat.h'); reads = {abi}
+    if re.search(r'define VKA_ABI_COMPAT_FOR "(\w+)"', compat).group(1) == abi: reads |= set(re.search(r'define DMSH_VK_ABI_COMPAT "([^"]*)"', compat).group(1).split())
+    libs = list(pack.glob('shaders/v-*/dmsh_vk.lib')); fits = False
+    for lib in libs:
+        with open(lib, 'rb') as f: h = f.read(128)
+        if len(h) == 128 and h[40:56].rstrip(b'\0').decode('ascii', 'replace').upper() == tid.upper() and h[116:128].decode('ascii', 'replace') in reads: fits = True
+    if not fits and not (one('chain') == '' and not libs and 'shaders' not in rows): return 'its shaders are from another version of the official app' if libs else 'it has no shaders'
+    # the game file: the build's own update, by the code's build IDs
+    if not nup_path or not Path(nup_path).is_file(): return "the game's .nup it was made from is not here: put it in your games folder"
+    try:
+        n = nup.Nup(str(nup_path)); sel = selector_of(one('romfs'), one('version'))
+        if sel not in {p.selector for p in n.packages}: return f'your game file does not have the update it was made from (v{one("version")})'
+        for v in rows.get('build', []):
+            m, _, want = v.partition('=')
+            try: have = _nso_id(n, sel, m)
+            except FileNotFoundError: return f'your game file has no {m} code in the update it was made from'
+            if not have.startswith(want.lower()): return 'it was made from another version of the game than your game file'
+    except (nup.Error, OSError, ValueError) as e: return f'your game file could not be read: {e}'
+    return ''
+
+
+def _nso_id(n, sel, module):
+    with n.open(n.node(f'{sel}/exefs/{module}')) as f: h = f.read(0x60)
+    if h[:4] != b'NSO0' or len(h) < 0x60: raise ValueError(f'{module} is not a program')
+    return h[0x40:0x60].hex()
+
+
+def official_check(pack, nup_path, tid):
+    why = official_problem(pack, '' if nup_path == '-' else nup_path, tid)
+    print(f'state=no\nwhy={why}' if why else 'state=ok')
+
+
+def official_import(src, nup_path, tid, dest):
+    """A build exported by the official app (its Export pack: pack.tsv at the zip's root or in its one folder) into dest, checked first; what was there stays until it is in"""
+    import shutil
+    src, dest = Path(src), Path(dest); tmp, old = Path(str(dest) + '.partial'), Path(str(dest) + '.old')
+    for d in (tmp, old): shutil.rmtree(d, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    try:
+        if src.is_dir():
+            need = sum(f.stat().st_size for f in src.rglob('*') if f.is_file())
+            if any(f.is_symlink() for f in src.rglob('*')): fail('it holds a link')
+            if need > shutil.disk_usage(tmp).free - (200 << 20): fail(f'not enough free space: it is {need >> 20} MB')
+            shutil.copytree(src, tmp, dirs_exist_ok=True)
+        else: unpack(src, tmp)
+        root = tmp
+        if not (root / 'pack.tsv').is_file():
+            kids = list(tmp.iterdir())
+            if len(kids) == 1 and (kids[0] / 'pack.tsv').is_file(): root = kids[0]
+            else: fail('this is not a build exported by the official app (Export pack)')
+        why = official_problem(root, nup_path, tid)
+        if why: fail(f'This build cannot be used: {why}. Build the game here instead.')
+        if dest.exists(): dest.rename(old)
+        try: root.rename(dest)
+        except OSError:
+            if old.exists(): old.rename(dest)
+            raise
+        print('state=ok')
+    finally:
+        for d in (tmp, old): shutil.rmtree(d, ignore_errors=True)
 
 
 def fps_patch(pack_dir, tid, data):
@@ -1474,6 +1566,8 @@ def main():
     if len(a) == 4 and a[0] == 'fps-patch': return fps_patch(a[1], a[2], a[3])
     if len(a) in (4, 5) and a[0] == 'cheats-get': return cheats_get(*a[1:])
     if len(a) == 4 and a[0] == 'live-shaders': return live_shaders(a[1], a[2], a[3])
+    if len(a) == 4 and a[0] == 'official-check': return official_check(*a[1:])
+    if len(a) == 5 and a[0] == 'official-import': return official_import(*a[1:])
     if len(a) == 2 and a[0] == 'probe-nup': return probe_nup(a[1])
     if len(a) == 2 and a[0] == 'probe-dump': return probe_dump(a[1])
     if len(a) == 4 and a[0] == 's2-launch': return s2_launch(a[1], a[2], a[3])
