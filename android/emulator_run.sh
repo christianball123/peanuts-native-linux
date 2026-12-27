@@ -10,6 +10,8 @@ for i in $(seq 1 90); do adb shell "ls $A/.stamp" >/dev/null 2>&1 && break; slee
 sleep 15; shot 02-launcher; sleep 15; shot 03-launcher
 adb shell dumpsys activity activities | grep -E "mResumed|topResumed" | head -4
 
+H=$(adb shell "ls -d $D/files/home" | tr -d '\r')
+case "$(git -C "$(dirname "$0")" log -1 --format=%B)" in *'[only frontend]'*) ;; *)   # a commit's message can ask for the last part alone
 # The build tools, as the app's user with the app's own environment (Droid.environment)
 H=$(adb shell "ls -d $D/files/home" | tr -d '\r'); LIBS=$(adb shell "dirname \$(ls -d /data/app/*/$P*/lib/arm64/libSDL3.so)" | tr -d '\r')
 # (started by the launcher itself: with the app's rules, SELinux and seccomp, where Android has them on)
@@ -39,6 +41,8 @@ kb() { local n=$1 lib=$2 how=$3 r=$D/cache/r-$1; adb shell am force-stop $P; adb
   local l; l=$(adb shell "cat $D/files/home/$n.log $r 2>/dev/null" | tr -d '\r' | tr '\n' ' '); case "$how $l" in direct*'keyboard test: 1'*) echo "note $n: did not fail here";; direct*) echo "ok   $n: the old way ends the process (result: ${l: -80})";; *'keyboard test: 1 "Goku"'*42*) echo "ok   $n: typed, taken, and the game ended by itself";; *) echo "FAIL $n: $l";; esac; }
 { kb k-peanuts "" 1; [ -z "$S2" ] || kb k-switch2 "$S2" 1; adb logcat -c; kb k-direct "" direct; adb logcat -d | grep -E "F DEBUG|Abort message|art *:|F libc" | head -12; } > "$O/keyboard.txt" 2>&1; cat "$O/keyboard.txt"
 
+;; esac
+
 # A frontend: the folder gets a .nutshell file for a built game, and starting that file by the exported name starts the game, then goes back to where it was started (the home screen here)
 { T=0100000000010000; F=/sdcard/pnlfe; CF=$H/config/peanuts-native; adb shell am force-stop $P; adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow; adb shell settings delete global overlay_display_devices >/dev/null
   # a .nup without a game in it (dm/tools/nup_pack.py, of four small made-up files): enough for the launcher to start the game's process, which then ends
@@ -55,6 +59,10 @@ kb() { local n=$1 lib=$2 how=$3 r=$D/cache/r-$1; adb shell am force-stop $P; adb
   fe warm "dev.peanuts.launch.LaunchActivity -e game '$F/switch/$N'"
   adb shell am force-stop $P; fe cold "$P.Launch -a android.intent.action.VIEW -d 'file://$F/switch/$(printf %s "$N" | sed 's/ /%20/g; s/\[/%5B/g; s/\]/%5D/g')'"
   adb shell "cp '$F/switch/$N' $F/renamed.nutshell"; fe renamed "dev.peanuts.launch.LaunchActivity -e game $F/renamed.nutshell"
+  # many times over: the launcher has to be there again each time a game's process went down. What its threads do when it is not
+  for k in $(seq 1 ${AGAIN:-8}); do adb shell input keyevent HOME; sleep 1; adb logcat -c; adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e game '$F/switch/$N'" >/dev/null
+    for i in $(seq 1 30); do adb logcat -d | grep -q "START.*GameActivity" && break; sleep 1; done; sleep $((4 + k % 3)); m=$(top); for i in 1 2 3 4; do case "$m" in *$P*) adb shell input keyevent ENTER; sleep 2; m=$(top);; esac; done
+    case "$m" in *$P*) echo "FAIL frontend again $k: did not go back: $m"; shot "f-again-$k"; q=$(adb shell pidof $P | tr -d '\r'); adb shell "debuggerd -b $q" > "$O/stacks-$k.txt" 2>&1; grep -A24 '"SDLThread"' "$O/stacks-$k.txt" | head -40; adb logcat -d | grep -E "SDL|ActivityTaskManager: START|has died|peanuts" | cut -c1-200 | tail -60; adb shell am force-stop $P;; *) echo "ok   frontend again $k";; esac; done
   adb shell input keyevent HOME; sleep 1; adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e game $F/switch/other.nutshell" >/dev/null; sleep 3; case "$(top)" in *$P*) echo "FAIL frontend other file: $(top)";; *) echo "ok   frontend other file: not started";; esac
   adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e title_id 01007EF00011E000" >/dev/null; sleep 8; shot f-notbuilt
   adb logcat -d | grep -E "FATAL|AndroidRuntime" | head; } > "$O/frontend.txt" 2>&1; cat "$O/frontend.txt"; adb shell rm -rf /sdcard/pnlfe
