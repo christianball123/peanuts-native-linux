@@ -30,6 +30,15 @@ for n in library ready game gsettings settings covers cheats companions kits sto
 adb shell settings put global overlay_display_devices 1240x1080/320; sleep 4; adb shell am force-stop $P; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=library'" >/dev/null; sleep 10; shot b-top
 for d in $(adb shell dumpsys SurfaceFlinger --display-id | grep -oE 'Display [0-9]+' | cut -d' ' -f2); do adb exec-out screencap -d "$d" -p > "$O/b-display-$d.png"; done; adb shell dumpsys display | grep -E "mDisplayId=|Overlay" | head; adb shell dumpsys activity activities | grep -E "BottomActivity|Display #" | head
 
+# Buttons while the bottom screen is open: they are the top screen's, also after a tap below, and Android never calls the app "not responding". "keep" is the way it was
+bt() { local n=$1 m i; adb shell am force-stop $P; sleep 1; [ "$n" = keep ] && adb shell "touch $D/cache/test-keep-focus; chmod 644 $D/cache/test-keep-focus" || adb shell rm -f $D/cache/test-keep-focus
+  adb logcat -c; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=library'" >/dev/null; sleep 11
+  local id; id=$(adb shell dumpsys activity activities | tr -d '\r' | awk '/^Display #/{d=$2} /BottomActivity/{print d; exit}' | tr -dc 0-9); [ -n "$id" ] || { echo "FAIL buttons $n: no bottom screen"; return; }
+  for i in 1 2 3; do adb shell input keyevent BUTTON_X; sleep 1; adb shell input -d "$id" tap 600 500; sleep 1; adb shell input keyevent DPAD_RIGHT; sleep 5; done; sleep 3
+  m=$(adb logcat -d | grep -E "ANR in|Input dispatching timed out|not responding" | head -3 | cut -c1-260); echo "$n: display $id, $(adb shell dumpsys activity activities | tr -d '\r' | grep -m1 topResumed), $(adb shell dumpsys input | tr -d '\r' | grep -m1 FocusedDisplayId)"; shot "bt-$n"
+  case "$n $m" in "keep "?*) echo "ok   buttons keep: the old way is called not responding: $m";; "keep ") echo "note buttons keep: not called not responding here";; *?" ") echo "ok   buttons $n";; *) echo "FAIL buttons $n: $m";; esac; }
+{ bt keep; bt now; adb shell rm -f $D/cache/test-keep-focus; } > "$O/buttons.txt" 2>&1; cat "$O/buttons.txt"
+
 # A game's process: an empty pack, which each engine has to refuse with a line in its log and an exit code (their libraries load, SDL_main runs, the result comes back)
 game() { local n=$1 lib=$2 r=$D/cache/r-$1; adb shell am force-stop $P; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=library'" >/dev/null; sleep 6; adb shell "mkdir -p $D/files/pack-$n; cd $D/cache; printf 'env PNL_ENGINE_LIB=%s\0env PNL_TITLE=Test\0env APPDIR=$A\0log %s\0result %s\0pack %s\0' '$lib' '$D/files/home/$n.log' '$r' '$D/files/pack-$n' > spec-$n; chown -R $U:$U spec-$n $D/files/pack-$n; restorecon -R $D/cache $D/files/pack-$n"
   adb shell am start -n $P/.GameActivity --es spec "$D/cache/spec-$n" | tail -1; sleep 2; shot "g-$n-start"; sleep 12; shot "g-$n"; echo "engine $n: result $(adb shell cat "$r" 2>&1 | tr -d '\r'), over: $(adb shell ls "$r.over" 2>&1 | tr -d '\r')"; adb shell "tail -20 $D/files/home/$n.log"; }

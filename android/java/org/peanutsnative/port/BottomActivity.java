@@ -24,6 +24,18 @@ public final class BottomActivity extends SDLActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     @Override public void setOrientationBis(int w, int h, boolean resizable, String hint) { }
+    /**
+     * Opening this window makes its screen the one Android sends buttons to. The window takes none (a tap on it must not take the controller from the game), and a button
+     * with no window to go to is "Peanuts Native isn't responding" after 5 seconds, each time one is pressed. So the screen that opened it is made the front one again
+     */
+    @Override public void onTopResumedActivityChanged(boolean top) { super.onTopResumedActivityChanged(top); onTop = top; if (top && !new java.io.File(getCacheDir(), "test-keep-focus").exists()) giveBack(0); }
+    private boolean onTop;
+    private void giveBack(int tries) {
+        if (!onTop || isFinishing() || tries > 20) return; int task = getIntent().getIntExtra("task", -1);
+        try { for (android.app.ActivityManager.AppTask t : getSystemService(android.app.ActivityManager.class).getAppTasks()) { android.app.ActivityManager.RecentTaskInfo i = t.getTaskInfo(); if (i != null && i.taskId == task) t.moveToFront(); } }
+        catch (RuntimeException e) { Log.w(Droid.TAG, "the buttons back to the game", e); }
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> giveBack(tries + 1), 250);
+    }
     /** The game ended or hides the page */
     public static void over() { final android.app.Activity a = Droid.front; if (a != null) a.runOnUiThread(a::finishAndRemoveTask); }
 }

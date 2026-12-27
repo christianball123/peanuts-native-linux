@@ -137,7 +137,7 @@ public final class Droid {
         Activity a = front; if (a == null) return 1;
         Display d = second(a); if (d == null) return 3;
         try {
-            a.startActivity(new Intent(a, BottomActivity.class).putExtra("map", map).putExtra("env", env).putExtra("log", log)
+            a.startActivity(new Intent(a, BottomActivity.class).putExtra("map", map).putExtra("task", a.getTaskId()).putExtra("env", env).putExtra("log", log)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION),
                 ActivityOptions.makeBasic().setLaunchDisplayId(d.getDisplayId()).toBundle());
             return 0;
