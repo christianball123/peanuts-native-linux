@@ -11,9 +11,11 @@ sleep 15; shot 02-launcher; sleep 15; shot 03-launcher
 adb shell dumpsys activity activities | grep -E "mResumed|topResumed" | head -4
 
 H=$(adb shell "ls -d $D/files/home" | tr -d '\r')
-case "$(git -C "$(dirname "$0")" log -1 --format=%B)" in *'[only frontend]'*) ;; *)   # a commit's message can ask for the last part alone
+case "$(git -C "$(dirname "$0")" log -1 --format=%B)" in *'[only frontend]'*) PARTS=frontend;; esac   # a commit's message can ask for the last part alone
+part() { case " ${PARTS:-pages tools engines frontend} " in *" $1 "*) return 0;; *) return 1;; esac; }   # PARTS: which of the parts below (.github/workflows/android.yml runs each on its own machine)
 # The build tools, as the app's user with the app's own environment (Droid.environment)
 H=$(adb shell "ls -d $D/files/home" | tr -d '\r'); LIBS=$(adb shell "dirname \$(ls -d /data/app/*/$P*/lib/arm64/libSDL3.so)" | tr -d '\r')
+if part tools; then
 # (started by the launcher itself: with the app's rules, SELinux and seccomp, where Android has them on)
 { echo "Android $(adb shell getprop ro.build.version.release), SELinux $(adb shell getenforce)"
   adb push "$(dirname "$0")/tools/check.py" /data/local/tmp/check.py >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/check.py; adb shell rm -f $H/run.log
@@ -21,11 +23,15 @@ H=$(adb shell "ls -d $D/files/home" | tr -d '\r'); LIBS=$(adb shell "dirname \$(
   printf '%s' "$R" > "$T/run.sh"; adb push "$T/run.sh" /data/local/tmp/run.sh >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/run.sh
   adb shell am force-stop $P; sleep 1; adb shell "am start -n $P/.LauncherActivity --es run '. /data/local/tmp/run.sh'" >/dev/null
   for i in $(seq 1 150); do adb shell "grep -q 'run over' $H/run.log" && break; sleep 2; done; adb shell cat $H/run.log; } > "$O/tools.txt" 2>&1; cat "$O/tools.txt"
+fi
 
 # Pages of the launcher with sample games
+if part pages; then
 page() { local n=$1; shift; adb shell am force-stop $P; sleep 1; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=$n${1:+\\n$1}'" >/dev/null; sleep 7; shot "p-$n"; }
 for n in library ready game gsettings settings covers cheats companions kits storage players miis miiedit buttons browser build amiibo journal setup message drivers; do page $n; done
+fi
 
+if part tools; then
 # The bottom screen: a second display, as the Thor's
 adb shell settings put global overlay_display_devices 1240x1080/320; sleep 4; adb shell am force-stop $P; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=library'" >/dev/null; sleep 10; shot b-top
 for d in $(adb shell dumpsys SurfaceFlinger --display-id | grep -oE 'Display [0-9]+' | cut -d' ' -f2); do adb exec-out screencap -d "$d" -p > "$O/b-display-$d.png"; done; adb shell dumpsys display | grep -E "mDisplayId=|Overlay" | head; adb shell dumpsys activity activities | grep -E "BottomActivity|Display #" | head
@@ -38,7 +44,9 @@ bt() { local n=$1 m i; adb shell am force-stop $P; sleep 1; [ "$n" = keep ] && a
   m=$(adb logcat -d | grep -E "ANR in|Input dispatching timed out|not responding" | head -3 | cut -c1-260); echo "$n: display $id, $(adb shell dumpsys activity activities | tr -d '\r' | grep -m1 topResumed), $(adb shell dumpsys input | tr -d '\r' | grep -m1 FocusedDisplayId)"; shot "bt-$n"
   case "$n $m" in "keep "?*) echo "ok   buttons keep: the old way is called not responding: $m";; "keep ") echo "note buttons keep: not called not responding here";; *?" ") echo "ok   buttons $n";; *) echo "FAIL buttons $n: $m";; esac; }
 { bt keep; bt now; adb shell rm -f $D/cache/test-keep-focus; } > "$O/buttons.txt" 2>&1; cat "$O/buttons.txt"
+fi
 
+if part engines; then
 # A game's process: an empty pack, which each engine has to refuse with a line in its log and an exit code (their libraries load, SDL_main runs, the result comes back)
 game() { local n=$1 lib=$2 r=$D/cache/r-$1; adb shell am force-stop $P; adb shell "am start -n $P/.LauncherActivity --es env \$'PNL_DEMO=1\nPNL_DEMO_SCREEN=library'" >/dev/null; sleep 6; adb shell "mkdir -p $D/files/pack-$n; cd $D/cache; printf 'env PNL_ENGINE_LIB=%s\0env PNL_TITLE=Test\0env APPDIR=$A\0log %s\0result %s\0pack %s\0' '$lib' '$D/files/home/$n.log' '$r' '$D/files/pack-$n' > spec-$n; chown -R $U:$U spec-$n $D/files/pack-$n; restorecon -R $D/cache $D/files/pack-$n"
   adb shell am start -n $P/.GameActivity --es spec "$D/cache/spec-$n" | tail -1; sleep 2; shot "g-$n-start"; sleep 12; shot "g-$n"; echo "engine $n: result $(adb shell cat "$r" 2>&1 | tr -d '\r'), over: $(adb shell ls "$r.over" 2>&1 | tr -d '\r')"; adb shell "tail -20 $D/files/home/$n.log"; }
@@ -49,9 +57,9 @@ kb() { local n=$1 lib=$2 how=$3 r=$D/cache/r-$1; adb shell am force-stop $P; adb
   adb shell am start -n $P/.GameActivity --es spec "$D/cache/spec-$n" | tail -1; sleep 9; shot "$n"; [ "$how" = direct ] || { adb shell input text Goku; sleep 2; shot "$n-typed"; adb shell input keyevent ENTER; sleep 4; }
   local l; l=$(adb shell "cat $D/files/home/$n.log $r 2>/dev/null" | tr -d '\r' | tr '\n' ' '); case "$how $l" in direct*'keyboard test: 1'*) echo "note $n: did not fail here";; direct*) echo "ok   $n: the old way ends the process (result: ${l: -80})";; *'keyboard test: 1 "Goku"'*42*) echo "ok   $n: typed, taken, and the game ended by itself";; *) echo "FAIL $n: $l";; esac; }
 { kb k-peanuts "" 1; [ -z "$S2" ] || kb k-switch2 "$S2" 1; adb logcat -c; kb k-direct "" direct; adb logcat -d | grep -E "F DEBUG|Abort message|art *:|F libc" | head -12; } > "$O/keyboard.txt" 2>&1; cat "$O/keyboard.txt"
+fi
 
-;; esac
-
+if part frontend; then
 # A frontend: the folder gets a .nutshell file for a built game, and starting that file by the exported name starts the game, then goes back to where it was started (the home screen here)
 { T=0100000000010000; F=/sdcard/pnlfe; CF=$H/config/peanuts-native; adb shell am force-stop $P; adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow; adb shell settings delete global overlay_display_devices >/dev/null
   # a .nup without a game in it (dm/tools/nup_pack.py, of four small made-up files): enough for the launcher to start the game's process, which then ends
@@ -75,3 +83,4 @@ kb() { local n=$1 lib=$2 how=$3 r=$D/cache/r-$1; adb shell am force-stop $P; adb
   adb shell input keyevent HOME; sleep 1; adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e game $F/switch/other.nutshell" >/dev/null; sleep 3; case "$(top)" in *$P*) echo "FAIL frontend other file: $(top)";; *) echo "ok   frontend other file: not started";; esac
   adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e title_id 01007EF00011E000" >/dev/null; sleep 8; shot f-notbuilt
   adb logcat -d | grep -E "FATAL|AndroidRuntime" | head; } > "$O/frontend.txt" 2>&1; cat "$O/frontend.txt"; adb shell rm -rf /sdcard/pnlfe
+fi

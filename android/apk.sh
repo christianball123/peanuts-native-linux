@@ -12,7 +12,7 @@ CODE=$(echo "$VER" | awk -F. '{ printf "%d%d%03d%02d", $1, $2, $3, $4 }')
 echo "--- the app's tree"
 A=$W/AppDir; mkdir -p "$A/usr/bin"; cp "$W/native/pnl-wait" "$A/usr/bin/"; "$NB/llvm-strip" "$A/usr/bin/pnl-wait"; rm -f "$A/LINKS" "$A/EXEC"
 python3 - "$A" "$P/x/assets/app.zip" "$P/x/assets/app.stamp" "$VER" <<'PY'
-import lzma, os, re, sys, zipfile, hashlib
+import collections, concurrent.futures as cf, lzma, os, re, sys, zipfile, zlib, hashlib
 # What nothing here reads: the pictures of the engine's documentation, its tests, a compiler's leftovers
 UNUSED = re.compile(r'usr/share/peanuts-native/(cherry-)?engine/(peanuts-docs/images/|(.*/)?(tests|obj)/|dm/gfx/tools/dmsh_xlate_android/bin/)')
 a, out, stamp, ver = sys.argv[1:]; links, ex, files, total = [], [], [], 0; h = hashlib.sha256()
@@ -28,16 +28,26 @@ for r, ds, fs in os.walk(a):
         if os.access(p, os.X_OK) or n.startswith('usr/lib/cherry/nxhost_'): ex.append(n)   # a CI artifact loses the mode
     if r != a and not ds and not fs and not UNUSED.match(os.path.relpath(r, a) + '/'): files.append((os.path.relpath(r, a) + '/', None))
 T = (2026, 1, 1, 0, 0, 0)
-with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    def put(n, b):
-        i = zipfile.ZipInfo(n, T); i.compress_type = zipfile.ZIP_DEFLATED; i.external_attr = 0o644 << 16; z.writestr(i, b); h.update(n.encode() + b'\0' + hashlib.sha256(b).digest())
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    # Compressed on every core (zlib and lzma leave Python's lock), written in their order: the bytes zipfile's own writestr gives
+    pool, waiting = cf.ThreadPoolExecutor(os.cpu_count() or 2), collections.deque()
+    def pack(b):
+        c = zlib.compressobj(zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -15); return len(b), zlib.crc32(b), c.compress(b) + c.flush(), hashlib.sha256(b).digest()
+    def write_next():
+        n, job = waiting.popleft(); size, crc, data, sha = job.result(); h.update(n.encode() + b'\0' + sha)
+        i = zipfile.ZipInfo(n, T); i.compress_type = zipfile.ZIP_DEFLATED; i.external_attr = 0o644 << 16; i.file_size, i.CRC, i.compress_size = size, crc, len(data); i.header_offset = z.fp.tell()
+        z.fp.write(i.FileHeader(False)); z.fp.write(data); z.filelist.append(i); z.NameToInfo[n] = i; z.start_dir = z.fp.tell(); z._didModify = True
+    def put(n, get):   # get: the bytes, or what gives them (read when its turn comes; only the packed bytes wait)
+        waiting.append((n, pool.submit(lambda: pack(get() if callable(get) else get))))
     put('EXEC', '\n'.join(ex).encode()); put('LINKS', ''.join(f'{n}\t{t}\n' for n, t in links).encode())
     # The Switch 2 programs are nearly the same program 52 times: one after another in SOLID.xz they take 10 MB, one by one 200. SOLID: "<size>\t<name>" lines in their order
     solid = [(n, p) for n, p in files if p and n.startswith('usr/lib/cherry/')]
     put('SOLID', ''.join(f'{os.path.getsize(p)}\t{n}\n' for n, p in solid).encode())
-    put('SOLID.xz', lzma.compress(b''.join(open(p, 'rb').read() for n, p in solid), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9, 'dict_size': 32 << 20}]))
+    put('SOLID.xz', lambda: lzma.compress(b''.join(open(p, 'rb').read() for n, p in solid), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9, 'dict_size': 32 << 20}]))
     for n, p in files:
-        if (n, p) not in solid: put(n, open(p, 'rb').read() if p else b'')
+        if (n, p) not in solid: put(n, (lambda p=p: open(p, 'rb').read()) if p else b'')
+    while waiting: write_next()
+    pool.shutdown()
 open(stamp, 'w').write(f'{ver}-{h.hexdigest()[:12]} {total}\n')
 print(f'{len(files)} files, {len(links)} links, {len(ex)} programs, {total / 1e6:.0f} MB, packed {os.path.getsize(out) / 1e6:.0f} MB')
 PY

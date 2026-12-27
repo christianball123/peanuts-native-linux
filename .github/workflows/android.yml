@@ -37,13 +37,27 @@ jobs:
           bash android/s2.sh "$W/s2w" sdl "$PWD/sdlb/libSDL3.so" s2out ${{ matrix.part }}/4; ls -la s2out/bin
       - uses: actions/upload-artifact@v4
         with: { name: 's2-${{ matrix.part }}', path: s2out/bin, retention-days: 3 }
-  build:
-    needs: s2
+  build:   # beside the s2 job, whose parts it takes when it is ready to pack
+    if: ${{ !contains(github.event.head_commit.message, '[test r') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - { name: tools, run: bash android/ci_tools.sh }
+      - uses: actions/cache@v4   # what is compiled the same way every time: kept from the run before
+        with: { path: ccache, key: 'android-cc-${{ github.run_id }}', restore-keys: 'android-cc-' }
+      - uses: actions/cache@v4   # the phone's own programs (android/tools.sh leaves alone what its folder holds)
+        with:
+          path: |
+            work-android/tw
+            !work-android/tw/**/*.o
+          key: android-tw-${{ hashFiles('android/tools.sh', 'android/tools/**', 'android/patch_android.py', 'ci/upstream.txt', 'ci/build.sh', 'scripts/patch_upstream.py') }}
+      - uses: actions/cache@v4   # other projects' profiles, at the commits these files name
+        with:
+          path: |
+            work-android/3decker-s1
+            work-android/cherry-s1
+          key: android-s1-${{ hashFiles('ci/s1_3decker.txt', 'ci/s1_cherry.txt', 'scripts/build_appimage.sh') }}
       - uses: actions/cache@v4
         with:
           path: work-android/turnip
@@ -52,14 +66,26 @@ jobs:
         with:
           path: work-android/companions
           key: android-companions-${{ hashFiles('android/companions.sh', 'ci/edc/**', 'companions/**', 'scripts/build_companions.py') }}
-      - uses: actions/download-artifact@v4
-        with: { pattern: s2-*, merge-multiple: true, path: work-android/s2/bin }
       - name: build
+        env: { CMAKE_C_COMPILER_LAUNCHER: ccache, CMAKE_CXX_COMPILER_LAUNCHER: ccache }
         run: |
-          v="$(cat VERSION).0.${{ github.run_number }}"; s="tree tools native s2"
+          v="$(cat VERSION).0.${{ github.run_number }}"; s="tree tools native"
           [ -d work-android/companions ] || s="$s companions"
           [ -d work-android/turnip ] || s="$s turnip"
-          mkdir -p out; STEPS="$s appdir apk" bash android/build.sh "$v" "$PWD/out/PeanutsNative-android-unsigned.apk"
+          STEPS="$s" bash android/build.sh "$v" none; ccache -s | head -8
+      - name: the s2 parts
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          jobs() { gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" --jq '.jobs[]|select(.name|startswith("s2 ("))|.conclusion // "running"' || echo running; }
+          for i in $(seq 1 900); do j=$(jobs); case "$j" in *failure*|*cancelled*|*timed_out*|*skipped*) echo "an s2 part did not build: $j"; exit 1;; esac
+            [ "$(echo "$j" | grep -c '^success$')" = 4 ] && exit 0; sleep 10; done; echo "the s2 parts did not come"; exit 1
+      - uses: actions/download-artifact@v4
+        with: { pattern: s2-*, merge-multiple: true, path: work-android/s2/bin }
+      - name: package
+        env: { CMAKE_C_COMPILER_LAUNCHER: ccache, CMAKE_CXX_COMPILER_LAUNCHER: ccache }
+        run: |
+          v="$(cat VERSION).0.${{ github.run_number }}"; [ "$(ls work-android/s2/bin | grep -c '^nxhost_')" -ge 50 ]
+          mkdir -p out; STEPS="s2 appdir apk" bash android/build.sh "$v" "$PWD/out/PeanutsNative-android-unsigned.apk"
           mkdir -p list; python3 android/listing.py out/PeanutsNative-android-unsigned.apk > list/listing.tsv; python3 android/shots_log.py list
       - uses: actions/upload-artifact@v4
         with:
@@ -68,11 +94,11 @@ jobs:
           compression-level: 0
           retention-days: 14
   emulator:   # "[test run <id>]" in a commit's message: only this job, with the package that run built; "[test release <tag>]": with the released one, as it is
-    needs: build
+    needs: [s2, build]
     if: ${{ !cancelled() && (needs.build.result == 'success' || contains(github.event.head_commit.message, '[test r')) }}
     strategy:   # Android 13 on arm64 without its rules (a container), Android 14 translated with them (an emulator)
       fail-fast: false
-      matrix: { on: [ubuntu-24.04-arm, ubuntu-24.04] }
+      matrix: { on: [ubuntu-24.04-arm, ubuntu-24.04], part: [pages, tools, engines, frontend] }   # the parts of android/emulator_run.sh, each on a machine of its own
     runs-on: ${{ matrix.on }}
     timeout-minutes: 75
     steps:
@@ -89,6 +115,7 @@ jobs:
         with: { name: apk, path: out, run-id: '${{ steps.run.outputs.id }}', github-token: '${{ github.token }}' }
       - name: a run on Android 13
         timeout-minutes: 55
+        env: { PARTS: '${{ matrix.part }}' }
         run: |
           if [ "$(uname -m)" = aarch64 ]; then sudo apt-get update -q >/dev/null; sudo apt-get install -y -q adb apksigner default-jre-headless >/dev/null
           else
@@ -102,4 +129,4 @@ jobs:
         run: python3 -m pip install -q --break-system-packages pillow; python3 android/shots_log.py shots
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'shots-${{ matrix.on }}', path: shots, retention-days: 14 }
+        with: { name: 'shots-${{ matrix.on }}-${{ matrix.part }}', path: shots, retention-days: 14 }
