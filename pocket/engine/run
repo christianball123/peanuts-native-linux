@@ -60,26 +60,39 @@ fi
 
 # Steam and the desktop end the script: the game is to save and go
 child="" ended=""
+started=0
 end() {
+    # one just started in another's place is ended by something on ArmadaOS
+    # that nobody asked, the program passes it over by the same rule
+    if [ -n "$POCKET_ARMADA_FOLLOWS" ] && [ $((SECONDS - started)) -lt 10 ]; then
+        echo "ended by $1, just started, it goes on" >> "$data/log.txt"
+        return
+    fi
+    echo "ended by $1" >> "$data/log.txt"
     ended=1
     [ -z "$child" ] || kill -TERM "$child" 2>/dev/null
     # one that hangs is not to keep Steam waiting
     [ -z "$child" ] || ( for _ in {1..12}; do sleep 1; kill -0 "$child" 2>/dev/null || exit; done; kill -KILL "$child" 2>/dev/null ) 9>&- >/dev/null 2>&1 &
 }
-trap 'echo "ended by TERM" >> "$data/log.txt"; end' TERM
-trap 'echo "ended by HUP or INT" >> "$data/log.txt"; end' INT HUP
+trap 'end TERM' TERM
+trap 'end "HUP or INT"' INT HUP
 
+unset POCKET_ARMADA_FOLLOWS
 choose "$wanted"
 while true; do
     # the run before's kept, a crash's log is asked for after the next start
     [ ! -s "$data/log.txt" ] || mv -f "$data/log.txt" "$data/log.prev.txt"
-    "$dir/pocket-native" "$rom" > "$data/log.txt" 2>&1 9>&- &
+    : > "$data/log.txt"
+    started=$SECONDS
+    # added to, not to write over the lines of this script
+    "$dir/pocket-native" "$rom" >> "$data/log.txt" 2>&1 9>&- &
     child=$!
     wait "$child"; status=$?
     # a signal ends the wait, not the program
     while kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
     child=""
     [ -z "$ended" ] || break
+    export POCKET_ARMADA_FOLLOWS=1
     # the game picked in the app, or the child Download Play started
     if [ $status -eq 4 ] && [ -f "$game/next" ]; then
         next="$(cat "$game/next")"
@@ -95,6 +108,7 @@ while true; do
         "$dir/power" normal
         cd /
         exec 9>&-
+        unset POCKET_ARMADA_FOLLOWS
         trap - TERM INT HUP
         exec "$(cat "$root/config/appimage")"
     fi
