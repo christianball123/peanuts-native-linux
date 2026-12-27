@@ -46,6 +46,30 @@
         <activity android:name=".FrontendActivity" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity-alias android:name="org.peanutsnative.port.Launch" android:targetActivity=".FrontendActivity" android:exported="true" />
         <activity-alias android:name="dev.peanuts.launch.LaunchActivity" android:targetActivity=".FrontendActivity" android:exported="true" />
+        <!-- Frontends that start a fork by the names its original has: the official app's, and Eden's -->
+        <activity-alias android:name="dev.nxnative.android.peanuts.Launch" android:targetActivity=".FrontendActivity" android:exported="true" />
+        <activity-alias android:name="dev.nxnative.android.FrontendLaunch" android:targetActivity=".FrontendActivity" android:exported="true" />
+        <activity-alias android:name="org.yuzu.yuzu_emu.activities.EmulationActivity" android:targetActivity=".FrontendActivity" android:exported="true" />
+        <!-- Frontends that only name this app and the file (Avalon's "Use another app"): Android then looks for a filter. An alias of its own, so that it never narrows those above -->
+        <activity-alias android:name="org.peanutsnative.port.Open" android:targetActivity=".FrontendActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".GameActivity" android:exported="false" android:process=":game" android:launchMode="singleTask" android:taskAffinity="org.peanutsnative.port.game" android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale|colorMode" />
         <activity android:name=".BottomActivity" android:exported="false" android:process=":bottom" android:launchMode="singleInstance" android:taskAffinity="org.peanutsnative.port.bottom"

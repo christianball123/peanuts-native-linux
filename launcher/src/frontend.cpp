@@ -57,6 +57,30 @@ FrontendState frontend_sync(const std::string &dir, const std::vector<Game> &gam
     if (failed) r.problem = std::string("Could not add ") + (failed == 1 ? "1 game" : std::to_string(failed) + " games") + ". Check that the folder can be written to, or pick another one.";
     return r;
 }
+// A frontend may hand over the game's own file: as a path, or as what a storage URI holds of one ("primary:ROMs/switch/x.nsp"). The game with that file, the more folders of the
+// path agree the better; else the title ID in the name's brackets (an update's or a DLC's too); else the game of that name. Never a guess between two
+std::string frontend_game(const std::string &file, const std::vector<Game> &games) {
+    auto parts = [](std::string p) { std::replace(p.begin(), p.end(), ':', '/'); std::vector<std::string> v; for (auto &x : split(lower(p), '/')) if (!x.empty()) v.push_back(x); return v; };
+    const auto want = parts(file); if (want.empty()) return "";
+    size_t best = 0; std::string hit; bool two = false;
+    for (auto &g : games) {
+        std::vector<std::string> fs = {g.base, g.nup}; for (auto &u : g.updates) fs.push_back(u.path); fs.insert(fs.end(), g.dlcs.begin(), g.dlcs.end());
+        for (auto &f : fs) { if (f.empty()) continue; auto have = parts(f); size_t n = 0; while (n < have.size() && n < want.size() && have[have.size() - 1 - n] == want[want.size() - 1 - n]) n++;
+            if (n > best) { best = n; hit = g.tid; two = false; } else if (n && n == best && hit != g.tid) two = true; }
+    }
+    if (best && !two) return hit;
+    const std::string &n = want.back();
+    for (size_t b = n.rfind('['); b != std::string::npos; b = b ? n.rfind('[', b - 1) : std::string::npos)
+        if (n.size() > b + 17 && n[b + 17] == ']' && hex16(n.substr(b + 1, 16))) {
+            auto family = [](const std::string &id) { return strtoull(id.c_str(), nullptr, 16) & ~0x1fffull; };
+            for (auto &g : games) if (upper(g.tid) == upper(n.substr(b + 1, 16))) return g.tid;
+            for (auto &g : games) if (hex16(g.tid) && family(g.tid) == family(n.substr(b + 1, 16))) return g.tid;
+        }
+    auto plain = [](const std::string &s) { std::string o; int in = 0; for (unsigned char c : lower(s)) { if (c == '[' || c == '(') in++; else if (c == ']' || c == ')') in = in ? in - 1 : 0; else if (!in && (isalnum(c) || c >= 0x80)) o += (char)c; } return o; };
+    const std::string p = plain(n.substr(0, n.rfind('.'))); hit.clear(); if (p.empty()) return "";
+    for (auto &g : games) if (plain(g.name) == p) { if (!hit.empty() && hit != g.tid) return ""; hit = g.tid; }
+    return hit;
+}
 int frontend_clear(const std::string &dir) {
     std::map<std::string, std::vector<std::string>> have; int n = 0; if (!ours(dir, have)) return -1;
     for (auto &h : have) for (auto &f : h.second) if (!unlink((dir + "/" + f).c_str())) n++; return n;

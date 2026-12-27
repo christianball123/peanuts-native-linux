@@ -205,8 +205,8 @@ public final class Droid {
 
     // ---------- games a frontend starts (FrontendActivity) ----------
     private static String wanted;
-    static synchronized void play(String tid) { if (tid != null && tid.matches("[0-9A-F]{16}")) wanted = tid; }
-    /** The title ID to start, once; "" none */
+    static synchronized void play(String tid) { if (tid != null && (tid.matches("[0-9A-F]{16}") || tid.startsWith("file:"))) wanted = tid; }
+    /** The title ID to start (or "file:<path>" of a game's file), once; "" none */
     public static synchronized String takePlay() { String w = wanted; wanted = null; return w == null ? "" : w; }
     /** The launcher goes behind the app it was started from */
     public static void toBack(String unused) { Activity a = front; if (a != null) a.runOnUiThread(() -> a.moveTaskToBack(true)); }

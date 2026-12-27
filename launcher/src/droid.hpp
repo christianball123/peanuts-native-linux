@@ -23,7 +23,7 @@ void hold(const std::string &text);                 // a notification that keeps
 std::string install_apk(const std::string &path);   // "" or what went wrong
 std::string battery();                              // "<percent> <1 charging> <watts> <temperature>"
 void copy_text(const std::string &t);
-std::string take_play();                            // the title ID a frontend asked to start, once; "" none
+std::string take_play();                            // the title ID a frontend asked to start (or "file:<path>" of a game's file), once; "" none
 void to_back();                                     // the app that started the game (a frontend) comes to the front again
 void toast(const std::string &t);
 }

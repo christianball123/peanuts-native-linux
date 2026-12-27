@@ -1402,6 +1402,15 @@ static void frontend_play_poll() {
     if (std::string t = droid::take_play(); !t.empty()) { g_fe_ask = t; g_fe_run = false; }
     if (g_fe_run) { if (g_play_pid <= 0 && !g_lp_n && !g_message_open && cur() != Screen::Who) { g_fe_run = false; droid::to_back(); } return; }
     if (g_fe_ask.empty() || g_lp_n || cur() == Screen::Prepare || !engine_ok()) return;
+    if (g_fe_ask.rfind("file:", 0) == 0) {   // a game's own file: which game is it
+        std::string tid = frontend_game(g_fe_ask.substr(5), LIB.snapshot());
+        if (tid.empty()) {
+            if (LIB.scanning || (LIB.generation == 0 && cur() == Screen::Library)) return;
+            std::string n = g_fe_ask.substr(g_fe_ask.find_last_of("/:") + 1); g_fe_ask.clear();
+            message("Game not found", "The frontend asked for " + n + ", which is not in your games list. Check the games folder in Settings."); return;
+        }
+        g_fe_ask = tid;
+    }
     Game g; if (!find_game(g_fe_ask, g)) { g.tid = g_fe_ask; g.cat = CAT.find(g.tid); g.name = g.cat ? g.cat->name : g.tid; refresh_build(g); if (!g.built_version.empty()) g.version = (uint32_t)strtoul(g.built_version.c_str(), nullptr, 10); }
     if (!g.pack_dir.empty()) {
         g_fe_ask.clear(); if (moving(g.tid)) return;

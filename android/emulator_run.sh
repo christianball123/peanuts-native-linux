@@ -69,13 +69,19 @@ if part frontend; then
   adb shell am start -n $P/.SetupActivity --ez skip_access true >/dev/null; for i in $(seq 1 240); do adb shell "ls $F/switch" | grep -q "$T" && break; sleep 1; done; echo "the file came after about $i s";   # (after the one-time copy of the build tools, slow where arm64 code is translated) sleep 2; shot f-library
   N=$(adb shell "ls $F/switch" | tr -d '\r' | grep "$T"); echo "files: $(adb shell "ls $F/switch" | tr -d '\r' | tr '\n' '|')"; adb shell "cat '$F/switch/$N'"; [ -n "$N" ] && echo "ok   frontend file written" || echo "FAIL frontend file written"
   top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | tr -d '\r'; }
-  fe() { local what=$1; shift; adb shell input keyevent HOME; sleep 2; adb logcat -c; adb shell "am start -n $P/$*" | tail -1; local g=0 i   # (a question about little memory: Enter plays anyway)
+  fe() { local what=$1; shift; adb shell input keyevent HOME; sleep 2; adb logcat -c; local how="-n $P/$*"; case "$1" in -*) how="-p $P $*";; esac; adb shell "am start $how" | tail -1; local g=0 i   # (a question about little memory: Enter plays anyway)
     for i in $(seq 1 90); do adb logcat -d | grep -qE "(START|Displayed|wm_create_activity).*GameActivity" && { g=1; break; }; [ $i = 20 ] && { shot "f-$what-wait"; adb shell input keyevent ENTER; }; sleep 1; done
     sleep 12; shot "f-$what-after"; local m; m=$(top); for i in 1 2 3 4; do case "$m" in *$P*) adb shell input keyevent ENTER; sleep 3; m=$(top); shot "f-$what-ok$i";; esac; done
     case "$g $m" in "1 "*$P*) echo "FAIL frontend $what: did not go back: $m";; "1 "*) echo "ok   frontend $what: game started, then back to $m";; *) echo "FAIL frontend $what: the game did not start: $m";; esac; }
   fe warm "dev.peanuts.launch.LaunchActivity -e game '$F/switch/$N'"
   adb shell am force-stop $P; fe cold "$P.Launch -a android.intent.action.VIEW -d 'file://$F/switch/$(printf %s "$N" | sed 's/ /%20/g; s/\[/%5B/g; s/\]/%5D/g')'"
   adb shell "cp '$F/switch/$N' $F/renamed.nutshell"; fe renamed "dev.peanuts.launch.LaunchActivity -e game $F/renamed.nutshell"
+  # as Avalon's "Use another app" and others do: only this app and the file are named. The .nutshell file, the game's own file (its name has no title ID), and by the names of Eden's
+  EN=$(printf %s "$N" | sed 's/ /%20/g; s/\[/%5B/g; s/\]/%5D/g')
+  fe view "-a android.intent.action.VIEW -d 'file://$F/switch/$EN'"
+  fe view-type "-a android.intent.action.VIEW -t application/octet-stream -d 'file://$F/builds/$T/test.nup'"
+  fe view-content "-a android.intent.action.VIEW -d 'content://com.android.externalstorage.documents/document/primary%3Apnlfe%2Fbuilds%2F$T%2Ftest.nup'"
+  adb shell am force-stop $P; fe eden "org.yuzu.yuzu_emu.activities.EmulationActivity -a android.nfc.action.TECH_DISCOVERED -d 'file://$F/builds/$T/test.nup'"
   # many times over: the launcher has to be there again each time a game's process went down. What its threads do when it is not
   for k in $(seq 1 ${AGAIN:-12}); do adb shell input keyevent HOME; sleep 1; adb logcat -c; adb shell "am start -n $P/dev.peanuts.launch.LaunchActivity -e game '$F/switch/$N'" >/dev/null
     g=0; for i in $(seq 1 30); do adb logcat -d | grep -q "START.*GameActivity" && { g=1; break; }; sleep 1; done; [ $g = 1 ] || { echo "FAIL frontend again $k: the game did not start"; continue; }; sleep $((4 + k % 3)); m=$(top); for i in 1 2 3 4; do case "$m" in *$P*) adb shell input keyevent ENTER; sleep 2; m=$(top);; esac; done

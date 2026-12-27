@@ -391,11 +391,20 @@ static void test_files(const std::string &base) {   // gamefiles.cpp: DLC of a b
     g.name = "Pokémon Violet"; g.state = GameState::Ready; check(shelves().size() == 3 && shelf_add(" Rainy\tdays ") && !shelf_add("rainy days") && !shelf_add(" "), "a new shelf"); shelf_put("Rainy days", tid, true); game_hide(tid, true); shelves_reload(); check(shelves().size() == 4 && shelves()[3].games.count(tid) && game_hidden(tid), "kept");
     check(!library_shows(g, "", "") && library_shows(g, "hidden", "") && library_shows(g, "", "pokemon"), "hidden, but found"); game_hide(tid, false); check(library_shows(g, "shelf:Rainy days", "") && !library_shows(g, "shelf:Finished", "") && library_shows(g, "ready", "vio poke") && !library_shows(g, "", "mario") && library_shows(g, "dlc", "") && !library_shows(g, "favorites", ""), "what shows"); shelf_remove("Rainy days"); check(shelves().size() == 3, "gone"); C.kv.clear(); build_places_reload();
 }
+static void test_frontend_files() {   // a frontend's game file, as a path or as a storage URI holds it
+    Game x, y, z; x.tid = "010051C0134F8000"; x.name = "DRAGON BALL XENOVERSE 2 for Nintendo Switch"; x.base = "/storage/1234-ABCD/ROMs/switch/Dragon Ball Xenoverse 2.nsp"; x.nup = "/data/b/x.nup"; GameFile u; u.path = "/storage/1234-ABCD/up/xv2 v9.nsp"; x.updates = {u};
+    y.tid = "01003D100E9C6000"; y.name = "The Witcher 3: Wild Hunt"; y.base = "/storage/1234-ABCD/a/game.xci"; z.tid = "0100F43008C44000"; z.name = "Pokémon Legends: Z-A"; z.base = "/storage/1234-ABCD/b/game.xci"; const std::vector<Game> v = {x, y, z};
+    auto is = [&](const char *f, const std::string &t) { check(frontend_game(f, v) == t, f); };
+    is("/storage/1234-ABCD/ROMs/switch/Dragon Ball Xenoverse 2.nsp", x.tid); is("1234-ABCD:ROMs/switch/Dragon Ball Xenoverse 2.nsp", x.tid); is("dragon ball xenoverse 2.NSP", x.tid); is("/x/xv2 v9.nsp", x.tid); is("x.nup", x.tid);
+    is("1234-ABCD:a/game.xci", y.tid); is("/storage/1234-ABCD/b/game.xci", z.tid); is("game.xci", "");   // two of that name: not a guess
+    is("Other [010051c0134f8000][v0].nsp", x.tid); is("Other [010051C0134F8800][v131072].nsp", x.tid); is("Other [010051C0134F9003].nsp", x.tid); is("Other [0100000000099000].nsp", "");
+    is("The Witcher 3 - Wild Hunt (USA) [v0].nsz", y.tid); is("Pokémon Legends Z-A.xci", z.tid); is("Unknown.nsp", ""); is("", ""); is("[].nsp", ""); is("[", "");
+}
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_choice(tmp); test_official(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
+    try { test_frontend_files(); test_installed(tmp); test_choice(tmp); test_official(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

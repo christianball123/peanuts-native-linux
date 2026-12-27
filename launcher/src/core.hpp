@@ -449,5 +449,6 @@ void best_keep(const std::string &tid); int best_kept(const std::string &tid); v
 struct FrontendState { int games = 0; std::string problem; };
 std::string frontend_file_name(const std::string &name, const std::string &tid);
 FrontendState frontend_sync(const std::string &dir, const std::vector<Game> &games, bool whole);
+std::string frontend_game(const std::string &file, const std::vector<Game> &games);   // the title ID of the game a game's file belongs to (its path, or the end of it), "" none
 int frontend_clear(const std::string &dir);   // how many of this app's files it took out, -1: the folder could not be read
 }  // namespace pn
