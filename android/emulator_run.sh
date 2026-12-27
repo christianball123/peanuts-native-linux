@@ -50,7 +50,7 @@ kb() { local n=$1 lib=$2 how=$3 r=$D/cache/r-$1; adb shell am force-stop $P; adb
   top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | tr -d '\r'; }
   fe() { local what=$1; shift; adb shell input keyevent HOME; sleep 2; adb logcat -c; adb shell "am start -n $P/$*" | tail -1; local g=0 i   # (a question about little memory: Enter plays anyway)
     for i in $(seq 1 90); do adb logcat -d | grep -qE "(START|Displayed|wm_create_activity).*GameActivity" && { g=1; break; }; [ $i = 20 ] && { shot "f-$what-wait"; adb shell input keyevent ENTER; }; sleep 1; done
-    sleep 12; shot "f-$what-after"; local m; m=$(top); for i in 1 2 3 4; do case "$m" in *$P*) adb shell input keyevent ENTER; sleep 3; m=$(top);; esac; done
+    sleep 12; shot "f-$what-after"; local m; m=$(top); for i in 1 2 3 4; do case "$m" in *$P*) adb shell input keyevent ENTER; sleep 3; m=$(top); shot "f-$what-ok$i";; esac; done
     case "$g $m" in "1 "*$P*) echo "FAIL frontend $what: did not go back: $m";; "1 "*) echo "ok   frontend $what: game started, then back to $m";; *) echo "FAIL frontend $what: the game did not start: $m";; esac; }
   fe warm "dev.peanuts.launch.LaunchActivity -e game '$F/switch/$N'"
   adb shell am force-stop $P; fe cold "$P.Launch -a android.intent.action.VIEW -d 'file://$F/switch/$(printf %s "$N" | sed 's/ /%20/g; s/\[/%5B/g; s/\]/%5D/g')'"

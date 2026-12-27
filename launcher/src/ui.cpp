@@ -3220,6 +3220,7 @@ int main(int argc, char **argv) {
         if (io.MouseDelta.x || io.MouseDelta.y || io.MouseDown[0]) g_mouse = ImGui::GetFrameCount() > 5;   // a pointer left lying on a card does not light it beside the one the controller is on
         for (ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown,
                            ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow}) if (ImGui::IsKeyDown(k)) g_mouse = false;
+        if (!g_mouse) ImGui::SetNavCursorVisible(true);   // the first press of A counts too: ImGui takes none before the first step in a direction (a game started by a frontend, and its message)
         { static bool first = true; Uint64 t0 = SDL_GetTicks(); g_tone_soft = cur() == Screen::Game; sky_draw(); if (first && getenv("PNL_DEMO")) fprintf(stderr, "sky: %d ms\n", (int)(SDL_GetTicks() - t0)); first = false; }
         ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings);
