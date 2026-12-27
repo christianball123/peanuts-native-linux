@@ -913,7 +913,7 @@ static void start_play_now(const Game &g) {
 static Game g_lp_game; static int g_lp_n = 0;   // the launch screen: the game it is for, and the frame it is at (0: none)
 static void play_begin(const Game &g);
 static void start_play_go(const Game &g) {
-    if (C.get("launch_screen", "1") != "1") { unsetenv("PNL_LAUNCH_PIC"); play_begin(g); if (g_play_pid > 0) SDL_HideWindow(W); return; }
+    if (C.get("launch_screen", "1") != "1") { unsetenv("PNL_LAUNCH_PIC"); play_begin(g); if (g_play_pid > 0 && !kAndroid) SDL_HideWindow(W); return; }
     g_lp_game = g; g_lp_n = 1;   // drawn for a few frames, then the game starts (the main loop)
 }
 static void play_begin(const Game &g) {
@@ -3310,7 +3310,7 @@ int main(int argc, char **argv) {
             quit = true;
         }
         SDL_RenderPresent(R);
-        if (g_lp_n) { if (g_lp_n == 3) { play_begin(g_lp_game); if (g_play_pid <= 0) g_lp_n = -1; } if (++g_lp_n > 4) { g_lp_n = 0; SDL_HideWindow(W); } }   // shown before the game starts, and once more under it
+        if (g_lp_n) { if (g_lp_n == 3) { play_begin(g_lp_game); if (g_play_pid <= 0 || kAndroid) g_lp_n = -1; } if (++g_lp_n > 4) { g_lp_n = 0; SDL_HideWindow(W); } }   // shown before the game starts, and once more under it (Android puts the game's screen over this one by itself: nothing more is drawn or hidden here then)
         for (auto *t : g_tex_gone) SDL_DestroyTexture(t);
         g_tex_gone.clear();
         if (g_launch_go || g_launch_end) quit = true;

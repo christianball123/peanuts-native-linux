@@ -104,10 +104,19 @@ public final class Droid {
     private static volatile String playing;   // the running game's result file (pnl_droid.cpp)
     public static void gameOver() { playing = null; }
     /** The launcher came to the front (its icon was tapped) while a game still runs: the game again */
-    static void gameFront(Activity a) {
-        String r = playing; if (r == null || new File(r).exists() || new File(r + ".over").exists()) return;
-        try { String pid = new String(java.nio.file.Files.readAllBytes(new File(r + ".pid").toPath())).trim(); if (!new File("/proc/" + pid).exists()) return; } catch (IOException e) { return; }
-        try { a.startActivity(new Intent(a, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)); } catch (RuntimeException e) { Log.w(TAG, "game to the front", e); }
+    static void gameFront(Activity a) {   // looked at twice: a game that crashed is still there for a moment when this screen comes back, and its own must not be opened again over it
+        if (!gameRuns()) return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (front != a || a.isFinishing() || !a.hasWindowFocus() || !gameRuns()) return;
+            try { a.startActivity(new Intent(a, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)); } catch (RuntimeException e) { Log.w(TAG, "game to the front", e); }
+        }, 700);
+    }
+    private static boolean gameRuns() {
+        String r = playing; if (r == null || new File(r).exists() || new File(r + ".over").exists()) return false;
+        try {
+            String pid = new String(java.nio.file.Files.readAllBytes(new File(r + ".pid").toPath())).trim(), st = new String(java.nio.file.Files.readAllBytes(new File("/proc/" + pid + "/stat").toPath()));
+            int k = st.lastIndexOf(')'); char c = k > 0 && k + 2 < st.length() ? st.charAt(k + 2) : 'X'; return c != 'Z' && c != 'X';
+        } catch (IOException | RuntimeException e) { return false; }
     }
 
     static Display second(Activity a) {
