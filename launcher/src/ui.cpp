@@ -988,8 +988,12 @@ static void screen_game() {
     if (!g.is_nup) { for (auto &u : g.updates) files += ", " + version_label(g, u.version); if (!g.dlcs.empty()) files += ", " + std::to_string(g.dlcs.size()) + " DLC"; }
     info_row("Title ID", g.tid);
     info_row("Your files", files);
+    if (g.is_nup && !g.is_dump) { uint32_t top = 0; for (auto &u : g.updates) top = std::max(top, u.version);
+        if (top > g.version) info_row("Update not used", "Your " + version_label(g, top) + " is newer than the one in the .nup. Put the base game's .nsp or .xci in your games folder too, then rescan.", C_WARN); }
     if (g.new_dlc) info_row("New DLC", std::to_string(g.new_dlc) + (g.new_dlc == 1 ? " DLC of yours is" : " DLC of yours are") + " not in the build yet. Build again puts " + (g.new_dlc == 1 ? "it" : "them") + " in.", C_GOLD);
-    if (!g.broken.empty()) info_row("Damaged", std::to_string(g.broken.size()) + (g.broken.size() == 1 ? " file" : " files") + " could not be read: see DLC below", C_ERR);
+    if (!g.broken.empty()) { std::string up; for (auto &b : g.broken) if (std::string t = title_in_name(b); t.size() == 16 && t.substr(13) == "800") up = basename_of(b);
+        if (!up.empty()) info_row("Update not read", up + " could not be read. Most often prod.keys is older than the update: choose newer keys in Settings, then rescan.", C_ERR);
+        if (up.empty() || g.broken.size() > 1) info_row("Damaged", std::to_string(g.broken.size()) + (g.broken.size() == 1 ? " file" : " files") + " could not be read: see DLC below", C_ERR); }
     if (GameUpdate u = game_update(g); u.any) {
         ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Newer update", "       " + u.text(), upd_colour(u)); upd_icon(ImGui::GetWindowDrawList(), ImVec2(p.x + px(270), p.y + px(13)), px(11), upd_colour(u)); }
     if (players().size() > 1) { Player who = player_now(); ImVec2 p = ImGui::GetCursorScreenPos(); info_row("Player", "       " + who.label());

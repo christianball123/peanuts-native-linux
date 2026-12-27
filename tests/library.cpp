@@ -48,6 +48,28 @@ static void test_installed(const std::string &base) {
     check(scan().empty(), "missing package listed");
 }
 
+// Which files a game is built from: a .nup and the player's own .nsp files side by side, and an update added after a build
+static void test_choice(const std::string &base) {
+    const std::string tid = "0100000000004000", d = base + "/choice"; mkdirs(d); CAT.by_tid[tid] = {tid, "Test", {{"1.0", 0}, {"1.1", 65536}, {"1.2", 131072}}, false};
+    const std::string was = C.get("games_dir"), py = P.python, bin = P.bin; C.kv["games_dir"] = d; P.python = base + "/py2"; P.bin = base + "/bin2"; mkdirs(P.bin);
+    auto exe = [](const std::string &p, const std::string &t) { write_file(p, "#!/bin/sh\n" + t); chmod(p.c_str(), 0755); };
+    exe(P.python, "case $2 in probe-nup) v=0; case $3 in *new*) v=131072;; *mid*) v=65536;; esac; printf 'title " + tid + "\\napp " + tid + "\\nversion %s\\nname T\\n' $v;; esac\n");
+    exe(P.bin + "/nximport_cli", "shift 3; for f; do case $f in *bad*) continue;; *u1*) k='update   version 65536';; *u2*) k='update   version 131072';; *) k='base   version 0';; esac; printf '%s  (1 title, 0.1s)\\n  title " + tid + "  app " + tid + "  kind %s  name \"T\"  publisher \"P\"\\n' \"$f\" \"$k\"; done\n");
+    auto scan = [&] { LIB.rescan(); for (int i = 0; i < 500 && LIB.scanning; ++i) usleep(10000); auto v = LIB.snapshot(); check(v.size() == 1, "one game"); return v[0]; };
+    auto put = [&](const char *n) { write_file(d + "/" + n, n); }; Game g;
+    put("a.nsp"); put("u1.nsp"); g = scan(); check(!g.is_nup && g.version == 65536, "base and update");
+    put("old.nup"); g = scan(); check(!g.is_nup && g.version == 65536 && g.base == d + "/a.nsp", "an older .nup does not hide the update");
+    put("mid.nup"); g = scan(); check(g.is_nup && g.base == d + "/mid.nup" && g.version == 65536, "a .nup with the same update, the newest of two");
+    put("u2.nsp"); g = scan(); check(!g.is_nup && g.version == 131072, "a newer update beside it"); put("new.nup"); g = scan(); check(g.is_nup && g.version == 131072, "the .nup is as new"); fs::remove(d + "/new.nup");
+    fs::remove(d + "/a.nsp"); g = scan(); check(g.is_nup && g.version == 65536 && g.updates.size() == 2 && g.updates[0].version == 131072, "no base game: the .nup, and the page says so");
+    put("a.nsp"); fs::remove(d + "/mid.nup"); fs::remove(d + "/old.nup"); fs::remove(d + "/u2.nsp");
+    const std::string own = builds_root() + "/" + tid, pack = own + "/" + tid + "-work/android-pack"; mkdirs(pack); write_file(own + "/T.nup", "f"); write_file(own + "/.pnl-built", "current 0\n"); write_file(pack + "/pack.tsv", "version\t0\nromfs\tT.nup:base/romfs\n");
+    g = scan(); check(g.built_version == "0" && g.version == 65536 && g.state == GameState::NeedsRebuild, "built without the update: the next build takes it");
+    put(("bad [" + tid.substr(0, 13) + "800].nsp").c_str()); g = scan(); check(g.broken.size() == 1, "an update that does not read is named");
+    write_file(own + "/.pnl-built", "current 65536\n"); write_file(pack + "/pack.tsv", "version\t65536\nromfs\tT.nup:base/romfs\n"); CAT.by_tid[tid].builds = {{"1.0", 0}}; g = scan(); check(g.version == 65536, "no way back to an older one");
+    fs::remove_all(own); fs::remove_all(d); C.kv["games_dir"] = was; P.python = py; P.bin = bin; CAT.by_tid.erase(tid);
+}
+
 // A build of the official app: found, played where it is, ours first, and one that does not fit is only named
 static void test_official(const std::string &base) {
     const std::string tid = "0100000000000003", o = base + "/their builds", t = o + "/" + tid, own = base + "/builds/" + tid;
@@ -362,7 +384,7 @@ int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_official(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
+    try { test_installed(tmp); test_choice(tmp); test_official(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

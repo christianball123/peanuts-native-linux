@@ -769,7 +769,7 @@ void Library::rescan() {
         std::string cs; for (auto &f : files) for (auto &pl : found[f.first]) cs += cache_key(f.first) + "\t" + pl.title + "\t" + pl.app + "\t" + pl.kind + "\t" + std::to_string(pl.version) + "\t" + pl.name + "\n";
         write_file(P.cache + "/probe.tsv", cs);
         // group by application
-        std::map<std::string, Game> by;
+        std::map<std::string, Game> by; std::map<std::string, std::pair<std::string, uint32_t>> nups;   // nups: each game's .nup with the newest update in it
         for (auto &f : files) for (auto &pl : found[f.first]) {
             std::string app = pl.app; for (auto &c : app) c = (char)toupper((unsigned char)c);
             if (app.size() != 16) continue;
@@ -779,9 +779,16 @@ void Library::rescan() {
             if (pl.kind == "base") { g.base = f.first; if (!pl.name.empty()) g.name = pl.name; }
             else if (pl.kind == "update") { GameFile u; u.path = f.first; u.version = pl.version; u.kind = "update"; u.size = f.second; g.updates.push_back(u); if (g.name.empty() && !pl.name.empty()) g.name = pl.name; }
             else if (pl.kind == "dlc") { if (std::find(g.dlcs.begin(), g.dlcs.end(), f.first) == g.dlcs.end()) g.dlcs.push_back(f.first); GameFile d; d.path = f.first; d.title = pl.title; for (auto &c : d.title) c = (char)toupper((unsigned char)c); d.version = pl.version; d.kind = "dlc"; d.size = f.second; g.dlc_files.push_back(d); }
-            else if (pl.kind == "nup") { if (g.base.empty() || !g.is_nup) { g.base = f.first; g.is_nup = true; g.version = pl.version; } if (g.name.empty()) g.name = pl.name; }
+            else if (pl.kind == "nup") { auto &n = nups[app]; if (n.first.empty() || pl.version > n.second) n = {f.first, pl.version}; if (g.name.empty()) g.name = pl.name; }
             else if (pl.kind == "dump") { g.base = f.first.substr(0, f.first.size() - 1); g.is_nup = true; g.is_dump = true; g.version = pl.version; if (g.name.empty()) g.name = pl.name; }
         }
+        // A .nup holds the base game, one update and DLC (the official app leaves one in the games folder). The player's own files win when they have a newer update or DLC
+        // it lacks, and the base game to build with; else the .nup is the game
+        for (auto &n : nups) { Game &g = by[n.first]; if (g.is_dump) continue; bool own = false;
+            if (!g.base.empty()) { for (auto &u : g.updates) own |= u.version > n.second.second;
+                uint32_t top = 0; for (auto &u : g.updates) top = std::max(top, u.version);
+                std::set<std::string> in; if (!own && top == n.second.second && !g.dlc_files.empty() && nup_addons(n.second.first, in)) for (auto &d : g.dlc_files) own |= !in.count(d.title); }
+            if (!own) { g.base = n.second.first; g.is_nup = true; g.version = n.second.second; } }
         // files that could not be read, beside the game their names say they belong to
         for (auto &f : files) if (found[f.first].empty()) { auto it = by.find(app_of_title(title_in_name(f.first))); if (it != by.end()) it->second.broken.push_back(f.first); }
         // Installed packages survive removal of the original dump. Only read the
@@ -834,11 +841,11 @@ void Library::rescan() {
             } else if (g.cat) for (auto &b : g.cat->builds) if (b.second == g.version) g.version_supported = true;
             if (g.base.empty() && !g.updates.empty() && !g.is_nup) g.base = "";   // an update alone: the builder needs the base too
             refresh_build(g);
-            // Automatic keeps the update a game was last built from (when its file is still here), so Build again does not drop back to another version
+            // Automatic keeps the update a game was last built from (when its file is still here), so Build again does not drop back to an older version
             if (!g.is_nup && C.game(g.tid, "version_pick", "").empty() && !g.built_version.empty()) {
                 uint32_t bv = (uint32_t)strtoul(g.built_version.c_str(), nullptr, 10);
                 bool here = bv == 0 ? !g.base.empty() : std::any_of(g.updates.begin(), g.updates.end(), [&](const GameFile &u) { return u.version == bv; });
-                if (here && bv != g.version) {
+                if (here && bv > g.version) {   // (a newer update the player added since is taken)
                     g.version = bv; g.version_supported = false;
                     if (g.cat) for (auto &b : g.cat->builds) if (b.second == bv) g.version_supported = true;
                     refresh_build(g);
