@@ -98,7 +98,7 @@ jobs:
     if: ${{ !cancelled() && (needs.build.result == 'success' || contains(github.event.head_commit.message, '[test r')) }}
     strategy:   # Android 13 on arm64 without its rules (a container), Android 14 translated with them (an emulator)
       fail-fast: false
-      matrix: { on: [ubuntu-24.04], part: [tools], pkg: ['52211051715', '52216717831'], n: [1, 2, 3] }   # the parts of android/emulator_run.sh, each on a machine of its own
+      matrix: { on: [ubuntu-24.04, ubuntu-24.04-arm], part: [tools], pkg: ['52211051715', '52216717831'], n: [1, 2] }   # the parts of android/emulator_run.sh, each on a machine of its own
     runs-on: ${{ matrix.on }}
     timeout-minutes: 75
     steps:
@@ -113,6 +113,13 @@ jobs:
       - if: steps.run.outputs.tag == ''
         uses: actions/download-artifact@v4
         with: { name: apk, path: out, run-id: '${{ matrix.pkg }}', github-token: '${{ github.token }}' }
+      - if: matrix.n == 1 && matrix.pkg == '52216717831' && matrix.on == 'ubuntu-24.04'
+        uses: actions/download-artifact@v4
+        with: { name: apk, path: old, run-id: '52211051715', github-token: '${{ github.token }}' }
+      - if: matrix.n == 1 && matrix.pkg == '52216717831' && matrix.on == 'ubuntu-24.04'
+        run: |
+          for d in old out; do unzip -p $d/*.apk assets/app.zip > $d.zip; for z in $d/*.apk $d.zip; do unzip -v "$z" | awk '{print $NF, $7, $1}'; done | sort > $d.txt; done
+          diff old.txt out.txt | grep '^[<>]' | sort -k2 | sed 's/^/DIFF /'; echo "DIFF compared $(wc -l < out.txt)"; rm -r old old.zip out.zip
       - name: a run on Android 13
         timeout-minutes: 55
         env: { PARTS: '${{ matrix.part }}' }
