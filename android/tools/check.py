@@ -1,7 +1,7 @@
 """android/emulator_run.sh: what the build engine needs of Python on the phone, tried with small things"""
 import ctypes, glob, os   # where arm64 code runs translated LD_LIBRARY_PATH does not reach it: the libraries by their paths first
 for _l in sorted(glob.glob(os.environ['APPDIR'] + '/usr/lib/lib*_python.so'), key=lambda x: 'crypto' not in x): ctypes.CDLL(_l, ctypes.RTLD_GLOBAL)
-import concurrent.futures as cf, ctypes, multiprocessing as mp, os, ssl, sqlite3, subprocess, sys, traceback, urllib.request
+import collections, concurrent.futures as cf, ctypes, multiprocessing as mp, os, ssl, sqlite3, subprocess, sys, traceback, urllib.request
 def sq(x): return x * x
 def try_(name, f):
     try: print('ok  ', name, f(), flush=True)
@@ -47,7 +47,16 @@ def live():   # what the launcher runs while a game is played (core.cpp live_sha
         ctl = bytearray(0x880); ctl[:4] = bytes.fromhex('34127698'); struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code)); k = hashlib.sha256(bytes(ctl) + code).hexdigest()[:16]
         open(f'{d}/dump/{k}.ctl', 'wb').write(ctl); open(f'{d}/dump/{k}.code', 'wb').write(code)
     env = {**os.environ, 'DM_GAME': e + '/dm/games/010013C00E930000', 'J': '2', 'DM_SPLIT_WORKER': sys.executable}; t = time.time()
-    q = subprocess.run(['nice', '-n', '19', sys.executable, e + '/pnl_tool.py', 'live-shaders', d + '/dump', '-', d + '/live'], capture_output=True, text=True, env=env); o = q.stdout + q.stderr
+    with open(d + '/log', 'w') as f: q = subprocess.Popen(['nice', '-n', '19', sys.executable, e + '/pnl_tool.py', 'live-shaders', d + '/dump', '-', d + '/live'], stdout=f, stderr=f, env=env, start_new_session=True)
+    try: q.wait(300)
+    except subprocess.TimeoutExpired:   # which program stands, and in what
+        for p in sorted(filter(str.isdigit, os.listdir('/proc')), key=int):
+            try:
+                c = open(f'/proc/{p}/cmdline', 'rb').read().replace(b'\0', b' ').decode(errors='replace')[-200:]; w = collections.Counter((open(f'/proc/{p}/task/{t}/stat').read().rsplit(')', 1)[1].split()[0], open(f'/proc/{p}/task/{t}/wchan').read()) for t in os.listdir(f'/proc/{p}/task'))
+                if c: print('  stands:', p, open(f'/proc/{p}/stat').read().rsplit(')', 1)[1].split()[1], dict(w), c)
+            except OSError: pass
+        os.killpg(q.pid, 9); q.wait(); raise AssertionError('hung: ' + open(d + '/log').read()[-1200:]) from None
+    o = open(d + '/log').read()
     assert q.returncode == 0 and 'modules 2, every one valid' in o and [f for f in os.listdir(d + '/live') if f.endswith('.lib')], o[-1500:]; return round(time.time() - t, 1), 's for 2'
 def hosts():   # unpacked from one stream (android/apk.sh, SetupActivity): each an ELF, marked as a program
     import hashlib; d = os.environ['APPDIR'] + '/usr/lib/cherry/'; r = []
