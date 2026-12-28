@@ -22,7 +22,8 @@ if part tools; then
   R="export PATH=\$APPDIR/usr/python/bin:\$APPDIR/usr/lib/dotnet:\$PATH; id -Z; cd \$TMPDIR; \$APPDIR/usr/python/bin/python3 /data/local/tmp/check.py; B=\$APPDIR/usr/bin; for c in '\$B/spirv-val --version' '\$B/7zz i' '\$B/curl -sS -o /dev/null -w %{http_code} https://api.github.com/zen' '\$B/nximport_cli' 'sh \$APPDIR/usr/lib/jre/bin/java -cp \$APPDIR/usr/share/peanuts-native/modport.jar dev.peanuts.mods.PnlModPort'; do echo; echo --- \$c; eval \$c 2>&1 | tail -12; done"
   printf '%s' "$R" > "$T/run.sh"; adb push "$T/run.sh" /data/local/tmp/run.sh >/dev/null 2>&1; adb shell chmod 644 /data/local/tmp/run.sh
   adb shell am force-stop $P; sleep 1; adb shell "am start -n $P/.LauncherActivity --es run '. /data/local/tmp/run.sh'" >/dev/null
-  for i in $(seq 1 150); do adb shell "grep -q 'run over' $H/run.log" && break; sleep 2; done; adb shell cat $H/run.log; } > "$O/tools.txt" 2>&1; cat "$O/tools.txt"
+  for i in $(seq 1 600); do adb shell "grep -q 'run over' $H/run.log" && break; sleep 2; done; adb shell cat $H/run.log; } > "$O/tools.txt" 2>&1; cat "$O/tools.txt"
+  grep -q 'run over' "$O/tools.txt" || { echo "FAIL the build tools' checks did not come to their end in 20 minutes"; exit 1; }   # (a slow machine once left 7 of them out, and the job was green)
 fi
 
 # Pages of the launcher with sample games
