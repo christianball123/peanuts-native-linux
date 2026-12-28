@@ -40,7 +40,7 @@ print('rc', rc, 'extensions', n.value, 'mapped', any(d in l for l in open('/proc
     for d in sorted(glob.glob(os.environ['APPDIR'] + '/usr/share/peanuts-native/turnip/*') + glob.glob(os.environ['XDG_DATA_HOME'] + '/peanuts-native/drivers/*')):
         q = subprocess.run([sys.executable, '-c', code, d], capture_output=True, text=True); r[os.path.basename(d)] = (q.returncode, (q.stdout + q.stderr[-300:]).strip())
     return r
-def live(limit=300):   # what the launcher runs while a game is played (core.cpp live_shaders_start), on two shaders written here as the host saves them (<key>.ctl, <key>.code): both must come out
+def live():   # what the launcher runs while a game is played (core.cpp live_shaders_start), on two shaders written here as the host saves them (<key>.ctl, <key>.code): both must come out
     import hashlib, struct, shutil, time; d = os.environ['TMPDIR'] + '/live'; shutil.rmtree(d, ignore_errors=True); os.makedirs(d + '/dump'); e = os.environ['APPDIR'] + '/usr/share/peanuts-native/engine'
     for sph in (0x0461, 0x1462):   # a vertex and a pixel shader that end at once: header, then a scheduling word, EXIT, a branch to itself and NOPs
         code = bytes.fromhex('78563412') + bytes(0x2c) + struct.pack('<I', sph) + bytes(0x4c) + struct.pack('<8Q', 0x001F8000FC0007E0, 0xE30000000007000F, 0xE2400FFFFF87000F, 0x50B0000000070F00, 0x001F8000FC0007E0, *[0x50B0000000070F00] * 3)
@@ -48,7 +48,7 @@ def live(limit=300):   # what the launcher runs while a game is played (core.cpp
         open(f'{d}/dump/{k}.ctl', 'wb').write(ctl); open(f'{d}/dump/{k}.code', 'wb').write(code)
     env = {**os.environ, 'DM_GAME': e + '/dm/games/010013C00E930000', 'J': '2', 'DM_SPLIT_WORKER': sys.executable}; t = time.time()
     with open(d + '/log', 'w') as f: q = subprocess.Popen(['nice', '-n', '19', sys.executable, e + '/pnl_tool.py', 'live-shaders', d + '/dump', '-', d + '/live'], stdout=f, stderr=f, env=env, start_new_session=True)
-    try: q.wait(limit)
+    try: q.wait(300)
     except subprocess.TimeoutExpired:   # which program stands, and in what
         for p in sorted(filter(str.isdigit, os.listdir('/proc')), key=int):
             try:
@@ -77,12 +77,6 @@ def tool(*a):
     q = subprocess.run([sys.executable, d + '/pnl_tool.py', *a], capture_output=True, text=True, timeout=120); return a[0], 'rc', q.returncode, (q.stdout + q.stderr)[-300:]
 if __name__ == '__main__':
     print(sys.version, sys.platform, os.cpu_count(), os.uname().machine)
-    r = []   # for one run only
-    for i in range(30):
-        try: r.append(live(90)[0])
-        except AssertionError as e: r.append('HUNG' if str(e).startswith('hung') else 'BAD ' + str(e)[-300:])
-        print('LOOP', i, r[-1], flush=True)
-    print('LOOPS', sum(x == 'HUNG' for x in r), 'hung,', sum(str(x).startswith('BAD') for x in r), 'bad, of', len(r), flush=True); sys.exit()
     for k in ('fork', 'spawn'): try_('Pool ' + k, lambda: pool(k))
     try_('ProcessPoolExecutor', execu); try_('InterpreterPoolExecutor', inter); try_('sqlite', lambda: sqlite3.connect(':memory:').execute('select sqlite_version()').fetchone())
     try_('https', lambda: urllib.request.urlopen('https://api.github.com/zen', timeout=20).status)
