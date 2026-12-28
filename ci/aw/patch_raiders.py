@@ -8,6 +8,7 @@ C, H = sys.argv[1], sys.argv[2]
 G = 'dm/gfx/vk_android/'
 DRAW, EXEC, TEX, VKA, CTL, TL = (G + f for f in ('vka_draw.c', 'vka_exec.c', 'vka_tex.c', 'vka.h', 'vka_ctl.c', 'vka_texlimit.h'))
 LOCK, NVN = 'dm/host/hle_fpslock.c', 'dm/gfx/nvn/hle_nvn.c'
+VDEV = G + 'vka_dev.c'
 CM, STATS = 'linux/host/CMakeLists.txt', 'linux/host/pnl_aw_stats.c'
 BEGIN = '    if (!rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture)) { g_skipped++; return; }\n'
 GROUPS = [
@@ -168,15 +169,45 @@ GROUPS = [
   (LOCK, '    if (!nlog++) LOGQ(perf, "main: frame rate decoupled', '    if (!nlog++) LOG("main: frame rate decoupled'),
   (LOCK, '        LOGQ(perf, "main: sead rate: ', '        LOG("main: sead rate: '),
  ]),
- # The gate went silent in play and the game ran slow: the watch over it (ci/aw/pnl_sead.h)
- ('the speed gate is watched (PNL_PACED)', [
-  (LOCK, 'static _Atomic uint32_t g_presents;', 'static _Atomic uint32_t g_pnl_sr_calls, g_pnl_sr_at; static _Atomic int g_pnl_pin_off;   // PNL (pnl_sead.h): the gate\'s calls, the present of its last one, the pin let go\nstatic _Atomic uint32_t g_presents;'),
-  (LOCK, '    if (!g_sead_display || dm_fps_target() != 0) return 0;\n', '    if (!g_sead_display || dm_fps_target() != 0 || atomic_load(&g_pnl_pin_off)) return 0;   // PNL\n'),
-  (LOCK, '    sead_rate_gate(r, param, now);\n}\n__attribute__((constructor))',
-   '    if (!atomic_fetch_add(&g_pnl_sr_calls, 1) && getenv("PNL_PACED")) { int c = (param >> 10) & 31; int32_t v[2] = {0, 0}; if (c <= 28) rd(r[c], v, sizeof v); LOG("main: speed gate: first called at frame %u, the controller picks from %d to %d", atomic_load(&g_presents), v[0], v[1]); }   // PNL\n'
-   '    atomic_store(&g_pnl_sr_at, atomic_load(&g_presents));\n    sead_rate_gate(r, param, now);\n}\n__attribute__((constructor))'),
+ # The gate sits in one of the framework's two controllers, and the game runs the other: the rate goes in where both meet (ci/aw/pnl_sead.h)
+ ('the game\'s clock gets the measured frame rate (PNL_PACED)', [
   (LOCK, 'void dm_fps_lock_tick(void) {\n', '#include <dirent.h>\n#include "pnl_sead.h"   // PNL\nvoid dm_fps_lock_tick(void) {\n'),
   (LOCK, "   // sead_rate's frame count\n", "   // sead_rate's frame count\n    pnl_sead_tick();   // PNL\n"),
+  ('dm/host/probe.c', 'void probe_install(void) {\n#if PLAT_ANDROID\n    drs_install();\n',
+   'void pnl_sead_hit(uint64_t fw); int pnl_sead_at(const char *build, uint64_t base, uint64_t *off);   // PNL (pnl_sead.h)\n'
+   'static void pnl_sead_probe(ucontext_t *uc) { pnl_sead_hit(PLAT_UC_X(uc, 19)); }\n'
+   'void probe_install(void) {\n#if PLAT_ANDROID\n    drs_install();\n'
+   '    for (int i = 0; i < g_nmod; i++) { uint64_t o; if (!strcmp(g_mod[i].name, "main") && pnl_sead_at(g_mod[i].build_id, (uint64_t)(uintptr_t)g_mod[i].base, &o)) probe_add(&g_mod[i], o, -1, pnl_sead_probe); }   // PNL\n'),
+ ]),
+ # The camp's lighting pass takes 28 of the frame's 38 ms: shaded for 2x1 or 2x2 pixels at a time while the GPU is over its budget (ci/aw/pnl_vrs.h; Alpine's DM_VK_VRS)
+ ('lighter shading while the GPU is over its budget (PNL_VRS)', [
+  (VKA, 'int vka_crumbs_level(void);\n', 'int vka_crumbs_level(void);\nextern int pnl_vrs; extern PFN_vkCmdSetFragmentShadingRateKHR pnl_cmd_fsr;   // PNL (pnl_vrs.h)\n'),
+  (VDEV, '    if (x_comp) dext[ndext++] = VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME;\n',
+   '    if (x_comp) dext[ndext++] = VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME;\n'
+   '    const char *vrs_e = getenv("PNL_VRS"); int x_vrs = vrs_e && atoi(vrs_e) > 0;   // PNL\n'
+   '    if (x_vrs && !has_ext(de, nde, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) { VRED("lighter shading: the driver has no VK_KHR_fragment_shading_rate: every pixel is shaded"); x_vrs = 0; }\n'
+   '    if (x_vrs) dext[ndext++] = VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME;\n'),
+  (VDEV, '    void *chain = placed ? &fmp : NULL;\n',
+   '    static VkPhysicalDeviceFragmentShadingRateFeaturesKHR fvrs = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};   // PNL\n    void *chain = placed ? &fmp : NULL;\n'),
+  (VDEV, '#undef LINK\n    static VkPhysicalDeviceVulkan13Features f13 ', '    LINK(x_vrs, fvrs)   // PNL\n#undef LINK\n    static VkPhysicalDeviceVulkan13Features f13 '),
+  (VDEV, '    V.pc_merge = merge && f8.maintenance8;\n',
+   '    V.pc_merge = merge && f8.maintenance8;\n    fvrs.primitiveFragmentShadingRate = fvrs.attachmentFragmentShadingRate = VK_FALSE; pnl_vrs = x_vrs && fvrs.pipelineFragmentShadingRate;   // PNL: the pipeline\'s rate only\n'),
+  (VDEV, '    void vka_hostmem_install(void); vka_hostmem_install();',
+   '    if (pnl_vrs) {   // PNL\n'
+   '        VkPhysicalDeviceFragmentShadingRatePropertiesKHR pv = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};\n'
+   '        VkPhysicalDeviceProperties2 pp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pv}; vk.vkGetPhysicalDeviceProperties2(V.pd, &pp);\n'
+   '        pnl_cmd_fsr = (PFN_vkCmdSetFragmentShadingRateKHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdSetFragmentShadingRateKHR");\n'
+   '        if (!pnl_cmd_fsr || pv.maxFragmentSize.width < 2 || pv.maxFragmentSize.height < 2) { VRED("lighter shading: fragments up to %ux%u only: every pixel is shaded", pv.maxFragmentSize.width, pv.maxFragmentSize.height); pnl_vrs = 0; }\n'
+   '        else VLOG("lighter shading (PNL_VRS): ready, fragments up to %ux%u", pv.maxFragmentSize.width, pv.maxFragmentSize.height);\n'
+   '    } else if (x_vrs) VRED("lighter shading: the driver has no pipeline rate: every pixel is shaded");\n'
+   '    void vka_hostmem_install(void); vka_hostmem_install();'),
+  ('dm/gfx/vk_android/vka_pso.c', '    if (V.depth_bounds) P->dyn[nd++] = VK_DYNAMIC_STATE_DEPTH_BOUNDS;',
+   '    if (pnl_vrs) P->dyn[nd++] = VK_DYNAMIC_STATE_FRAGMENT_SHADING_RATE_KHR;   // PNL\n    if (V.depth_bounds) P->dyn[nd++] = VK_DYNAMIC_STATE_DEPTH_BOUNDS;'),
+  (DRAW, 'void vka_dyn_invalidate(void) { DY.valid = 0; ', 'void vka_dyn_invalidate(void) { g_pvrs_cur = 0; DY.valid = 0; '),   # (another pipeline may have been bound: the rate is set again)
+  (DRAW, '\n} R;\n', '\n} R;\n#include "pnl_vrs.h"   // PNL\n'),
+  (DRAW, '    R.on = 1; vka_n_rp++; ', '    if (pnl_vrs) pnl_vrs_pass(n, dp != NULL);   // PNL\n    R.on = 1; vka_n_rp++; '),
+  (DRAW, '    DY_SET1(dw, (uint32_t)(hd && d->ds.dt && d->ds.dw), vk.vkCmdSetDepthWriteEnable(g_cb, DY.dw));\n',
+   '    DY_SET1(dw, (uint32_t)(hd && d->ds.dt && d->ds.dw), vk.vkCmdSetDepthWriteEnable(g_cb, DY.dw));\n    if (pnl_vrs) pnl_vrs_draw(hd && d->ds.dt && (!d->ds.dw || d->ds.df == NVN_DEPTH_FUNC_EQUAL));   // PNL\n'),
  ]),
  # A GPU reset: the game goes on (ci/aw/pnl_gpureset.c), and the log names what the kernel left out: at DM_VK_CRUMBS=1 the CPU notes each part's passes (their first pixel shaders) and
  # dispatches, nothing for the GPU (Alpine 2.0.875)
@@ -245,6 +276,7 @@ for f, s in src.items(): open(f'{C}/{f}', 'w', encoding='utf-8').write(s)
 here = f'{H}/ci/aw/'
 shutil.copy(here + 'pnl_dsplanes.h', f'{C}/{G}pnl_dsplanes.h')
 shutil.copy(here + 'pnl_sead.h', f'{C}/dm/host/pnl_sead.h')
+shutil.copy(here + 'pnl_vrs.h', f'{C}/{G}pnl_vrs.h')
 os.makedirs(f'{C}/linux/raiders', exist_ok=True)
 for f in ('pnl_raiders.cpp', 'pnl_raiders_data.hpp', 'pnl_raiders_draw.hpp', 'pnl_raiders_rom.c', 'spl_companion.c', 'pnl_gpureset.c'): shutil.copy(here + f, f'{C}/linux/raiders/{f}')
 sys.exit(red)

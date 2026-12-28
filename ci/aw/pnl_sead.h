@@ -1,26 +1,29 @@
-// Peanuts Native for Linux (PNL_PACED): the watch over the speed gate (hle_fpslock.c sead_rate), in hle_fpslock.c before dm_fps_lock_tick, once a present. Put there by ci/aw/patch_raiders.py.
-// A run of Splatoon Raiders at 25 fps had the gate in its code and none of its lines in the log: the game's frame-rate controller does not reach the division the gate sits on. The gate's
-// first call holds the controller's longest interval at 1 (sead_pin), and a controller whose interval does not change leaves the division out. So, once the gate has fallen silent, the
-// measured rate goes where the controller would have put it, in its own field and its framework's (this build's places, taken only while they hold a rate), at every present the gate
-// is not called for. Where they do not hold one, the game's own longest interval comes back, and the controller has something to work out again
-// and every 10 s a line with the speed the game really runs at, from the step its own clock takes.
+// Peanuts Native for Linux (PNL_PACED): Splatoon Raiders keeps its speed at any frame rate. In hle_fpslock.c before dm_fps_lock_tick; put there by ci/aw/patch_raiders.py.
+// Its framework (main+0x3df0270) runs one of two frame-rate controllers, main+0x3df0ca0 or main+0x3df09a0, by two flags of its own. Upstream's speed gate sits in the first; a player's runs
+// (1.3.326, 1.3.327) only ever took the second, so the gate was never called and 24 fps ran at 40 % of the speed. Both leave the rate at framework+0x2b0 (the controller's +0x50), and the
+// next instruction, main+0x3df02c0, loads it for the step of the game's time: 60 / rate. The probe there puts the measured rate in that field and in the framework's own (+0xe0), the two
+// fields the gate's rate goes to, once a frame on the game's own thread
 // SPDX-License-Identifier: GPL-3.0-or-later
-static uint64_t pnl_sead_base(void) {   // main of the one build whose places are known (Splatoon Raiders, update 65536), else 0
-    static uint64_t at; static int looked;
-    if (looked) return at;
-    const char *id = dm_main_build(); if (!id || !*id) return 0;
-    looked = 1;
-    if (!strcmp(id, "663c2e087a083f05307f229dfc4042d5")) for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) at = (uint64_t)(uintptr_t)g_mod[i].base;
-    return at;
+enum { PNL_AT = 0x3df02c0, PNL_FW_CTL_RATE = 0x2b0, PNL_FW_RATE = 0xe0, PNL_STEP = 0x4d24ef0 };
+static const uint32_t pnl_sead_code[] = {0xbd42b260, 0x52a84e08, 0x910b8260, 0x1e270101};   // ldr s0, [x19, #0x2b0]; mov w8, #0x42700000; add x0, x19, #0x2e0; fmov s1, w8
+static struct { struct timespec last; double debt; uint32_t n, bad; int32_t given; } g_ps;
+static uint64_t g_ps_base;
+static void pnl_sead_rate(uint64_t fw, struct timespec now) {
+    struct timespec was = g_ps.last; g_ps.last = now;
+    if (!sead_rate_on()) { g_ps.debt = 0; return; }
+    if (!was.tv_sec && !was.tv_nsec) return;   // the first frame: the game's own rate
+    int32_t *a = (int32_t *)(uintptr_t)(fw + PNL_FW_CTL_RATE), *b = (int32_t *)(uintptr_t)(fw + PNL_FW_RATE), v = *a;
+    if (v < 1 || v > 240) { g_ps.bad++; return; }   // not a rate
+    int32_t r = sead_rate_pick((double)(now.tv_sec - was.tv_sec) + (now.tv_nsec - was.tv_nsec) / 1e9, &g_ps.debt);
+    *a = r; if (*b >= 1 && *b <= 240) *b = r;
+    g_ps.given = v; __atomic_fetch_add(&g_ps.n, 1, __ATOMIC_RELAXED);
 }
-enum { PNL_STEP = 0x4d24ef0, PNL_CTL_IN_FW = 0x260, PNL_CTL_RATE = 0x50, PNL_FW_RATE = 0xe0 };   // (dm/games/0400380020056000/game.tsv, fps_decouple)
-static int pnl_rate_like(int32_t v) { return v >= 5 && v <= 60; }
-static int pnl_sead_put(uint64_t ctl, int32_t rate) {   // 1: both fields held a rate and have the measured one now
-    int32_t a = 0, b = 0; uint64_t pa = ctl + PNL_CTL_RATE, pb = ctl - PNL_CTL_IN_FW + PNL_FW_RATE;
-    if ((ctl & 7) || ctl < 0x100000 || !rd(pa, &a, 4) || !rd(pb, &b, 4) || !pnl_rate_like(a) || !pnl_rate_like(b)) return 0;
-    dm_guest_write_prepare((void *)(uintptr_t)pa, 4); __atomic_store_n((int32_t *)(uintptr_t)pa, rate, __ATOMIC_RELAXED);
-    dm_guest_write_prepare((void *)(uintptr_t)pb, 4); __atomic_store_n((int32_t *)(uintptr_t)pb, rate, __ATOMIC_RELAXED);
-    return 1;
+void pnl_sead_hit(uint64_t fw) { struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now); pnl_sead_rate(fw, now); }   // probe.c: the framework is in x19
+int pnl_sead_at(const char *build, uint64_t base, uint64_t *off) {   // probe.c, before the game starts: where the probe goes, 0 for another game or build
+    if (!getenv("PNL_PACED") || strcmp(build, "663c2e087a083f05307f229dfc4042d5")) return 0;
+    if (memcmp((const void *)(uintptr_t)(base + PNL_AT), pnl_sead_code, sizeof pnl_sead_code)) { LOG("[RED] main: game speed: main+%#x is not the load of the frame rate: left alone", PNL_AT); return 0; }
+    g_ps_base = base; *off = PNL_AT;
+    LOG("main: game speed: the measured frame rate goes to the game's clock (main+%#x)", PNL_AT); return 1;
 }
 static double pnl_gpu_mhz(const char *file) {
     static char dir[128]; static int looked; double v = 0;
@@ -30,44 +33,15 @@ static double pnl_gpu_mhz(const char *file) {
     if (fscanf(f, "%lf", &v) != 1) v = 0;
     fclose(f); return v / 1e6;
 }
-static void pnl_sead_code(uint64_t base) {   // the controller's and its caller's words, for the one case nothing here explains: the gate never called at all
-    static const uint32_t at[][2] = {{0x3df0200, 0x3df0320}, {0x3df0ca0, 0x3df0e80}};
-    for (int k = 0; k < 2; k++) for (uint32_t o = at[k][0]; o < at[k][1]; o += 32) {
-        uint32_t w[8]; if (!rd(base + o, w, sizeof w)) return;
-        LOG("main: speed gate: main+%#x: %08x %08x %08x %08x %08x %08x %08x %08x", o, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
-    }
-}
-static struct { struct timespec last; double debt, wall, game, t10; uint32_t n, direct_n; int stage, said_never, bad; } g_ps;
-static void pnl_sead_step(double dt, uint32_t presents, uint32_t calls, uint32_t called_at, uint64_t ctl, uint64_t base) {   // one present, dt after the one before (the test calls it)
-    uint32_t silent = presents - called_at;
-    if (!calls) {
-        if (presents == 900 && !g_ps.said_never++) { LOG("[RED] main: speed gate: in the game's code and not called once in %u frames", presents); if (base) pnl_sead_code(base); }
-    } else if (!base) {   // another game of sead's (Donkey Kong Bananza): its pacing works as it is, only the line below
-    } else if (g_ps.stage == 0) {
-        if (silent >= 30) { g_ps.stage = 1; g_ps.debt = 0; LOG("main: speed gate: called %u times, then not for %u frames: the measured rate goes to the game's framework directly", calls, silent); }
-    } else if (g_ps.stage == 1 && silent >= 2 && dt > 0) {
-        int direct = pnl_sead_put(ctl, sead_rate_pick(dt, &g_ps.debt));
-        if (direct) { g_ps.direct_n++; g_ps.bad = 0; }
-        else if (++g_ps.bad == 60) {
-            g_ps.stage = 2; atomic_store(&g_pnl_pin_off, 1); sead_pin(ctl, 0);
-            LOG("[RED] main: speed gate: the framework's rate is not where it was: left alone, and the controller has its own intervals back");
-        }
-    }
-    float s = 0; int have = base && rd(base + PNL_STEP, &s, 4) && s > 0 && s <= 12;
-    if (dt > 0 && dt < 0.5) { g_ps.wall += dt; g_ps.n++; if (have) g_ps.game += s / 60.0; }
-    g_ps.t10 += dt;
-    if (g_ps.t10 >= 10 && g_ps.wall > 0) {
-        char sp[80] = ""; if (g_ps.game > 0) snprintf(sp, sizeof sp, "game speed %.0f %% of real time (its last step %.2f sixtieths), ", 100 * g_ps.game / g_ps.wall, s);
-        LOG("main: %s%.1f fps, speed gate called %u times, last %u frames ago, rate set directly in %u frames; GPU at %.0f of %.0f MHz", sp, g_ps.n / g_ps.wall, calls, calls ? silent : presents,
-            g_ps.direct_n, pnl_gpu_mhz("cur_freq"), pnl_gpu_mhz("max_freq"));
-        g_ps.t10 = g_ps.wall = g_ps.game = 0; g_ps.n = g_ps.direct_n = 0;
-    }
-}
-static void pnl_sead_tick(void) {
-    static int on = -1; if (on < 0) on = getenv("PNL_PACED") && gate_obs_present(OBS_SEAD_RATE);
-    if (!on || !sead_rate_on()) return;
-    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now); struct timespec was = g_ps.last; g_ps.last = now;
-    double dt = was.tv_sec ? (double)(now.tv_sec - was.tv_sec) + (now.tv_nsec - was.tv_nsec) / 1e9 : 0;
-    uint32_t calls = atomic_load(&g_pnl_sr_calls);
-    pnl_sead_step(dt, atomic_load(&g_presents), calls, atomic_load(&g_pnl_sr_at), g_sr.ctl, pnl_sead_base());
+static void pnl_sead_tick(void) {   // once a present: every 10 s, the speed the game really runs at
+    static struct timespec last; static double wall, game; static uint32_t n, n0;
+    if (!g_ps_base) return;
+    struct timespec now, was = last; clock_gettime(CLOCK_MONOTONIC, &now); last = now; if (!was.tv_sec) return;
+    double dt = (double)(now.tv_sec - was.tv_sec) + (now.tv_nsec - was.tv_nsec) / 1e9; float s = 0;
+    wall += dt; n++; if (rd(g_ps_base + PNL_STEP, &s, 4) && s > 0 && s <= 60) game += s / 60.0;
+    if (wall < 10) return;
+    uint32_t k = __atomic_load_n(&g_ps.n, __ATOMIC_RELAXED);
+    LOG("main: game speed %.0f %% of real time at %.1f fps; the rate given in %u of %u frames (the game's own was %d, %u not a rate); GPU at %.0f of %.0f MHz", 100 * game / wall, n / wall, k - n0, n,
+        g_ps.given, g_ps.bad, pnl_gpu_mhz("cur_freq"), pnl_gpu_mhz("max_freq"));
+    n0 = k; wall = game = 0; n = 0;
 }
