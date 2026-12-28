@@ -3107,10 +3107,10 @@ index e172554..9a54734 100644
  }
 diff --git a/frontend/src/gamepad.rs b/frontend/src/gamepad.rs
 new file mode 100644
-index 0000000..8250e87
+index 0000000..663f8c2
 --- /dev/null
 +++ b/frontend/src/gamepad.rs
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,277 @@
 +//! the gamepads through SDL3, as Steam and InputPlumber give them, and the
 +//! fingers on the window and on the bottom screen: what ZAKURO_SDL=1 fills the
 +//! pad from in place of evdev, whose touch screens would not say which of
@@ -3222,8 +3222,6 @@ index 0000000..8250e87
 +        Ok(sdl) => sdl,
 +        Err(error) => {
 +            log::warn!("{error}, the buttons come from evdev");
-+            // nobody to look at them, they end it as they always do
-+            hear(libc::SIG_DFL);
 +            return false;
 +        }
 +    };
@@ -3235,7 +3233,7 @@ index 0000000..8250e87
 +    let mut held: HashSet<u16> = HashSet::new();
 +    let mut looked = 0u32;
 +    let mut closed: Option<Instant> = None;
-+    let mut asked = Asked::listen();
++    hear();
 +    loop {
 +        // SAFETY: SDL's gamepads are up, and every handle is one it opened
 +        // that has not been closed
@@ -3320,7 +3318,7 @@ index 0000000..8250e87
 +            }
 +        }
 +        held = keys;
-+        if asked.to_end() {
++        if asked_to_end() || closed.is_some() {
 +            input::QUIT.store(true, Relaxed);
 +            // the game saves and goes by itself, unless it hangs
 +            if closed.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(8) {
@@ -3334,11 +3332,6 @@ index 0000000..8250e87
 +    }
 +}
 +
-+/// how long one started in another's place, a game after the app or the app
-+/// after a game, goes on when it is told to end: on ArmadaOS something ends
-+/// it seconds after the one before went, which nobody asked for.
-+const SETTLING: Duration = Duration::from_secs(10);
-+
 +static SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 +static SENDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 +
@@ -3348,11 +3341,11 @@ index 0000000..8250e87
 +    SIGNAL.store(signal, std::sync::atomic::Ordering::Release);
 +}
 +
-+fn hear(handler: libc::sighandler_t) {
-+    // SAFETY: a handler that only writes atomics, or the usual end
++fn hear() {
++    // SAFETY: a handler that only writes atomics
 +    unsafe {
 +        let mut action: libc::sigaction = std::mem::zeroed();
-+        action.sa_sigaction = handler;
++        action.sa_sigaction = signalled as *const () as usize;
 +        action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
 +        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
 +            libc::sigaction(signal, &action, std::ptr::null_mut());
@@ -3360,46 +3353,15 @@ index 0000000..8250e87
 +    }
 +}
 +
-+/// the signals taken from the program's start on, where one may come while
-+/// the game is still being read.
-+pub fn listen() {
-+    if std::env::var_os("POCKET_ARMADA_FOLLOWS").is_some() && sdl::wanted() {
-+        hear(signalled as *const () as usize);
++/// whether something asked the program to end since the last call: the window
++/// closed, or a signal, taken here rather than by SDL to tell who sent it.
++fn asked_to_end() -> bool {
++    let signal = SIGNAL.swap(0, std::sync::atomic::Ordering::Acquire);
++    if signal != 0 {
++        let sender = SENDER.load(Relaxed);
++        log::info!("signal {signal} from process {sender} ({})", program(sender));
 +    }
-+}
-+
-+/// what asks the program to end: signals, taken here rather than by SDL to
-+/// tell who sent them, and the window closed.
-+struct Asked {
-+    started: Instant,
-+    follows: bool,
-+    ends: bool,
-+}
-+
-+impl Asked {
-+    fn listen() -> Asked {
-+        hear(signalled as *const () as usize);
-+        Asked { started: Instant::now(), follows: std::env::var_os("POCKET_ARMADA_FOLLOWS").is_some(), ends: false }
-+    }
-+
-+    fn take(&mut self, asked: bool, now: Instant) -> bool {
-+        let settling = self.follows && now.saturating_duration_since(self.started) < SETTLING;
-+        self.ends |= asked && !settling;
-+        asked && settling
-+    }
-+
-+    fn to_end(&mut self) -> bool {
-+        let signal = SIGNAL.swap(0, std::sync::atomic::Ordering::Acquire);
-+        let window = zakuro_gpu::window_closed();
-+        let passed = self.take(signal != 0 || window, Instant::now());
-+        if signal != 0 {
-+            let sender = SENDER.load(Relaxed);
-+            log::info!("signal {signal} from process {sender} ({}){}", program(sender), if passed { ", just started, it goes on" } else { "" });
-+        } else if passed {
-+            log::info!("just started, it goes on");
-+        }
-+        self.ends
-+    }
++    zakuro_gpu::window_closed() || signal != 0
 +}
 +
 +/// a process's command line, for the log.
@@ -3411,17 +3373,6 @@ index 0000000..8250e87
 +
 +#[cfg(test)]
 +mod tests {
-+    #[test]
-+    fn one_just_started_after_another_is_not_ended() {
-+        let started = Instant::now();
-+        let mut asked = Asked { started, follows: true, ends: false };
-+        assert!(asked.take(true, started + Duration::from_secs(3)) && !asked.ends);
-+        assert!(!asked.take(false, started + SETTLING) && !asked.ends);
-+        assert!(!asked.take(true, started + SETTLING) && asked.ends);
-+        let mut first = Asked { started, follows: false, ends: false };
-+        assert!(!first.take(true, started) && first.ends);
-+    }
-+
 +    use super::*;
 +
 +    #[test]
@@ -3738,7 +3689,7 @@ index c2f1068..05767ef 100644
  }
  
 diff --git a/frontend/src/lib.rs b/frontend/src/lib.rs
-index 7703a05..a497c44 100644
+index 7703a05..213d94d 100644
 --- a/frontend/src/lib.rs
 +++ b/frontend/src/lib.rs
 @@ -23,6 +23,7 @@
@@ -3791,17 +3742,7 @@ index 7703a05..a497c44 100644
  /// and when one on changes code the interpreter runs instead: it took Ocarina
  /// from 30 fps to 16 (#163).
  const SLOW_MODS_NOTE: &str = "Mods run faster after a rebuild";
-@@ -278,6 +296,9 @@ pub fn run(mut args: Vec<String>) {
-         eprintln!("usage: pocket-native <rom>, or pocket-native --probe <rom> [frames]");
-         std::process::exit(2);
-     };
-+    if !probing && !building {
-+        gamepad::listen();
-+    }
-     // Download Play's folder in place of a game, the children it can start in it
-     let download_play = std::path::Path::new(&path).is_dir();
-     let app = path == "--manage";
-@@ -415,7 +436,7 @@ pub fn run(mut args: Vec<String>) {
+@@ -415,7 +433,7 @@ pub fn run(mut args: Vec<String>) {
  
      let title_id = system.title.as_ref().map_or(0, |title| title.program_id());
      let title = if download_play { DOWNLOAD_PLAY_NAME.to_owned() } else { game_name(&profile, title_id) };
@@ -3810,7 +3751,7 @@ index 7703a05..a497c44 100644
      log::info!("{}", settings::changed(&settings, &game, &profile));
      let base_drops = std::env::var("ZAKURO_DROP_DRAWS").unwrap_or_default();
      apply_options(&mut system, &game, &profile, &base_drops);
-@@ -435,12 +456,16 @@ pub fn run(mut args: Vec<String>) {
+@@ -435,12 +453,16 @@ pub fn run(mut args: Vec<String>) {
          None => {
              let pad = Arc::new(Mutex::new(Pad::default()));
              let pads = std::env::var_os("ZAKURO_INPUT").is_none() && probe.is_none() && !building;
@@ -3831,7 +3772,7 @@ index 7703a05..a497c44 100644
                      input::read_touch(device, bottom, pad.clone());
                  }
                  input::read_motion(pad.clone());
-@@ -593,6 +618,7 @@ pub fn run(mut args: Vec<String>) {
+@@ -593,6 +615,7 @@ pub fn run(mut args: Vec<String>) {
      // drew one picture in four and gained nothing
      let waits = || zakuro_core::GPU_WAITED.load(std::sync::atomic::Ordering::Relaxed) + zakuro_core::PRESENT_WAITED.load(std::sync::atomic::Ordering::Relaxed);
      let (mut frame_times, mut waited_before, mut waited_at) = ([(0u32, 0u64, 0u64); 2], waits(), Instant::now());
@@ -3839,7 +3780,7 @@ index 7703a05..a497c44 100644
      // the part of the last half second or so spent waiting on the GPU: a
      // title held up by its own code gains nothing from a skip and loses the
      // pictures, as Minecraft and Bravely's video did
-@@ -686,6 +712,7 @@ pub fn run(mut args: Vec<String>) {
+@@ -686,6 +709,7 @@ pub fn run(mut args: Vec<String>) {
          layout::PAD_USED.store(pad_used, std::sync::atomic::Ordering::Relaxed);
          if input::QUIT.load(std::sync::atomic::Ordering::Relaxed) {
              log::info!("asked to quit");
@@ -3847,7 +3788,7 @@ index 7703a05..a497c44 100644
              break;
          }
          // away: nothing runs, the screens only go up now and then, which is
-@@ -1031,10 +1058,10 @@ pub fn run(mut args: Vec<String>) {
+@@ -1031,10 +1055,10 @@ pub fn run(mut args: Vec<String>) {
              // they would lose it paused
              if menu.open && !download_play && !zakuro_core::services::uds::room(&system).is_empty() {
                  if !menu_drawn || menu_shown.is_none() {
@@ -3860,7 +3801,7 @@ index 7703a05..a497c44 100644
                  }
              } else if menu.open {
                  if menu_shown.take().is_some() {
-@@ -1043,10 +1070,10 @@ pub fn run(mut args: Vec<String>) {
+@@ -1043,10 +1067,10 @@ pub fn run(mut args: Vec<String>) {
                  let drawn_controls = controls_overlay.as_ref().map(|overlay| Arc::as_ptr(overlay) as usize);
                  if !menu_drawn || drawn_controls != menu_controls {
                      if !menu_drawn {
@@ -3873,7 +3814,7 @@ index 7703a05..a497c44 100644
                      }
                      system.present_panel(layout::shown(&settings), None, overlays(&overlay, &controls_overlay), settings.smooth, None, false);
                      (menu_drawn, menu_controls) = (true, drawn_controls);
-@@ -1143,6 +1170,20 @@ pub fn run(mut args: Vec<String>) {
+@@ -1143,6 +1167,20 @@ pub fn run(mut args: Vec<String>) {
          gpu_share += (waited.saturating_sub(waited_before) as f64 / took.max(1) as f64 - gpu_share) / 30.0;
          let times = &mut frame_times[usize::from(skipped > 0)];
          *times = (times.0 + 1, times.1 + took, times.2 + waited.saturating_sub(waited_before));
@@ -3894,7 +3835,7 @@ index 7703a05..a497c44 100644
          (waited_before, waited_at) = (waited, Instant::now());
          if frame_number.is_multiple_of(300) {
              let times = std::mem::take(&mut frame_times);
-@@ -1489,6 +1530,7 @@ pub fn run(mut args: Vec<String>) {
+@@ -1489,6 +1527,7 @@ pub fn run(mut args: Vec<String>) {
      read_ahead.finish();
      // leaves the network and the room at once, rather than going quiet,
      // unless a Download Play child comes next and joins its host
@@ -5888,7 +5829,7 @@ index 161ed85..95b43e7 100644
          let font = Font::load();
          let canvas = Canvas::new(&font, (640, 480));
 diff --git a/frontend/src/report.rs b/frontend/src/report.rs
-index c763d08..dd0bff2 100644
+index c763d08..61ed898 100644
 --- a/frontend/src/report.rs
 +++ b/frontend/src/report.rs
 @@ -1,5 +1,5 @@
@@ -5907,7 +5848,7 @@ index c763d08..dd0bff2 100644
      let kept = ["log.txt", "log.prev.txt", "child-log.txt", "shaders.txt"].map(|name| saves.join(name));
 -    for path in kept.into_iter().chain([game.join("title.hints"), game.join("built.txt")]) {
 +    let config = folders.root().join("config");
-+    let app = ["manage/log.txt", "manage/log.prev.txt", "bottom.txt"].map(|name| config.join(name));
++    let app = ["manage/log.txt", "manage/log.prev.txt", "bottom.txt", "hold.txt"].map(|name| config.join(name));
 +    for path in kept.into_iter().chain([game.join("title.hints"), game.join("built.txt")]).chain(app) {
          let Ok(bytes) = std::fs::read(&path) else { continue };
 -        text.extend(format!("\n== {}\n", path.file_name().unwrap_or_default().to_string_lossy()).into_bytes());

@@ -73,14 +73,15 @@ fi
 E=$W/AppDir/engine; rm -rf "$W/AppDir"; mkdir -p "$E/tools"
 $TOOL-gcc -O2 -D_GNU_SOURCE -I"$BOTTOM" -I"$W/prefix/include" "$BOTTOM/peanuts_bottom.c" -o "$E/peanuts-bottom" \
   -L"$W/prefix/lib" -lSDL3 -ldl -lm -Wl,-rpath,'$ORIGIN' -Wl,-z,noexecstack -Wno-misleading-indentation
+$TOOL-gcc -O2 -Wall -D_GNU_SOURCE -I"$W/prefix/include" "$HERE/engine/hold.c" -o "$E/pocket-hold" -L"$W/prefix/lib" -lSDL3 -Wl,-rpath,'$ORIGIN' -Wl,-z,noexecstack
 
 say "the engine folder"
 cp "$CARGO_TARGET_DIR/$TARGET/release/pocket-native" "$E/pocket-native"
 cp "$CARGO_TARGET_DIR/$TARGET/release/3dsrecomp" "$E/tools/"
 cp -L "$W/prefix/lib/libSDL3.so.0" "$E/"
-$TOOL-strip "$E/pocket-native" "$E/tools/3dsrecomp" "$E/libSDL3.so.0" "$E/peanuts-bottom"
+$TOOL-strip "$E/pocket-native" "$E/tools/3dsrecomp" "$E/libSDL3.so.0" "$E/peanuts-bottom" "$E/pocket-hold"
 cp "$HERE"/engine/{run,power,steam,update} "$E/"
-chmod 755 "$E"/{run,power,steam,update,pocket-native,peanuts-bottom} "$E/tools/3dsrecomp"
+chmod 755 "$E"/{run,power,steam,update,pocket-native,peanuts-bottom,pocket-hold} "$E/tools/3dsrecomp"
 cp -r titles "$E/"
 fetch "$(sed -n 's/^const FONT_URL: &str = "\(.*\)";/\1/p' recompiler/src/kit.rs)" shared_font.h
 python3 tools/make_shared_font.py "$DL/shared_font.h" "$E/tools/shared_font.bin"
