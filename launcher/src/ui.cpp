@@ -303,7 +303,7 @@ static bool big_button(const char *label, float w, bool primary = false, bool en
 }
 
 // ---------- state ----------
-enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place, Mods, ModPage, ModFind };
+enum class Screen { Prepare, Setup, Library, Game, Build, Settings, GameSettings, Browser, Log, Miis, MiiEdit, Amiibo, AmiiboAdd, Who, Players, PlayerEdit, Pictures, PhotoCut, Queue, Storage, Shots, Shot, Buttons, Best, Cheats, Companions, Kits, Journal, Find, Show, GameShelves, ShelfName, Dlc, Check, Place, Mods, ModPage, ModFind, Aw, AwAll };
 static std::vector<Screen> g_stack;
 static Screen cur() { return g_stack.empty() ? Screen::Library : g_stack.back(); }
 // Remember the source control by stable widget ID, even if the library reorders.
@@ -1034,13 +1034,16 @@ static void screen_game() {
     ImGui::Dummy(ImVec2(0, px(18)));
     float bw = std::min(w, px(560));
     if (g.cat || aw_mode(g)) {
-        if (building) { if (big_button("Show the build", bw, true)) { go(Screen::Build); g_focus_first = true; } focus_here(); }
+        if (building) { if (big_button("Show the build", bw, true)) { go(Screen::Build); g_focus_first = true; } focus_here();
+            if (aw_mode(g) && !g.pack_dir.empty() && g_job->title.rfind("Preparing ", 0) != 0 && big_button("Play the build you have", bw)) start_play(g); }
         else if (g.state == GameState::Ready) {
             if (big_button("Play", bw, true)) start_play(g);
             focus_here();
             if (big_button(steam_has(g) ? "Update Steam shortcut" : "Add to Steam", bw)) add_to_steam({g});
             if (big_button("Game settings", bw)) { go(Screen::GameSettings); g_focus_first = true; }
             if (big_button("Build again", bw)) check_open(g, false);
+            { static std::string at; static Uint64 when = 0; static bool can = false; if (at != g.tid || SDL_GetTicks() - when > 3000) { at = g.tid; when = SDL_GetTicks(); can = aw_can_prepare(g); }
+              if (can && big_button("Get shaders ready", bw, false, !(g_job && g_job->running))) { g_job = aw_prepare_job(g); g_job_tid = g.tid; go(Screen::Build); g_focus_first = true; } }
             { std::string q = C.get("quit_combo", "1");
               const char *qt = q == "1" ? "To quit: hold Select + Start" : q == "2" ? "To quit: hold L + R + Select + Start" : q == "3" ? "To quit: hold L3 + R3 (press both sticks)" : "";
               std::string ts = std::string("In-game menu: press Select + Start together") + (*qt ? std::string("\n") + qt : std::string()); const char *t = ts.c_str();
@@ -1391,6 +1394,8 @@ static void screen_settings() {
         C.set("nsp_direct", C.on("nsp_direct", false) ? "0" : "1");
     if (toggle_row("Delete old game files after a build", "Once a new build is ready, the .nup an older one left goes. Your own dumps and saves stay.", C.on("drop_old_nups", true), w))
         C.set("drop_old_nups", C.on("drop_old_nups", true) ? "0" : "1");
+    if (toggle_row("Get shaders ready after a build", "For Switch 2 games and games on Asterwake: fewer stops in play. You can stop it at any time and play.", C.on("prepare_shaders", true), w))
+        C.set("prepare_shaders", C.on("prepare_shaders", true) ? "0" : "1");
     link_row("Storage", "How much room each game's build takes, and what can be deleted", w, [] { storage_open(); });
     link_row("Build several games", queue_left() ? std::to_string(queue_left()) + " to go" : "One after another, for example overnight", w, [] { go(Screen::Queue); g_focus_first = true; });
     section("Play defaults");
@@ -2016,6 +2021,8 @@ static void screen_game_settings() {
     }
     { BestInfo b = best_info(g.tid); const char *n = b.differ == 1 ? " setting of yours differs" : " of your settings differ";
       link_row("Best settings", b.differ ? (b.known ? "Tested for this game · " : "Standard settings · ") + std::to_string(b.differ) + n : b.known ? "Tested for this game, and you are using them" : "You are using the standard ones", w, [] { go(Screen::Best); g_focus_first = true; }); focus_here(); }
+    if (aw_mode(g)) { int n = aw_changed(g.tid);
+      link_row("Asterwake settings", n ? std::to_string(n) + (n == 1 ? " thing changed" : " things changed") + " · picture, speed, frame generation, sound, sticks and every switch" : "Fast or Sharp, frame generation, ray tracing, picture shape, sound, sticks and every switch", w, [] { go(Screen::Aw); g_focus_first = true; }); }
     { std::string v = gv("layout", "switch"); if (choice_row("Button layout", nullptr, {{"switch", "Switch"}, {"xbox", "Labels"}}, v, w)) C.set(key("layout"), v); focus_here(); }
     { size_t n = pad_map_of(g.tid).size(); link_row("Change buttons", n ? std::to_string(n) + (n == 1 ? " button changed" : " buttons changed") + " for this game" : "Give any button another job, for this game only", w, [] { go(Screen::Buttons); g_focus_first = true; }); }
     { std::string sys = system_lang_code(), sysname = "English (US)";
@@ -2036,7 +2043,7 @@ static void screen_game_settings() {
         for (auto &r : rs) o.push_back({r.size, r.size});
         std::string v = gv("graphics_scale", ""), low = rs[0].size; unsigned lw = rs[0].w; for (auto &r : rs) if (r.w < lw) { lw = r.w; low = r.size; }
         if (choice_row("Game resolution", ("The size the game draws its scenes at (sets the console mode too). " + low + " is the fastest; Auto follows Console mode").c_str(), o, v, w)) C.set(key("graphics_scale"), v); }
-    { std::string v = gv("crt", "0");
+    if (!aw_mode(g)) { std::string v = gv("crt", "0");
       if (choice_row("CRT filter", "An old TV's scanlines, a handheld's dots or an LCD's stripes over the picture", {{"0", "Off"}, {"1", "Scanlines"}, {"2", "CRT"}, {"3", "Curved CRT"}, {"4", "Dot matrix"}, {"5", "LCD3x"}}, v, w)) C.set(key("crt"), v); }
     { std::string v = power_of(g.tid); if (choice_row("Power", POWER_TEXT, {{"full", "Full power"}, {"balanced", "Balanced"}, {"saver", "Battery saver"}}, v, w)) power_set(g.tid + ".", v); }
     { std::string lab = companion_label(g); bool own = lab.empty() && own_companion(g.tid);
@@ -2076,15 +2083,17 @@ static void screen_game_settings() {
     if (toggle_row("Profile frame rate", "On: the game's profile sets its frame rate as on Android (60 fps unlocks, frame limits). Off: the game's own rate", gv("profile_fps", "1") == "1", w)) C.set(key("profile_fps"), gv("profile_fps", "1") == "1" ? "0" : "1");
     { std::string v = gv("fps_cap", "0");
       if (choice_row("Frame rate limit", fps_limit_of(g) ? "For a game the handheld cannot hold at 60: a steady 30 or 40 feels better than a rate that jumps, and runs cooler. Also in the in-game menu" : "For a game the handheld cannot hold at 60: a steady 30 or 40 feels better than a rate that jumps. If this game then plays in slow motion, choose Auto again. Also in the in-game menu", {{"0", "Auto"}, {"30", "30"}, {"40", "40"}, {"45", "45"}, {"60", "60"}}, v, w)) C.set(key("fps_cap"), v); }
-    if (toggle_row("RAM saver", aw_mode(g) ? "Uses much less memory; textures are a little softer. For a game that is closed because the memory ran out" : "Keeps big texture pools in a file instead of memory (for the largest games)", gv("ram_saver", "0") == "1", w)) C.set(key("ram_saver"), gv("ram_saver", "0") == "1" ? "0" : "1");
+    if (aw_mode(g)) { std::string v = gv("ram_saver", "0");
+      if (choice_row("RAM saver", "Automatic comes on by itself when memory runs short. On uses much less memory from the start; Strong still less, with softer textures. For a game that is closed because the memory ran out", {{"0", "Automatic"}, {"1", "On"}, {"2", "Strong"}}, v, w)) C.set(key("ram_saver"), v); }
+    else if (toggle_row("RAM saver", "Keeps big texture pools in a file instead of memory (for the largest games)", gv("ram_saver", "0") != "0", w)) C.set(key("ram_saver"), gv("ram_saver", "0") != "0" ? "0" : "1");
     { std::string cap = latest_capture(g.tid);   // a debug capture saved from the in-game menu (PNL_CAPTURE_MENU=1): replayed here, pictures of each drawing step beside it
       if (!cap.empty()) { Game gg = g; link_row("Replay the debug capture", basename_of(cap) + " · writes a picture of each drawing step", w, [gg, cap] {
           std::string log, err; pid_t pid = play_start(gg, log, err, cap);
           if (pid < 0) message("The replay could not start", err);
           else message("Replaying the capture", "This takes a few minutes. When the game's log in the logs folder ends with \"replay ended\", send that log and the folder " + basename_of(cap) + ".out (zip it) from the captures folder."); }); } }
-    if (toggle_row("Finish each frame first", "As on the Switch: a frame is fully drawn before the game reuses its memory. Prevents broken models and textures. Turn off only if this game got slower", gv("acquire_strict", strict_default(g.tid)) == "1", w)) C.set(key("acquire_strict"), gv("acquire_strict", strict_default(g.tid)) == "1" ? "0" : "1");
-    if (toggle_row("Fix broken models", "For models that burst into spikes and scrambled textures: turns on every fix found so far. The game may run slower and needs more memory", gv("safe_gfx", "0") == "1", w)) C.set(key("safe_gfx"), gv("safe_gfx", "0") == "1" ? "0" : "1");
-    if (toggle_row("Android's way", "Runs the game with Peanuts Native's Android settings instead of this port's Linux fixes (for comparing)", gv("android_way", "0") == "1", w)) C.set(key("android_way"), gv("android_way", "0") == "1" ? "0" : "1");
+    if (!aw_mode(g) && toggle_row("Finish each frame first", "As on the Switch: a frame is fully drawn before the game reuses its memory. Prevents broken models and textures. Turn off only if this game got slower", gv("acquire_strict", strict_default(g.tid)) == "1", w)) C.set(key("acquire_strict"), gv("acquire_strict", strict_default(g.tid)) == "1" ? "0" : "1");
+    if (!aw_mode(g) && toggle_row("Fix broken models", "For models that burst into spikes and scrambled textures: turns on every fix found so far. The game may run slower and needs more memory", gv("safe_gfx", "0") == "1", w)) C.set(key("safe_gfx"), gv("safe_gfx", "0") == "1" ? "0" : "1");
+    if (!aw_mode(g) && toggle_row("Android's way", "Runs the game with Peanuts Native's Android settings instead of this port's Linux fixes (for comparing)", gv("android_way", "0") == "1", w)) C.set(key("android_way"), gv("android_way", "0") == "1" ? "0" : "1");
     if (toggle_row("Motion controls", nullptr, gv("gyro", "1") == "1", w)) C.set(key("gyro"), gv("gyro", "1") == "1" ? "0" : "1");
     if (toggle_row("Rumble", nullptr, gv("rumble", "1") == "1", w)) C.set(key("rumble"), gv("rumble", "1") == "1" ? "0" : "1");
     { std::string v = gv("display", "0"); if (choice_row("Screen", nullptr, {{"0", "First"}, {"1", "Second"}}, v, w)) C.set(key("display"), v); }
@@ -2097,9 +2106,11 @@ static void screen_game_settings() {
       } else detail_row(os == RustendoState::No ? "Online doesn't work yet" : "Online", os == RustendoState::No && !aw_mode(g) ? "Rustendo's servers do not run this game. This is checked every few hours, and online turns on by itself when they add it" : t, w);
     }
     // Peanuts Local: the game's own local wireless play with other devices on the same Wi-Fi (core.cpp play_start writes the start lines)
-    { section("Local play and online rooms");
+    if (aw_mode(g) && !aw_facts(g).link_play) { section("Local play and online rooms"); detail_row("Local play", "Asterwake has it for Pok\u00e9mon Pokopia only so far", w); }
+    else { section(aw_mode(g) ? "Link Play and online rooms" : "Local play and online rooms");
       std::string v = gv("local_play", "off");
-      if (choice_row("Local play", "Play the game's local wireless mode (Mario Kart 8 Deluxe: Wireless Play) with other devices running Peanuts Native, on the same Wi-Fi or over the internet. Every device needs the same game version and the same mods",
+      if (choice_row("Local play", aw_mode(g) ? "Host a world others can visit, or visit the world of someone who hosts one, on the same Wi-Fi or over the internet (experimental). Everyone needs the same game version"
+                                   : "Play the game's local wireless mode (Mario Kart 8 Deluxe: Wireless Play) with other devices running Peanuts Native, on the same Wi-Fi or over the internet. Every device needs the same game version and the same mods",
                      {{"off", "Off"}, {"host", "Host"}, {"join", "Join"}}, v, w)) C.set(key("local_play"), v);
       std::string reach = gv("local_reach", "wifi");
       if (v == "host" && choice_row("Who can join", "Online: also friends anywhere, with a code you give them. Your device opens one port on your router while the game runs. The code holds your internet address, so give it only to people you trust. The game's traffic is encrypted",
@@ -2653,6 +2664,108 @@ static void screen_best() {
     if (back_pressed()) back(); hints({{"A", "Select"}, {"B", "Back"}});
 }
 
+// ---------- Asterwake's own settings (aw.cpp): everything its Android app offers for a game that means something on this handheld ----------
+static void screen_aw() {
+    Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("Asterwake · " + g.name).c_str()); float w = page_begin("aw"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    const AwFacts f = aw_facts(g); const std::string tid = g.tid; auto gv = [&](const char *k, const char *def) { return C.game(tid, k, def); };
+    typedef std::vector<std::pair<std::string, std::string>> Opts;
+    auto pick = [&](const char *name, const char *label, const char *desc, const Opts &o) { std::string v = aw_get(tid, name); if (choice_row(label, desc, o, v, w)) aw_set(tid, name, v); };   // "" first: as the engine has it
+    ImGui::PushFont(F_REG, px(21)); ImGui::PushStyleColor(ImGuiCol_Text, v4(C_DIM)); ImGui::TextWrapped("Changes count from the next time you play. Automatic is what Asterwake chooses itself."); ImGui::PopStyleColor(); ImGui::PopFont();
+    section("Picture", true);
+    if (f.shared) {
+        const bool taken = gv("console_mode", "auto") != "auto";
+        if (taken) detail_row("Fast or Sharp", "Not used while Console mode is set to Handheld or Docked", w);
+        else pick("size", "Fast or Sharp", "How large a picture the game draws. Fast is less work for the graphics chip, Sharp is clearer", {{"", "Automatic"}, {"fast", "Fast"}, {"sharp", "Sharp"}});
+        focus_here();
+    }
+    pick("DM_SCENE_HOLD", "Hold full resolution", "Some games shrink their picture when they are busy. On keeps it sharp, Off lets the game do it and can run faster", {{"", "Automatic"}, {"1", "On"}, {"0", "Off"}}); focus_here();
+    pick("screen", "Screen scaling", "How the finished picture is scaled to the screen. Automatic follows Upscaler", {{"", "Automatic"}, {"nearest", "Nearest"}, {"bilinear", "Bilinear"}, {"bicubic", "Bicubic"}, {"fsr1", "FSR 1"}, {"sgsr1", "SGSR 1"}});
+    if (f.dlss) {
+        pick("DM_VK_DLSS", "In place of DLSS", "This game uses DLSS, which needs an NVIDIA chip. FSR 3.1 is sharp and steady, GSR 2 is smoother", {{"", "FSR 3.1"}, {"3", "GSR 2"}, {"2", "FSR 1"}, {"1", "Bilinear"}});
+        if (aw_get(tid, "DM_VK_DLSS") == "3") pick("DM_VK_GSR2_CLARITY", "Motion clarity", "Clearer can flicker in fast scenes", {{"", "Balanced"}, {"0", "Steadiest"}, {"1", "Steady"}, {"3", "Clear"}, {"4", "Clearest"}});
+        std::string d = aw_get(tid, "DM_VK_DLSS");
+        if (d.empty()) pick("DM_VK_FSR3_SHARP", "Sharpness", nullptr, {{"", "Default"}, {"0.00", "Off"}, {"0.17", "1"}, {"0.33", "2"}, {"0.67", "4"}, {"0.83", "5"}, {"1.00", "6"}});
+        else if (d != "1") pick("DM_VK_DLSS_SHARP", "Sharpness", nullptr, {{"", "Default"}, {"0", "Off"}, {"5", "5"}, {"10", "10"}, {"20", "20"}, {"25", "25"}, {"30", "30"}});
+    }
+    if (!f.shapes.empty()) { Opts o = {{"", "16:9"}}; for (auto &x : f.shapes) o.push_back({x.first, x.first});
+        pick("shape", "Picture shape", f.shared && g.state == GameState::NeedsRebuild ? "The game's own view, wider or taller. Press Build again first" : "The game's own view, wider or taller: for a screen of another shape", o); }
+    pick("DM_VK_STRETCH", "Stretch to the screen", "Fills the whole screen, whatever the picture's shape", {{"", "Off"}, {"1", "On"}});
+    pick("DM_VK_PICTURE_SIZE", "Picture size", "Smaller leaves a black border", {{"", "100 %"}, {"95", "95 %"}, {"90", "90 %"}, {"85", "85 %"}, {"80", "80 %"}, {"70", "70 %"}, {"60", "60 %"}, {"50", "50 %"}});
+    pick("textures", "Texture detail", "Softer textures use less memory. Automatic keeps full detail until memory runs short", {{"", "Automatic"}, {"full", "Full"}, {"soft", "Softer"}, {"softest", "Softest"}});
+    if (tid.rfind("04", 0) == 0 || f.shared) pick("DM_VK_RAY", "Ray tracing (experimental)", "For Switch 2 games that have it: reflections, shadows and light. It can cost much speed, and nobody has tried it in a real game yet", {{"", "Off"}, {"1", "On"}});
+
+    section("Speed");
+    if (!f.fps60.empty()) detail_row("60 fps", std::string("Your version of this game can run at 60 instead of 30. It ") + (gv("profile_fps", "1") == "1" ? "does: turn off Profile frame rate in Game settings for the game's own rate" : "does not now: turn on Profile frame rate in Game settings"), w);
+    else if (f.wants_build) detail_row("60 fps", "Your version of this game can run at 60 instead of 30. Press Build again once to add it", w);
+    if (f.full_speed) pick("DM_FPS_DECOUPLE", "Full game speed at low frame rates", "The game keeps its speed when the frame rate drops. Off: it slows down with it", {{"", "On"}, {"0", "Off"}});
+    if (f.steps) pick("DM_FPS_HOLD60", "Hold 60 fps", "A frame that takes too long plays a little slower instead of dropping the game to 30", {{"", "Off"}, {"1", "On"}});
+    pick("DM_VK_INSTANCE", "Group repeated objects", "Draws many copies of a thing in one go. Try it when a busy place is slow", {{"", "Automatic"}, {"1", "On"}, {"0", "Off"}});
+    pick("DM_VK_CLASSIC_RP", "Older drawing method", "Another way to hand the picture to the graphics chip. Try it when a game is slow or flickers", {{"", "Automatic"}, {"1", "On"}, {"0", "Off"}});
+    pick("DM_VK_OCCLUSION", "Skip visibility checks", "Treats everything as visible. Can be faster, and can show things that should be hidden", {{"", "Off"}, {"0", "On"}});
+    pick("DM_NVN_GPU_TS", "Graphics timing", "What the game is told about the graphics chip's work. A game that lowers its picture by it can look or run differently", {{"", "Automatic"}, {"1", "On"}, {"0", "Off"}});
+    if (tid == "010015100B514000") pick("DM_FPSLOCKER", "Frame clock (1.2.1)", "The game's clock follows the frame rate", {{"", "Off"}, {"1", "On"}});
+
+    section("Frame generation");
+    { static std::string dll; static Uint64 when = 0; if (!when || SDL_GetTicks() - when > 5000) { when = SDL_GetTicks() + 1; dll = lsfg_dll(); }
+      pick("framegen", "Frame generation", dll.empty() ? "Makes extra frames between the game's own, with Lossless Scaling from Steam. Needs your own copy: install it on Steam, or choose its Lossless.dll below" : "Makes extra frames between the game's own, so 30 fps moves like 60. Needs a steady game; buttons answer slightly later", {{"", "Off"}, {"auto", "Up to 60 fps"}, {"2", "2x frames"}, {"3", "3x frames"}, {"4", "4x frames"}});
+      if (!aw_get(tid, "framegen").empty()) {
+          pick("DM_LSFG_FLOW", "Motion detail", "Lower costs less", {{"", "50 %"}, {"25", "25 %"}, {"75", "75 %"}, {"100", "100 %"}});
+          pick("DM_LSFG_QUALITY", "Better frames", "Uses the larger model, at about four times the work", {{"", "Off"}, {"1", "On"}});
+          pick("DM_LSFG_MIN_FPS", "Only above", "No extra frames while the game itself runs slower than this", {{"", "30 fps"}, {"0", "Always"}, {"20", "20 fps"}, {"45", "45 fps"}}); }
+      link_row("Lossless.dll", dll.empty() ? "Not found. Choose the file" : "Ready. Choose another file", w, [] { browse("Choose Lossless.dll", home() + "/Downloads", false, {".dll"}, [](const std::string &p) {
+          std::string why; if (lsfg_install(p, why)) message("Lossless.dll is ready", "Turn on Frame generation for the games you want it in."); else message("Not added", why); }); }); }
+
+    if (!f.options.empty()) { section("This game's own");
+        for (auto &o : f.options) { std::string off = o.value == "0" ? "1" : "0", d = o.desc; pick(o.name.c_str(), o.label.c_str(), d.c_str(), {{"", "Automatic"}, {o.value, "On"}, {off, "Off"}}); }
+        if (tid == "0400486024DEC000") pick("DM_VK_VEGETATION", "Full vegetation", "Off: less grass and foliage, less work", {{"", "Automatic"}, {"1", "On"}, {"0", "Off"}}); }
+
+    section("Sound and controls");
+    pick("DM_AUDIO_VOLUME", "Volume", "This game's sound, below the handheld's own volume", {{"", "100 %"}, {"90", "90 %"}, {"80", "80 %"}, {"70", "70 %"}, {"60", "60 %"}, {"50", "50 %"}, {"40", "40 %"}, {"30", "30 %"}, {"20", "20 %"}, {"10", "10 %"}, {"0", "Off"}});
+    pick("DM_PAD_DEADZONE", "Stick dead zone", "Raise it when a stick drifts, lower it when small moves are lost", {{"", "10 %"}, {"0", "None"}, {"0.05", "5 %"}, {"0.15", "15 %"}, {"0.2", "20 %"}, {"0.25", "25 %"}, {"0.3", "30 %"}, {"0.4", "40 %"}});
+    pick("DM_PAD_STICK_SENS", "Stick sensitivity", nullptr, {{"", "100 %"}, {"0.5", "50 %"}, {"0.75", "75 %"}, {"1.25", "125 %"}, {"1.5", "150 %"}, {"2", "200 %"}});
+    pick("DM_MOTION_SENS", "Motion sensitivity", "For aiming by moving the handheld", {{"", "Automatic"}, {"0.25", "25 %"}, {"0.5", "50 %"}, {"0.75", "75 %"}, {"1", "100 %"}, {"1.5", "150 %"}, {"2", "200 %"}});
+    pick("time", "Time of day", "For a game whose day follows the console's clock. The handheld's own clock is not changed", {{"", "Now"}, {"6", "6 in the morning"}, {"9", "9 in the morning"}, {"12", "Noon"}, {"15", "3 in the afternoon"}, {"18", "6 in the evening"}, {"21", "9 in the evening"}, {"0", "Midnight"}});
+
+    section("Everything else");
+    link_row("All Asterwake switches", "Every switch the engine has, by name: for trying what somebody suggested, or a game that has a problem", w, [] { go(Screen::AwAll); g_focus_first = true; });
+    if (int n = aw_changed(tid)) link_row("Put everything here back", std::to_string(n) + (n == 1 ? " thing" : " things") + " changed for this game", w, [tid] { confirm("Put everything back?", "Every Asterwake setting of this game goes back to what the engine chooses itself.", "Put back", [tid] { aw_reset(tid); }); });
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (back_pressed()) back(); hints({{"A", "Change"}, {"Left / Right", "Choose"}, {"B", "Back"}});
+}
+static void screen_aw_all() {
+    Game g; if (!find_game(g_sel_tid, g)) { back(); return; } topbar(("All switches · " + g.name).c_str()); float w = page_begin("awall"); if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));
+    const std::string tid = g.tid; static char q[64]; if (const char *d = getenv("PNL_DEMO_FIND")) snprintf(q, sizeof q, "%s", d); bool typing = false;
+    ImGui::PushFont(F_SEMI, px(24)); ImGui::SetNextItemWidth(w); ImGui::InputTextWithHint("##awq", "Search by name or by what is wrong (also finds the engine's test switches)", q, sizeof q); typing |= ImGui::IsItemActive(); ImGui::PopFont();
+    const std::string want = lower(trim(q)); int shown = 0, more = 0; std::string area;
+    std::vector<const AwSwitch *> v;
+    for (auto &s : aw_switches()) {
+        if (!s.games.empty() && s.games.find(tid) == std::string::npos) continue;
+        const bool set = !aw_get(tid, s.name).empty(), dev = s.tier == "developer";
+        if (want.empty() ? dev && !set : (want.size() < 2 && !set) || lower(s.name + " " + s.label + " " + s.hint + " " + s.area).find(want) == std::string::npos) continue;
+        v.push_back(&s);
+    }
+    std::stable_sort(v.begin(), v.end(), [](const AwSwitch *a, const AwSwitch *b) { auto k = [](const AwSwitch *s) { return std::make_pair(s->tier == "developer", s->tier == "developer" ? std::string() : s->area); }; return k(a) < k(b); });
+    for (auto *s : v) {
+        const bool dev = s->tier == "developer"; if (++shown > 60) { more++; continue; }
+        if (std::string a = dev ? "Test switches" : s->area; a != area) { area = a; section(a.c_str(), shown == 1); }
+        std::string cur = aw_get(tid, s->name), d = s->hint; if (!d.empty()) d[0] = (char)toupper((unsigned char)d[0]); if (!dev && !d.empty()) d = "Try it if: " + s->hint;
+        if (!s->warn.empty()) d += (d.empty() ? "" : "\n") + s->warn; d += (d.empty() ? "" : "\n") + s->name;
+        if (s->type != "text" && !s->choices.empty()) {
+            std::vector<std::pair<std::string, std::string>> o = {{"", "Automatic"}}; bool in = cur.empty(); for (auto &c : s->choices) { o.push_back(c); in |= c.first == cur; } if (!in) o.push_back({cur, cur});
+            if (choice_row(s->label.c_str(), d.c_str(), o, cur, w)) aw_set(tid, s->name, cur); focus_here();
+        } else {   // a value to type in
+            static std::string at; static char b[160]; ImGui::PushID(s->name.c_str());
+            detail_row(s->name.c_str(), s->hint, w); ImGui::PushFont(F_REG, px(24)); ImGui::SetNextItemWidth(w);
+            char t[160]; snprintf(t, sizeof t, "%s", at == s->name ? b : cur.c_str());
+            if (ImGui::InputTextWithHint("##v", "Not set", t, sizeof t)) { at = s->name; snprintf(b, sizeof b, "%s", t); }
+            typing |= ImGui::IsItemActive(); if (ImGui::IsItemDeactivatedAfterEdit() && at == s->name) { aw_set(tid, s->name, trim(b)); at.clear(); }
+            ImGui::PopFont(); ImGui::PopID(); ImGui::Dummy(ImVec2(0, px(10)));
+        }
+    }
+    if (!shown) detail_row("Nothing found", want.size() < 2 ? "Type at least two letters" : "No switch of the engine matches \"" + std::string(q) + "\"", w);
+    if (more) detail_row((std::to_string(more) + " more").c_str(), "Type more of the name to see them", w);
+    ImGui::Dummy(ImVec2(0, px(40))); ImGui::EndChild(); if (!typing && back_pressed()) back(); hints({{"A", "Change"}, {"Left / Right", "Choose"}, {"B", "Back"}});
+}
+
 // ---------- Cheats: got from the public collection, and switched on or off before playing ----------
 static struct { std::atomic<int> state{0}; Game g; CheatsGot got; } g_chg; static std::string g_ch_tid; static std::vector<Cheat> g_ch; static bool g_ch_read = true;   // state 1: asking, 2: answered
 static void cheats_start(const Game &g) { if (g_chg.state) return; g_chg.g = g; g_chg.state = 1; std::thread([] { g_chg.got = cheats_get(g_chg.g); g_chg.state = 2; }).detach(); }
@@ -3022,6 +3135,7 @@ int main(int argc, char **argv) {
         if (sc && !strcmp(sc, "settings")) go(Screen::Settings);
         if (const char *lp = getenv("PNL_DEMO_PLAYERS")) for (std::string w; (int)players().size() < atoi(lp);) if (!player_add("Player " + std::to_string(players().size() + 1), w)) break;
         if (sc && !strcmp(sc, "gsettings")) { g_sel_tid = LIB.games[0].tid; go(Screen::GameSettings); }
+        if (sc && (!strcmp(sc, "aw") || !strcmp(sc, "awall"))) { if (const char *t = getenv("PNL_DEMO_TID")) LIB.games[0].tid = t; C.kv[LIB.games[0].tid + ".engine"] = "asterwake"; g_sel_tid = LIB.games[0].tid; go(!strcmp(sc, "aw") ? Screen::Aw : Screen::AwAll); }
         if (sc && (!strcmp(sc, "queue") || !strcmp(sc, "queuerun"))) { go(Screen::Queue); g_queue_pick = {LIB.games[1].tid, LIB.games[2].tid};
             if (!strcmp(sc, "queuerun")) { g_queue_on = true; int st = 3; for (int k : {0, 1, 2, 3, 4}) g_queue.push_back({LIB.games[k].tid, LIB.games[k].name, "", st == 3 ? (st = 2, 3) : k == 1 ? 2 : k == 2 ? 1 : 0});
                 g_queue_job = g_job = std::make_shared<Job>(); g_job->title = "Building"; g_job->running = true; g_job_tid = LIB.games[2].tid; g_job->progress = 0.62f; g_job->set_phase("Translating shaders (the longest step)"); } }
@@ -3141,6 +3255,8 @@ int main(int argc, char **argv) {
         case Screen::Shot: screen_shot(); break;
         case Screen::Buttons: screen_buttons(); break;
         case Screen::Best: screen_best(); break;
+        case Screen::Aw: screen_aw(); break;
+        case Screen::AwAll: screen_aw_all(); break;
         case Screen::Cheats: screen_cheats(); break;
         case Screen::Companions: screen_companions(); break;
         case Screen::Kits: screen_kits(); break;

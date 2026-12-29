@@ -147,7 +147,7 @@ void Job::cancel() {
 }
 static std::weak_ptr<Job> g_mem_job; static std::mutex g_mem_job_mu;   // the last game build started (mem_guard)
 std::shared_ptr<Job> start_job(const std::string &title, const std::string &log_path, std::vector<Step> steps) {
-    auto j = std::make_shared<Job>(); if (title.rfind("Building ", 0) == 0 || title.rfind("Trying ", 0) == 0) { std::lock_guard<std::mutex> l(g_mem_job_mu); g_mem_job = j; }
+    auto j = std::make_shared<Job>(); if (title.rfind("Building ", 0) == 0 || title.rfind("Trying ", 0) == 0 || title.rfind("Preparing ", 0) == 0) { std::lock_guard<std::mutex> l(g_mem_job_mu); g_mem_job = j; }
     j->title = title; j->log_path = log_path; j->running = true; j->started = now_s();
     std::thread([j, steps] {
         int rc = 0;
@@ -588,6 +588,7 @@ static std::map<std::string, std::vector<ProbeLine>> load_probe_cache() {
 }
 static std::string cache_key(const std::string &p) { struct stat st; if (stat(p.c_str(), &st)) return p; return p + "|" + std::to_string(st.st_size) + "|" + std::to_string(st.st_mtime); }
 
+static bool aw_whole(const std::string &pack) { return !is_file(pack + "/.swapping"); }   // no build of it was cut short while its code was replaced (pack_android.py SWAPPING)
 void refresh_build(Game &g) {
     g.build_dir = build_root_of(g.tid) + "/" + g.tid; g.new_dlc = 0;
     g.pack_dir.clear(); g.nup.clear(); g.direct_manifest.clear(); g.built_version.clear();
@@ -596,7 +597,7 @@ void refresh_build(Game &g) {
     if (g.cat && g.cat->s2) {   // a Switch 2 game: Cherry Native's pack, played from the game's own .nup or dump folder; its stamp names the engine's commit
         for (auto &l : split(tsv, '\n')) { auto c = split(l, '\t'); if (c.size() >= 2 && c[0] == "version") g.built_version = c[1]; }
         std::string stamp = trim(read_file(g.build_dir + "/.pnl-built"));
-        if (!tsv.empty() && !stamp.empty()) g.pack_dir = pack;
+        if (!tsv.empty() && !stamp.empty() && aw_whole(pack)) g.pack_dir = pack;
         g.state = g.pack_dir.empty() ? GameState::NeedsBuild : stamp == "s2 " + trim(read_file(P.cherry_src + "/CHERRY_COMMIT")) + " " + std::to_string(g.version) ? GameState::Ready : GameState::NeedsRebuild;
         std::string icon = P.cache + "/icons/" + g.tid + ".png"; g.icon_path = is_file(icon) ? icon : "";
         return;
@@ -626,7 +627,7 @@ void refresh_build(Game &g) {
     }
     if (aw_mode(g)) {   // Asterwake's build of a Switch 1 game: its own pack (aw_dir), made from the game's .nup (the Peanuts build's, or one imported for it)
         std::string d = aw_dir(g), pack = d + "/" + g.tid + "-work/android-pack", stamp = trim(read_file(d + "/.pnl-built"));
-        g.pack_dir = is_file(pack + "/pack.tsv") && !stamp.empty() ? pack : ""; g.direct_manifest.clear();
+        g.pack_dir = is_file(pack + "/pack.tsv") && !stamp.empty() && aw_whole(pack) ? pack : ""; g.direct_manifest.clear();
         g.built_version.clear(); for (auto &l : split(read_file(pack + "/pack.tsv"), '\n')) { auto c = split(l, '\t'); if (c.size() >= 2 && c[0] == "version") g.built_version = c[1]; }
         g.state = g.pack_dir.empty() ? GameState::NeedsBuild : stamp == aw_stamp(g) ? GameState::Ready : GameState::NeedsRebuild;
     }
@@ -789,6 +790,8 @@ std::vector<Game> Library::snapshot() { std::lock_guard<std::mutex> g(mu); retur
 // the libraries of the shaders made while the game runs (live_shaders_start)
 static std::string live_lib_dir(const std::string &tid) { return P.data + "/live-shaders/" + tid; }
 // ---------- build ----------
+static int aw_prepare(Job &j, const Game &g);
+static std::string aw_game_record();
 std::shared_ptr<Job> build_job(const Game &g0, bool force) {
     Game g = g0;
     std::string log = P.logs + "/build-" + g.tid + "-" + now_stamp() + ".log";
@@ -806,9 +809,9 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                 j.set_phase("Preparing Asterwake's packer");
                 if (!cherry_ok(&why)) { j.add_line("[RED] " + why); return 1; }
                 std::string d = aw_dir(g);
-                mkdirs(d); unlink((d + "/.pnl-built").c_str());
+                mkdirs(d);   // the build in place stays and can be played: the packer changes nothing of it until the new code is whole, and marks the moment it does (aw_whole)
                 std::string pack = d + "/" + g.tid + "-work/android-pack", src = g.base;
-                auto env = tool_env();
+                auto env = tool_env(); env.push_back("NX_GAME_RECORD=" + aw_game_record());
                 if (!s2 && !g.is_nup) {   // a Switch 1 game's files: the Peanuts build's .nup when it holds this update, else one imported for Asterwake (nximport_cli, as peanuts_build.py makes it)
                     std::string pv; for (auto &l : split(read_file(g.build_dir + "/" + g.tid + "-work/android-pack/pack.tsv"), '\n')) { auto c = split(l, '\t'); if (c.size() >= 2 && c[0] == "version") pv = c[1]; }
                     if (!g.nup.empty() && is_file(g.nup) && pv == std::to_string(g.version)) { src = g.nup; j.add_line("Using the game files of the Peanuts build: " + basename_of(src)); }
@@ -939,6 +942,7 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                 // A Switch 2 game built for the shared host before this release had its own program (Splatoon Raiders): that build, in asterwake/, is not played any more
                 if (std::string old = d + "/asterwake"; s2 && is_file(old + "/.aw-src") && !is_file(old + "/game.nup") && src.rfind(old + "/", 0) != 0) {
                     run_capture({"rm", "-rf", old}, {}, ro); j.add_line("Removed the earlier build made for Asterwake's shared program"); }
+                if (C.on("prepare_shaders", true)) { Game b = g; refresh_build(b); if (int r = aw_prepare(j, b)) return r; }
                 j.set_phase("Ready to play"); j.progress = 1.f;
                 return 0;
             }
@@ -1282,13 +1286,32 @@ static void player_env(std::vector<std::string> &env) {
     env.push_back(std::string("DM_USERS=") + UID + ":" + n);
 }
 
-static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &error) {
-    std::string host = aw_host(g.tid);
+// link: Asterwake's Link Play (Pokopia), which joins and hosts by the same lines
+static void coop_env(const Game &g, std::vector<std::string> &env, bool link = false) {
+    // Peanuts Local (Game settings › Local play): the start lines upstream's app writes (android dev.peanuts.local.ArmedStart.lines). Host: the game's own
+    // local play makes the room; join: the host's room, by its room code or address. A DM_COOP line in the extra environment wins ("DM_COOP=off": none)
+    { std::string lm = C.game(g.tid, "local_play", "off"), jh; int jp = 0;
+      std::string key; bool join = lm == "join" && local_join_parse(C.game(g.tid, "local_join", ""), jh, jp), net = join && online_join_parse(C.game(g.tid, "local_join", ""), jh, jp, key);
+      if (lm == "host" && C.game(g.tid, "local_reach", "wifi") == "online") {   // an online room (online.cpp): the port is opened on the router now and closed when the game ends (play_poll)
+          key = online_secret(); net = !key.empty();
+          bool off = false; for (auto &l : split(C.get(g.tid + ".env"), '\n')) if (trim(l).rfind("DM_COOP=", 0) == 0) off = true;   // the extra environment's own DM_COOP
+          if (net && !off) { OnlineRoom o = online_host_begin(key, C.get("online_address")); jp = o.port; env.push_back("PNL_ONLINE_CODE=" + o.code); env.push_back("PNL_ONLINE_NOTE=" + o.note); }
+      }
+      if (lm == "host" || join) {
+          env.push_back(lm == "host" && link ? "DM_COOP=host:" + std::to_string(jp ? jp : 47600) : lm == "host" ? "DM_COOP=auto" + (jp && jp != 47600 ? ":" + std::to_string(jp) : std::string()) : "DM_COOP=join:" + jh + ":" + std::to_string(jp));
+          env.push_back("DM_COOP_DISCOVERY=0"); env.push_back("DM_UID=" + local_player_id()); env.push_back("DM_COOP_MODS=" + local_mods_value(g.tid));
+          env.push_back(net ? "DM_COOP_INTERNET=1" : "DM_COOP_INTERNET=0"); env.push_back("DM_COOP_ROOM=" + key);
+          if (net) env.push_back("DM_COOP_ACCESS=code");
+      } }
+}
+// The program of a Switch 2 game (or a game on Asterwake) and the environment of its start; its shaders are made before play with the same one (aw_prepare)
+static int s2_env(const Game &g, std::string &host, std::vector<std::string> &env, std::string &error) {
+    host = aw_host(g.tid);
     if (host.empty()) { error = "This release has no Asterwake engine for " + g.tid + "."; return -1; }
     if (g.pack_dir.empty()) { error = "This game is not built yet."; return -1; }
     std::string src = g.base;
     if (!(g.cat && g.cat->s2)) { src = trim(read_file(aw_dir(g) + "/.aw-src")); if (src.empty() || !(is_file(src) || is_dir(src))) { error = "The game files this build was made from are gone: press Build again."; return -1; } }
-    std::string out; std::vector<std::string> env; std::string save_id = g.tid;
+    std::string out, save_id = g.tid;
     std::vector<std::string> la = {P.python, P.engine + "/pnl_tool.py", "s2-launch", g.pack_dir, src, P.data};
     if (aw_generic(g.tid)) la.push_back("generic");   // a pack made with Asterwake's own profile: its runtime part for the shared host (game.generic.tsv)
     int rc = run_capture(la, tool_env(), out);
@@ -1313,13 +1336,15 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
       if (pages > 0 && psz > 0 && (double)pages * psz < 14.0 * 1073741824.0) env.push_back("DM_VK_IMG_LIMIT_MB=2300"); }
     env.push_back("DM_VK_PRUNE_MS=3");
     // Splatoon Raiders, as Alpine sets it (ci/aw/patch_raiders.py): render target caches held by the picture and not its address, images drawn over let go with a limit on the time
-    // that takes, small submissions while the GPU waits, a short wait at a contended lock, and its cheaper descriptor and view bookkeeping. The game's own extra settings win
-    if (g.tid == "0400380020056000") env.insert(env.end(), {"DM_VK_RT_SERIAL=1", "DM_VK_IMG_SUPERSEDE=1", "DM_VK_IMG_SUP_MS=2", "DM_VK_CRUMBS=1", "DM_VK_CHUNK_DRY=48", "DM_OOT_SHORT_YIELD=1", "DM_VK_REPLAY_HOT=1", "DM_VK_TEX_SCOPED=1", "DM_VK_PUSH_DELTA=1", "DM_QOS_MAP=1", "DM_VK_IMG_LIMIT_WS=30",
+    // that takes, a short wait at a contended lock, and its cheaper descriptor and view bookkeeping. The game's own extra settings win
+    if (g.tid == "0400380020056000") env.insert(env.end(), {"DM_VK_RT_SERIAL=1", "DM_VK_IMG_SUPERSEDE=1", "DM_VK_IMG_SUP_MS=2", "DM_VK_CRUMBS=1", "DM_OOT_SHORT_YIELD=1", "DM_VK_REPLAY_HOT=1", "DM_VK_TEX_SCOPED=1", "DM_VK_PUSH_DELTA=1", "DM_QOS_MAP=1", "DM_VK_IMG_LIMIT_WS=30",
         // a GPU reset and a refused submission are gone past (ci/aw/pnl_gpureset.c); lighter shading while the GPU is over its budget (ci/aw/pnl_vrs.h); one frame in 900 timed by pass for the log
         "PNL_RESET_GO_ON=4", "PNL_VRS=1", "DM_VK_GPUPROF=900"});
     // A game whose speed follows its measured frame rate (Donkey Kong Bananza, Splatoon Raiders), as Asterwake's own launcher starts it: shown on the screen's own tick, up to 60. Without
     // these the game waits out its own longer interval when a frame comes late
     if (("\n" + read_file(g.pack_dir + "/game.tsv")).find("\nfps_decouple\tsead") != std::string::npos) env.insert(env.end(), {"PNL_PACED=1", "DM_PRESENT_INTERVAL=display", "DM_PRESENT_HZ=60", "DM_FPS_TARGET=0", "DM_FPS_LIMIT=60"});
+    // Shader parts made before play (aw_prepare) are found with this; without them it changes nothing but where a pipeline's parts are kept. As Asterwake's own app sets it for Turnip
+    env.insert(env.end(), {"DM_VK_PARTS=1", "DM_VK_CLIP_CONTROL=1", "DM_VK_VIN_RAW=1", "DM_VK_PARTS_MB=2048", "DM_VK_IMPORT_PROGRESS=" + temp + "/gpu-pass"});
     std::string mode = C.game(g.tid, "console_mode", "auto"); if (mode == "handheld") env.push_back("DM_OPMODE=0"); else if (mode == "docked") env.push_back("DM_OPMODE=1");
     // Game resolution: a Switch 2 game that sizes its scenes by the console's graphics scale; its size sets the scale and the mode together (over Console mode)
     { std::string want = C.game(g.tid, "graphics_scale", "");
@@ -1328,10 +1353,72 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
           env.push_back("DM_GRAPHICS_SCALE=" + std::to_string(r.scale)); env.push_back(std::string("DM_OPMODE=") + (r.handheld ? "0" : "1")); break; } }
     // RAM saver: big pools in a file is this engine's default already on a handheld with 12 GB, so here it also leaves the finest level out of large textures (a quarter of
     // their memory each) and holds the texture cache lower
-    if (C.game(g.tid, "ram_saver", "0") == "1") {
+    if (C.game(g.tid, "ram_saver", "0") != "0") {
         for (auto &e : env) if (e.rfind("DM_VK_IMG_LIMIT_MB=", 0) == 0) e = "DM_VK_IMG_LIMIT_MB=1600";
         env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); env.push_back("DM_VK_TEX_SOFT=1"); }
     { std::string l = C.game(g.tid, "language", ""); if (l.empty()) l = system_lang_code(); if (!l.empty()) env.push_back("DM_LANG=" + l); }
+    aw_settings_env(g, temp, env);   // everything else of Game settings and its Asterwake page (aw.cpp)
+    return 0;
+}
+static std::string aw_game_record() { return P.data + "/temp/aw-game"; }
+// The player's own extra lines, which win
+static void own_env_lines(const std::string &tid, std::vector<std::string> &env) {
+    for (auto &l : split(C.get(tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }
+}
+static std::string aw_prep_pid_file(const std::string &tid) { return P.data + "/temp/" + tid + "/gpu-pass.pid"; }
+// A pass that makes this game's shaders (aw_prepare, of this launcher or another one) ends before the game starts: both write the same pipeline cache. It saves what it made
+static void aw_prep_stop(const std::string &tid) {
+    pid_t p = (pid_t)atoi(read_file(aw_prep_pid_file(tid)).c_str()); if (p <= 1) return;
+    auto ours = [p] { std::string c = read_file("/proc/" + std::to_string(p) + "/cmdline"); return c.find("nxhost_") != std::string::npos && c.find("--prepare") != std::string::npos; };
+    if (ours()) kill(p, SIGTERM);
+    for (int i = 0; i < 60 && ours(); i++) usleep(100000);
+    if (ours()) kill(p, SIGKILL);
+    unlink(aw_prep_pid_file(tid).c_str());
+}
+static bool aw_has_library(const Game &g) {
+    bool yes = false; std::string sd = g.pack_dir + "/shaders"; DIR *d = g.pack_dir.empty() ? nullptr : opendir(sd.c_str()); if (!d) return false;
+    while (dirent *e = readdir(d)) if (!strncmp(e->d_name, "v-", 2) && is_file(sd + "/" + e->d_name + "/dmsh_vk.lib")) yes = true;
+    closedir(d); return yes;
+}
+bool aw_can_prepare(const Game &g) { return aw_mode(g) && !g.pack_dir.empty() && aw_has_library(g); }
+// Asterwake 2.0's shaders before play (ci/aw/patch_prepare.py): every compute shader and every pipeline part the game's files name is compiled by the handheld's own driver
+// and kept, so the game does not stop for them. What does not work out here is made in play as before: never an error of the build. 130: stopped by the player
+static int aw_prepare(Job &j, const Game &g) {
+    std::string host, error; std::vector<std::string> env;
+    if (!aw_can_prepare(g)) return 0;
+    j.set_phase("Getting its shaders ready to play"); j.progress = -1.f;
+    if (s2_env(g, host, env, error)) { j.add_line("Its shaders are made while you play: " + error); return 0; }
+    own_env_lines(g.tid, env);
+    const std::string base = P.data + "/temp/" + g.tid + "/gpu-pass", pidf = aw_prep_pid_file(g.tid);
+    env.insert(env.end(), {"DM_VK_PREWARM=0", "DM_VK_PREWARM_SEED=0", "DM_VK_PSO_ASYNC=0", "DM_VK_CS_ASYNC=0", "DM_VK_LAYER=0", "NX_HEADLESS=1", "NX_COMPANION_PANEL=0", "DM_AUDIO=0"});   // (GpuPrepareService.java's)
+    env.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
+    j.add_line("The build is ready. Now its shaders are made for this handheld, so that they do not hold the game up. You can press Stop and play: what is made stays, and the rest is made while you play");
+    auto place = [&] { return read_file(base) + read_file(base + ".parts") + read_file(base + ".logged"); };
+    std::string was = place(); int rc = 0, still = 0;
+    for (int run = 0; run < 40 && !j.cancelled; run++) {
+        rc = job_run(j, {"sh", "-c", "cd \"$1\" && echo $$ > \"$3\" && exec \"$2\" --prepare", "sh", g.pack_dir, host, pidf}, env, [](Job &jj, const std::string &l) {
+            unsigned d = 0, t = 0; char ph[128] = "";
+            if (sscanf(l.c_str(), "progress %u %u %127[^\n]", &d, &t, ph) >= 2 && t) { jj.progress = (float)d / (float)t; if (*ph) jj.set_phase(std::string("Getting ready to play: ") + ph); }
+        });
+        unlink(pidf.c_str());
+        if (j.cancelled) return 130;
+        if (rc == 0 || rc >= 100 && rc < 120) break;   // done, or an error of the pass itself
+        std::string now = place(); still = now == was ? still + 1 : 0; was = now;   // out of memory for now, or the driver ended it (it leaves that shader out the next time): on from there
+        if (still >= 3) break;
+        if (rc == 1) for (int i = 0; i < 30 && !j.cancelled; i++) usleep(100000);
+    }
+    if (j.cancelled) return 130;
+    j.add_line(rc == 0 ? "Its shaders are ready" : "Not all of its shaders could be made ahead (" + std::to_string(rc) + "): the rest is made while you play");
+    return 0;
+}
+std::shared_ptr<Job> aw_prepare_job(const Game &g0) {
+    Game g = g0; mkdirs(P.logs);
+    return start_job("Preparing " + g.name, P.logs + "/" + g.tid + "-prepare-" + now_stamp() + ".log", {[g](Job &j) { return aw_prepare(j, g); }});
+}
+static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &error) {
+    std::string host; std::vector<std::string> env;
+    aw_prep_stop(g.tid);
+    if (s2_env(g, host, env, error)) return -1;
     // The bottom screen: the same companion package Peanuts uses (Game settings › Companion package; converted Android modules run on libpnl_bionic.so, which
     // LD_LIBRARY_PATH below finds), put in place as for Peanuts and shown by Asterwake on the Thor's lower panel (linux/host/companion_panel.c: Gamescope's lease)
     { bool on = C.game(g.tid, "bottom_screen", "1") == "1"; std::string why;
@@ -1355,10 +1442,11 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     env.push_back("PNL_THEME=" + ui_theme()); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());
     fps_cap_env(g, env);
     shelf_play_env(g, env);   // power, screenshots, the button map, cheats
-    for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
+    if (aw_facts(g).link_play) coop_env(g, env, true);
+    own_env_lines(g.tid, env);
     log_path = P.logs + "/" + g.tid + "-" + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
-    if (fd < 0) { error = "Cannot write the log " + log_path; return -1; }
+    if (fd < 0) { error = "Cannot write the log " + log_path; online_host_end(); return -1; }
     std::string head = "Peanuts Native " + P.version + " (Switch 2: Asterwake " + trim(read_file(P.cherry_src + "/CHERRY_COMMIT")).substr(0, 12) + ") — " + g.name + " [" + g.tid + "] " + version_display(g.version) + "\n";
     for (auto &e : env) head += "  " + log_env_line(e) + "\n";
     if (write(fd, head.data(), head.size()) < 0) {}
@@ -1367,7 +1455,8 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({"sh", "-c", "cd \"$1\" && exec \"$2\" \"$1\"", "sh", g.pack_dir, host}, e2, fd, true);
     close(fd);
-    if (pid < 0) { error = "The Switch 2 engine did not start."; clocks(false); gpu_memory("free"); return -1; }
+    if (pid < 0) { error = "The Switch 2 engine did not start."; clocks(false); gpu_memory("free"); online_host_end(); return -1; }
+    write_file(aw_game_record(), "state=running\npid=" + std::to_string(pid) + "\n");   // a build of a game in play puts its new code in place when the game has ended (pack_android.py game_running)
     mem_guard(pid, log_path);
     shelf_play_begin(g);
     aw_layer_start(pid, g);
@@ -1599,7 +1688,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // 20 s otherwise), and its small command lists lie closer together than the memory it hands out for them
     if (!aw && g.tid == "01009B90006DC000") { env.push_back("DM_CORE_LOCK_SECS=0"); env.push_back("PNL_CMD_RECLAIM=write"); }
     std::string mode = C.game(g.tid, "console_mode", "auto"); if (mode == "handheld") env.push_back("DM_OPMODE=0"); else if (mode == "docked") env.push_back("DM_OPMODE=1");
-    if (C.game(g.tid, "ram_saver", "0") == "1") { env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); }
+    if (C.game(g.tid, "ram_saver", "0") != "0") { env.push_back("DM_MEM_FILEBACK=1"); env.push_back("DM_MEM_FILEBACK_KINDS=shader,texture"); }
     // the Upscaler (as the Android app's GameUpscaler): what runs in place of a game's own neural upscaler and how a smaller picture is scaled to the screen.
     // nearest, bilinear, fsr (FSR 1, with its sharpness), native (the game's network), sgsr (Snapdragon Game Super Resolution 1, the default)
     { std::string up = C.game(g.tid, "upscaler", "sgsr"), sh = C.game(g.tid, "upscaler_sharp", "0.25");
@@ -1637,21 +1726,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     env.push_back("PNL_GYRO=" + C.game(g.tid, "gyro", "1"));
     env.push_back("PNL_RUMBLE=" + C.game(g.tid, "rumble", "1"));
     env.push_back("PNL_QUIT_COMBO=" + C.get("quit_combo", "1"));
-    // Peanuts Local (Game settings › Local play): the start lines upstream's app writes (android dev.peanuts.local.ArmedStart.lines). Host: the game's own
-    // local play makes the room; join: the host's room, by its room code or address. A DM_COOP line in the extra environment wins ("DM_COOP=off": none)
-    { std::string lm = C.game(g.tid, "local_play", "off"), jh; int jp = 0;
-      std::string key; bool join = lm == "join" && local_join_parse(C.game(g.tid, "local_join", ""), jh, jp), net = join && online_join_parse(C.game(g.tid, "local_join", ""), jh, jp, key);
-      if (lm == "host" && C.game(g.tid, "local_reach", "wifi") == "online") {   // an online room (online.cpp): the port is opened on the router now and closed when the game ends (play_poll)
-          key = online_secret(); net = !key.empty();
-          bool off = false; for (auto &l : split(C.get(g.tid + ".env"), '\n')) if (trim(l).rfind("DM_COOP=", 0) == 0) off = true;   // the extra environment's own DM_COOP
-          if (net && !off) { OnlineRoom o = online_host_begin(key, C.get("online_address")); jp = o.port; env.push_back("PNL_ONLINE_CODE=" + o.code); env.push_back("PNL_ONLINE_NOTE=" + o.note); }
-      }
-      if (lm == "host" || join) {
-          env.push_back(lm == "host" ? "DM_COOP=auto" + (jp && jp != 47600 ? ":" + std::to_string(jp) : std::string()) : "DM_COOP=join:" + jh + ":" + std::to_string(jp));
-          env.push_back("DM_COOP_DISCOVERY=0"); env.push_back("DM_UID=" + local_player_id()); env.push_back("DM_COOP_MODS=" + local_mods_value(g.tid));
-          env.push_back(net ? "DM_COOP_INTERNET=1" : "DM_COOP_INTERNET=0"); env.push_back("DM_COOP_ROOM=" + key);
-          if (net) env.push_back("DM_COOP_ACCESS=code");
-      } }
+    coop_env(g, env);
     // Online play on Rustendo (rustendo.cpp), for a game its servers run, with an account signed in: the engine's online code gets its token, addresses and keys
     std::string online_off; if (replay.empty()) online_off = rustendo_play_begin(g, env);
     // Shaders made while the game runs (Game settings › Make missing shaders while playing, on by default): the host saves each shader its library lacks

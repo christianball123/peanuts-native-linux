@@ -422,7 +422,9 @@ def s2_launch(pack_dir, game, data, generic=False):
             if k not in kv: fail(f'Asterwake\'s profile of this game has no {k}')
             g.append(f'{k}\t{kv[k]}')
         g += [f'sys_resource\t{kv.get("sys_resource", "0x2000000")}', f'mem_used\t{kv.get("mem_used", "0x4000000")}',
-              f'op_mode\t{"handheld" if kv.get("op_mode") == "handheld" else "console"}', '\t'.join(x.strip() for x in b[0]), 'provisional\t1', 'graphics\tnvn']
+              f'op_mode\t{"handheld" if kv.get("op_mode") == "handheld" else "console"}', '\t'.join(x.strip() for x in b[0]), 'provisional\t1',
+              'graphics\t' + (kv['graphics'] if kv.get('graphics') in ('nvn', 'vulkan', 'gl') else 'nvn')]
+        if kv.get('shader_key_skip') == '0x770+0x78': g.append('shader_key_skip\t0x770+0x78')   # the split left this range out of the keys
         prof = pack_dir / 'game.generic.tsv'
         prof.write_text('\n'.join(g) + '\n', encoding='utf-8')
     else:

@@ -196,6 +196,23 @@ void helpers_ask_again();    // after a setup
 std::string clocks_installer_path();              // writes the one-time installer script and returns its path
 
 // ---------- Build and play ----------
+// ---------- Asterwake's own settings (aw.cpp) ----------
+struct AwSwitch { std::string name, tier, area, label, hint, type, def, warn, games; std::vector<std::pair<std::string, std::string>> choices; };   // tier: friendly, advanced or developer; choices: value, text
+struct AwOption { std::string name, label, desc, value, needs, implies; };   // an option row of a game's own profile
+struct AwFacts {   // what a game's build and its exact version have
+    std::string build, start, env, fps60;   // main's build ID; how the version starts; lines of every start; those of its 60 fps
+    std::vector<std::pair<std::string, std::string>> shapes;   // picture shapes: "21:9", the variant that lays it out ("" none)
+    std::vector<AwOption> options;
+    bool shared = false, generated = false, measured = false, paced = false, full_speed = false, steps = false, dlss = false, link_play = false, hand60 = false, main60 = false, fixed60 = false, wants_build = false;
+};
+AwFacts aw_facts(const Game &g);
+const std::vector<AwSwitch> &aw_switches();
+std::string aw_get(const std::string &tid, const std::string &name); void aw_set(const std::string &tid, const std::string &name, const std::string &v);   // "": as the engine has it
+int aw_changed(const std::string &tid); void aw_reset(const std::string &tid);
+std::string lsfg_dll(); bool lsfg_install(const std::string &from, std::string &why);   // Lossless.dll for frame generation
+void aw_settings_env(const Game &g, const std::string &temp, std::vector<std::string> &env);
+bool aw_can_prepare(const Game &g);                       // a built game on Asterwake with a shader library: its shaders can be made before play
+std::shared_ptr<Job> aw_prepare_job(const Game &g);
 std::shared_ptr<Job> build_job(const Game &g, bool force);   // a game without a profile, or with an experimental one, is built with PNL_NEW_PROFILE (Try it anyway)
 struct PlayResult { int rc = 0; bool crashed = false; std::string log; double seconds = 0; };
 // ---------- Online play on Rustendo (rustendo.cpp) ----------

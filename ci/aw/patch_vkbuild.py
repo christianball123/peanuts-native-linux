@@ -37,7 +37,7 @@ ed = [
             env, argv, path = json.dumps(dict(os.environ)), json.dumps(sys.argv), json.dumps(sys.path)
             for i in range(n):
                 it = ci.create(); self.interps.append(it)
-                it.prepare_main(argv=argv, path=path, env=env, script=os.path.abspath(__file__), cfg=json.dumps({'id': i, 'w': w, 'threads': t}),
+                it.prepare_main(argv=argv, path=path, env=env, script=os.path.abspath(__file__), cfg=json.dumps({'id': i, 'w': w, 'threads': t, 'split_scope': globals().get('_split_scope')}),
                                 gate=self.gate, jobs=self.jobs, results=self.results, stop=self.stop)
                 it.exec(WORKER_SETUP)   # one at a time: the environment is the process's
             for it in self.interps:
@@ -54,7 +54,7 @@ ed = [
                 env, argv, path = json.dumps(dict(os.environ)), json.dumps(sys.argv), json.dumps(sys.path)
                 for i in range(n):
                     it = ci.create(); self.interps.append(it)
-                    it.prepare_main(argv=argv, path=path, env=env, script=os.path.abspath(__file__), cfg=json.dumps({'id': i, 'w': w, 'threads': t}),
+                    it.prepare_main(argv=argv, path=path, env=env, script=os.path.abspath(__file__), cfg=json.dumps({'id': i, 'w': w, 'threads': t, 'split_scope': globals().get('_split_scope')}),
                                     gate=self.gate, jobs=self.jobs, results=self.results, stop=self.stop)
                     it.exec(WORKER_SETUP)   # one at a time: the environment is the process's
                 for it in self.interps:
@@ -72,7 +72,7 @@ ed = [
         main.__spec__ = None   # (spawn would run this script again in each child as its __main__)
         try:
             for i in range(n):
-                p = ctx.Process(target=pnl_vkproc.run, args=(argv, path, env, script, json.dumps({'id': i, 'w': w, 'threads': t, 'proc': 1}),
+                p = ctx.Process(target=pnl_vkproc.run, args=(argv, path, env, script, json.dumps({'id': i, 'w': w, 'threads': t, 'proc': 1, 'split_scope': globals().get('_split_scope')}),
                                                             self.gate, self.jobs, self.results, self.stop), daemon=True)
                 p.start(); self.interps.append(p)
         finally:

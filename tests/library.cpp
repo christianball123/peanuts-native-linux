@@ -348,11 +348,38 @@ static void test_files(const std::string &base) {   // gamefiles.cpp: DLC of a b
     g.name = "Pokémon Violet"; g.state = GameState::Ready; check(shelves().size() == 3 && shelf_add(" Rainy\tdays ") && !shelf_add("rainy days") && !shelf_add(" "), "a new shelf"); shelf_put("Rainy days", tid, true); game_hide(tid, true); shelves_reload(); check(shelves().size() == 4 && shelves()[3].games.count(tid) && game_hidden(tid), "kept");
     check(!library_shows(g, "", "") && library_shows(g, "hidden", "") && library_shows(g, "", "pokemon"), "hidden, but found"); game_hide(tid, false); check(library_shows(g, "shelf:Rainy days", "") && !library_shows(g, "shelf:Finished", "") && library_shows(g, "ready", "vio poke") && !library_shows(g, "", "mario") && library_shows(g, "dlc", "") && !library_shows(g, "favorites", ""), "what shows"); shelf_remove("Rainy days"); check(shelves().size() == 3, "gone"); C.kv.clear(); build_places_reload();
 }
+// Asterwake's settings (aw.cpp): what a pack and its version have, and the lines a start gets
+static void test_aw(const std::string &base) {
+    const std::string src = P.cherry_src = base + "/aw", tid = "0100000000000A00", pack = base + "/awpack"; P.cherry_bin = base + "/awbin"; mkdirs(src); mkdirs(pack + "/fps60"); mkdirs(P.cherry_bin); write_file(P.cherry_bin + "/nxhost_generic", "x");
+    const std::string id = "00112233445566778899aabbccddeeff", id2 = "0123456789abcdef0123456789abcdef";
+    write_file(src + "/aw_switches.tsv", "DM_ONE\tadvanced\tMemory\tOne\tit is slow\tchoice\tOff=0;On=shader,texture\tOn\t\t\nDM_TWO\tadvanced\tMemory\tTwo\t\tnumber\t0..120 fps|0,30\t30\t\t\nLD_PRELOAD\tadvanced\tx\tx\t\ttext\t\t\t\t\n");
+    write_file(src + "/aw_versions.tsv", id + "\t\t\t\t\thand\t\tmain fixed DM_FPS_TARGET=60 DM_FPS_HOLD=off\n" + id2 + "\tmain\t21:9,4:3\t\t1\t1920x1080\t\t\n");
+    auto &sw = aw_switches(); check(sw.size() == 2 && sw[0].choices[1].first == "shader,texture" && sw[1].choices[1] == std::make_pair(std::string("30"), std::string("30 fps")), "switches");
+    Game g; g.tid = tid; g.pack_dir = pack; write_file(pack + "/game.tsv", "title_id\t" + tid + "\nprovisional\t1\n"); write_file(pack + "/pack.tsv", "version\t0\nbuild\tmain=" + id + "\n");
+    auto lines = [&] { std::vector<std::string> e; aw_settings_env(g, base + "/t", e); return e; };
+    auto in = [](const std::vector<std::string> &e, const std::string &l) { return std::count(e.begin(), e.end(), l); };
+    auto other = [&](const std::string &d) { Game x = g; x.pack_dir = d; aw_facts(x); };   // (kept until the build changes)
+    auto e = lines(); check(!in(e, "DM_PATCH_VARIANT=fps60") && in(e, "DM_OPMODE=0") && !in(e, "DM_AUTO_MODE=1") && aw_facts(g).wants_build, "60 fps needs its second main");
+    write_file(pack + "/main.android.key", "k\n"); write_file(pack + "/fps60/main.android.key", "k variant=fps60 1\n"); write_file(pack + "/fps60/main.patched.bin", "x"); other("");
+    e = lines(); check(in(e, "DM_PATCH_VARIANT=fps60") == 1 && in(e, "DM_FPS_TARGET=60") == 1 && in(e, "DM_FPS_HOLD=off") == 1, "60 fps");
+    C.set(tid + ".fps_cap", "30"); check(!in(lines(), "DM_PATCH_VARIANT=fps60"), "the limit wins"); C.set(tid + ".fps_cap", "0"); C.set(tid + ".profile_fps", "0"); check(!in(lines(), "DM_PATCH_VARIANT=fps60"), "the game's own rate"); C.set(tid + ".profile_fps", "1");
+    write_file(pack + "/game.tsv", "title_id\t" + tid + "\n"); other(""); e = lines(); check(!in(e, "DM_PATCH_VARIANT=fps60") && in(e, "DM_FPS_TARGET=60") && !in(e, "DM_OPMODE=0"), "a build of the game's own profile has its 60 fps in the main it plays");
+    write_file(pack + "/game.tsv", "title_id\t" + tid + "\nprovisional\t1\n");
+    write_file(pack + "/pack.tsv", "version\t0\nbuild\tmain=" + id2 + "\n"); other("");
+    e = lines(); check(in(e, "DM_WINDOW_SIZE=1920x1080") && !in(e, "DM_AUTO_MODE=1") && in(e, "DM_SCENE_HOLD=auto") && in(e, "DM_VK_NDSR=4") && in(e, "DM_VK_PRESENT_SCALE=sgsr1") && aw_facts(g).shapes.size() == 2, "a version's size");
+    aw_set(tid, "size", "fast"); aw_set(tid, "shape", "21:9"); aw_set(tid, "DM_SCENE_HOLD", "1"); aw_set(tid, "textures", "softest"); aw_set(tid, "framegen", "2"); aw_set(tid, "DM_ONE", "shader,texture"); aw_set(tid, "time", "18"); C.set(tid + ".fps_cap", "40"); C.set(tid + ".ram_saver", "2");
+    e = lines(); check(in(e, "DM_AUTO_MODE=fast") && !in(e, "DM_WINDOW_SIZE=1920x1080") && in(e, "DM_VK_PICTURE_ASPECT=21:9") && in(e, "DM_SCENE_HOLD=1") == 1 && !in(e, "DM_SCENE_HOLD=auto") && in(e, "DM_VK_TEX_SOFT_LEVELS=2") && in(e, "DM_ONE=shader,texture") && in(e, "DM_SEAD_STEP=rate") && in(e, "DM_VK_RAM_SAVER=2"), "choices");
+    check(!in(e, "DM_LSFG=1"), "no frame generation without the player's file"); std::string why; write_file(base + "/no.dll", std::string(200000, 'x')); check(!lsfg_install(base + "/no.dll", why) && !why.empty(), "not a program library");
+    write_file(base + "/Lossless.dll", "MZ" + std::string(200000, 'x')); check(lsfg_install(base + "/Lossless.dll", why), "Lossless.dll"); e = lines(); check(in(e, "DM_LSFG=1") && in(e, "DM_LSFG_MULT=2") && in(e, "DM_LSFG_DLL=" + P.data + "/lsfg/Lossless.dll"), "frame generation");
+    bool time = false; for (auto &l : e) time |= l.rfind("DM_TIME=", 0) == 0 && l.size() == 27 && l.find("T18:00:00") != std::string::npos; check(time, "time of day");
+    check(aw_changed(tid) == 7, "how many"); aw_reset(tid); check(aw_changed(tid) == 0 && C.get(tid + ".ram_saver") == "2", "put back");
+}
+
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); }
+    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); test_aw(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

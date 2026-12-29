@@ -96,6 +96,11 @@ and *Keep for good* holds on to one. Going back to one backs up the save you hav
 
 **Old game files go by themselves:** once a new build is ready, the .nup files older builds of that game left are deleted (Settings → *Delete old game files after a build* turns it off). Your own dumps and saves are never touched.
 
+**Asterwake settings:** for a game that runs on [Asterwake](https://github.com/Link-248/asterwake) (every Switch 2 game, and any other game you set to it), Game settings → *Asterwake settings* has what Asterwake 2.0 offers:
+Fast or Sharp, picture shape, texture detail, ray tracing (experimental), frame generation, the game's own options, sound and sticks. *All switches* at the end lists every switch of the engine with a search
+by what is wrong. Everything is Automatic until you change it, and one button puts it all back. Frame generation needs your own `Lossless.dll` from [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/):
+it is found by itself when Steam has it installed. After a build, a game's shaders are made ahead for your handheld (Settings → *Get shaders ready after a build*); you can stop that and play, the rest is then made while you play.
+
 **Build kits:** Settings → *Build kits* shows newer setups for your games, and games this version does not have yet, from the [peanuts-kits](https://github.com/davdxpx/peanuts-kits) project's signed list, and gets them without a new AppImage. A kit is used from the game's next build; *Use the built-in one* goes back. Kits that need a newer engine are marked.
 
 **Make a kit to share:** on the page of a game built with *Try it anyway*: its settings and shader list as one small file in Downloads, for a friend who has the same game on Peanuts Native for Android (0.2.3 or newer). No part of the game is in it. The Android app asks before it uses a kit that is not signed, and fixes this port makes while a game runs are not part of it. When some of the game's shaders are in none of its files, a `.txt` beside the kit has the steps that let your friend's own app save them while they play; send both.

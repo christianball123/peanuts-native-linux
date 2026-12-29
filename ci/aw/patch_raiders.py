@@ -10,14 +10,15 @@ DRAW, EXEC, TEX, VKA, CTL, TL = (G + f for f in ('vka_draw.c', 'vka_exec.c', 'vk
 LOCK, NVN = 'dm/host/hle_fpslock.c', 'dm/gfx/nvn/hle_nvn.c'
 VDEV = G + 'vka_dev.c'
 CM, STATS = 'linux/host/CMakeLists.txt', 'linux/host/pnl_aw_stats.c'
-BEGIN = '    if (!rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture)) { g_skipped++; return; }\n'
+BEGIN = '    int pass = rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture, sh);\n    if (!pass) { COUNT_SKIP(VKS_PASS); return; }\n    if (pass < 0) return;\n'
+MDI = '    if (mdi_step && src.ind) R.mdi = src;\n'
 GROUPS = [
  # DM_VK_RT_SERIAL=1: the bound targets compared by texture serial and view. Each SET_RT record holds snapshots of the textures of its own, so the same targets bound again came in
  # other pointers and ended the pass: Splatoon Raiders binds its ink map before every one of its draws (770-785 passes a frame, 83-92 with this; GPU p90 28 -> 16 ms on a Thor).
  # A pass kept open that way needs the depth / stencil rule by plane (pnl_dsplanes.h): only a plane written and sampled in one pass ends it
  ('render passes kept open over the same targets (DM_VK_RT_SERIAL)', [
-  (DRAW, '// ---------- The render pass ----------\nstatic struct {\n',
-   '// ---------- The render pass ----------\n#include "pnl_dsplanes.h"\n'
+  (DRAW, '    uint32_t n, st, rec, step;\n} mdi_source;\nstatic struct {\n',
+   '    uint32_t n, st, rec, step;\n} mdi_source;\n#include "pnl_dsplanes.h"\n'
    '// PNL (Alpine, Banana Native afb6e331): the bound targets by value, each its texture\'s serial (0: none) and view, taken while the record is current\n'
    'typedef struct { uint64_t id; uint8_t has_v; view_t v; } rt_att;\ntypedef struct { uint8_t n; int has; rt_att c[8], d; } rt_key;\n'
    'static int rts_on(void) { return VKA_ENV("DM_VK_RT_SERIAL", 0); }\nstatic rt_key rt_key_of(const p_set_rt *rt, int has_rt);\nstatic struct {\n'),
@@ -76,13 +77,13 @@ GROUPS = [
   (DRAW, '    if (R.on && (R.df || R.sf) && rt_same(rt, has_rt, &R.rt, R.has_rt)) {   // SetRenderTargets',
    '    if (rts_on()) { if (R.on && (R.df || R.sf) && rt_same_k(rt, has_rt, &R.rt, R.has_rt, &R.rk)) { unsigned ds; if (ds_feedback(sh, d, &ds)) vka_rp_end(); else R.dread |= (int)ds; } }   // PNL\n'
    '    else if (R.on && (R.df || R.sf) && rt_same(rt, has_rt, &R.rt, R.has_rt)) {   // SetRenderTargets'),
-  (DRAW, BEGIN + '    if ((R.df || R.sf) && !R.dread && depth_sampled(sh, d)) R.dread = 1;\n',
+  (DRAW, BEGIN + MDI + '    if ((R.df || R.sf) && !R.dread && depth_sampled(sh, d)) R.dread = 1;\n',
    '    int fresh_ = !R.on;\n' + BEGIN +
    '    if (rts_on() && (R.df || R.sf)) {   // PNL (Alpine): a pass opened with clears that a SET_RT of its targets came after: a draw sampling a cleared plane reads it stored, from a pass begun again\n'
-   '        unsigned ds;\n        if (fresh_ && R.rt_cont && ds_feedback(sh, d, &ds)) {\n            vka_rp_end();\n        ' + BEGIN.replace('\n', '\n        }\n') +
+   '        unsigned ds;\n        if (fresh_ && R.rt_cont && ds_feedback(sh, d, &ds)) {\n            vka_rp_end();\n        ' + BEGIN.replace('int pass', 'pass').replace('\n    ', '\n            ') + '        }\n' +
    '        if (R.dread != VKDS_BOTH) R.dread |= (int)ds_sampled(sh, d);\n'
    '        unsigned w = ds_writes(d); if (w & VKDS_DEPTH) R.zwrote = 1; if (w & VKDS_STENCIL) R.swrote = 1;\n    } else\n'
-   '    if ((R.df || R.sf) && !R.dread && depth_sampled(sh, d)) R.dread = 1;\n'),
+   '    if ((R.df || R.sf) && !R.dread && depth_sampled(sh, d)) R.dread = 1;\n' + MDI),
   (VKA, 'int vka_tex_id_in_pass_rec(int id, uint8_t dim);', 'int vka_tex_id_in_pass_rec(int id, uint8_t dim); int vka_tex_id_ds_planes(int id);   // PNL: the plane (pnl_dsplanes.h) a texture ID of a depth / stencil image reads\n//'),
   (TEX, 'int vka_tex_id_in_pass_rec(int id, uint8_t dim) {\n',
    'int vka_tex_id_ds_planes(int id) {   // PNL (Alpine): stencil for a stencil-mode texture or view or an image without depth, else depth (as id_view picks the aspect); both when not known\n'
@@ -90,22 +91,6 @@ GROUPS = [
    '        if (s && s->im && s->im->aspect != VK_IMAGE_ASPECT_COLOR_BIT)\n'
    '            r = e->t.stencil || (e->has_v && e->v.set_dsmode && e->v.dsmode) || !(s->im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? 2 : 1;\n    }\n    pthread_mutex_unlock(&g_tmu);\n    return r;\n}\n'
    'int vka_tex_id_in_pass_rec(int id, uint8_t dim) {\n'),
- ]),
- # DM_VK_CHUNK_DRY=<n> (0: off; needs DM_VK_CRUMBS): the GPU found with nothing left at any point of a submission gets what is recorded once that is n draws. DM_VK_CHUNK_IDLE looks at
- # the submission's start only
- ('work sent to a GPU that ran dry in the middle (DM_VK_CHUNK_DRY)', [
-  (EXEC, 'static int g_chunk_idle, g_idle_start;', 'static int g_chunk_idle, g_idle_start, g_chunk_dry;'),
-  (EXEC, '    g_idle_start = g_chunk_idle > 0 && ', '    g_chunk_dry = VKA_ENV("DM_VK_CHUNK_DRY", 0);\n    g_idle_start = g_chunk_idle > 0 && '),
-  (EXEC, 'static uint32_t g_crumb_id; static uint64_t g_crumb_fence;', 'static uint32_t g_crumb_id, g_crumb_end; static uint64_t g_crumb_fence;'),
-  (EXEC, '    uint32_t id = ++g_crumb_id; if (!id) id = ++g_crumb_id;\n', '    uint32_t id = ++g_crumb_id; if (!id) id = ++g_crumb_id;\n    if (kind == CR_PART_END) g_crumb_end = id;   // PNL (gpu_dry)\n'),
-  (EXEC, 'static inline void chunk_check(void) {\n',
-   '// PNL (Alpine): the GPU has finished the last part handed over: its end crumb, in memory the CPU sees, has landed\nstatic inline int gpu_dry(void) {\n    if (g_crumb_lv <= 0 || !g_crumb_end) return 0;\n'
-   '    return __atomic_load_n((const uint32_t *)g_crumb_buf.ptr + g_crumb_end % CRUMB_N, __ATOMIC_ACQUIRE) == g_crumb_end;\n}\nstatic inline void chunk_check(void) {\n'),
-  (EXEC, '    int cp = VKA_ENV("DM_VK_CHUNK_PASS", 600);\n',
-   '    if (g_chunk_dry > 0 && in >= (uint64_t)g_chunk_dry && !(in & 7) && g_nx < NCHUNK - 8 && gpu_dry()) {   // PNL (Alpine)\n'
-   '        uint32_t w = 0, h = 0; int open = vka_rp_open_for(&S.rt, S.has_rt); if (open) (void)vka_rp_depth(&w, &h);\n'
-   '        if (open ? (uint64_t)w * h < (16ull << 20) : vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }\n    }\n'
-   '    int cp = VKA_ENV("DM_VK_CHUNK_PASS", 600);\n'),
  ]),
  # DM_VK_IMG_SUP_MS=<ms> (0: all at once): the most time a frame gives to images let go as overwritten (DM_VK_IMG_SUPERSEDE); the rest go in the next frames. Splatoon Raiders'
  # dynamic resolution leaves up to 350 targets a second, and one frame that let them all go stood still for 200-440 ms (Alpine's DM_VK_IMG_DEAD_MS)
@@ -181,33 +166,10 @@ GROUPS = [
  ]),
  # The camp's lighting pass takes 28 of the frame's 38 ms: shaded for 2x1 or 2x2 pixels at a time while the GPU is over its budget (ci/aw/pnl_vrs.h; Alpine's DM_VK_VRS)
  ('lighter shading while the GPU is over its budget (PNL_VRS)', [
-  (VKA, 'int vka_crumbs_level(void);\n', 'int vka_crumbs_level(void);\nextern int pnl_vrs; extern PFN_vkCmdSetFragmentShadingRateKHR pnl_cmd_fsr;   // PNL (pnl_vrs.h)\n'),
-  (VDEV, '    if (x_comp) dext[ndext++] = VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME;\n',
-   '    if (x_comp) dext[ndext++] = VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME;\n'
-   '    const char *vrs_e = getenv("PNL_VRS"); int x_vrs = vrs_e && atoi(vrs_e) > 0;   // PNL\n'
-   '    if (x_vrs && !has_ext(de, nde, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) { VRED("lighter shading: the driver has no VK_KHR_fragment_shading_rate: every pixel is shaded"); x_vrs = 0; }\n'
-   '    if (x_vrs) dext[ndext++] = VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME;\n'),
-  (VDEV, '    void *chain = placed ? &fmp : NULL;\n',
-   '    static VkPhysicalDeviceFragmentShadingRateFeaturesKHR fvrs = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};   // PNL\n    void *chain = placed ? &fmp : NULL;\n'),
-  (VDEV, '#undef LINK\n    static VkPhysicalDeviceVulkan13Features f13 ', '    LINK(x_vrs, fvrs)   // PNL\n#undef LINK\n    static VkPhysicalDeviceVulkan13Features f13 '),
-  (VDEV, '    V.pc_merge = merge && f8.maintenance8;\n',
-   '    V.pc_merge = merge && f8.maintenance8;\n    fvrs.primitiveFragmentShadingRate = fvrs.attachmentFragmentShadingRate = VK_FALSE; pnl_vrs = x_vrs && fvrs.pipelineFragmentShadingRate;   // PNL: the pipeline\'s rate only\n'),
-  (VDEV, '    void vka_hostmem_install(void); vka_hostmem_install();',
-   '    if (pnl_vrs) {   // PNL\n'
-   '        VkPhysicalDeviceFragmentShadingRatePropertiesKHR pv = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};\n'
-   '        VkPhysicalDeviceProperties2 pp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pv}; vk.vkGetPhysicalDeviceProperties2(V.pd, &pp);\n'
-   '        pnl_cmd_fsr = (PFN_vkCmdSetFragmentShadingRateKHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdSetFragmentShadingRateKHR");\n'
-   '        if (!pnl_cmd_fsr || pv.maxFragmentSize.width < 2 || pv.maxFragmentSize.height < 2) { VRED("lighter shading: fragments up to %ux%u only: every pixel is shaded", pv.maxFragmentSize.width, pv.maxFragmentSize.height); pnl_vrs = 0; }\n'
-   '        else VLOG("lighter shading (PNL_VRS): ready, fragments up to %ux%u", pv.maxFragmentSize.width, pv.maxFragmentSize.height);\n'
-   '    } else if (x_vrs) VRED("lighter shading: the driver has no pipeline rate: every pixel is shaded");\n'
-   '    void vka_hostmem_install(void); vka_hostmem_install();'),
-  ('dm/gfx/vk_android/vka_pso.c', '    if (V.depth_bounds) P->dyn[nd++] = VK_DYNAMIC_STATE_DEPTH_BOUNDS;',
-   '    if (pnl_vrs) P->dyn[nd++] = VK_DYNAMIC_STATE_FRAGMENT_SHADING_RATE_KHR;   // PNL\n    if (V.depth_bounds) P->dyn[nd++] = VK_DYNAMIC_STATE_DEPTH_BOUNDS;'),
-  (DRAW, 'void vka_dyn_invalidate(void) { DY.valid = 0; ', 'void vka_dyn_invalidate(void) { g_pvrs_cur = 0; DY.valid = 0; '),   # (another pipeline may have been bound: the rate is set again)
   (DRAW, '\n} R;\n', '\n} R;\n#include "pnl_vrs.h"   // PNL\n'),
-  (DRAW, '    R.on = 1; vka_n_rp++; ', '    if (pnl_vrs) pnl_vrs_pass(n, dp != NULL);   // PNL\n    R.on = 1; vka_n_rp++; '),
-  (DRAW, '    DY_SET1(dw, (uint32_t)(hd && d->ds.dt && d->ds.dw), vk.vkCmdSetDepthWriteEnable(g_cb, DY.dw));\n',
-   '    DY_SET1(dw, (uint32_t)(hd && d->ds.dt && d->ds.dw), vk.vkCmdSetDepthWriteEnable(g_cb, DY.dw));\n    if (pnl_vrs) pnl_vrs_draw(hd && d->ds.dt && (!d->ds.dw || d->ds.df == NVN_DEPTH_FUNC_EQUAL));   // PNL\n'),
+  (DRAW, '    R.on = 1; vka_n_rp++; ', '    if (V.shading_rate && pnl_vrs_on()) pnl_vrs_pass(n, dp != NULL);   // PNL\n    R.on = 1; vka_n_rp++; '),
+  (DRAW, '        if (!c && V.shading_rate) c = coarse_surface((vka_shader *)sh[1], d);\n',
+   '        if (!c && V.shading_rate) c = pnl_vrs_on() && !d->vp_many ? pnl_vrs_rate(hd && d->ds.dt && (!d->ds.dw || d->ds.df == NVN_DEPTH_FUNC_EQUAL)) : coarse_surface((vka_shader *)sh[1], d);   // PNL\n'),
  ]),
  # A GPU reset: the game goes on (ci/aw/pnl_gpureset.c), and the log names what the kernel left out: at DM_VK_CRUMBS=1 the CPU notes each part's passes (their first pixel shaders) and
  # dispatches, nothing for the GPU (Alpine 2.0.875)

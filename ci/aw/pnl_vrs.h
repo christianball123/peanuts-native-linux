@@ -1,4 +1,4 @@
-// Peanuts Native for Linux (PNL_VRS=1): lighter shading while the GPU is over its budget, after Alpine's DM_VK_VRS_AUTO (vka_vrs.h, vka_draw.c vrs_pass). In vka_draw.c, put there by ci/aw/patch_raiders.py.
+// Peanuts Native for Linux (PNL_VRS=1): lighter shading while the GPU is over its budget, after Alpine's DM_VK_VRS_AUTO (vka_vrs.h, vka_draw.c vrs_pass), through Asterwake 2.0's own shading rate (V.shading_rate). In vka_draw.c, put there by ci/aw/patch_raiders.py.
 // Splatoon Raiders' camp spends 28 of its 38 ms in one pass, the lighting of the scene. In that pass a pixel shader may run once for 2x1 or 2x2 pixels (VK_KHR_fragment_shading_rate, the
 // pipeline's rate): outlines, depth, the HUD and text stay at every pixel. Only draws that do not lay down depth (or test it for equal) are lighter, so nothing that is cut out of its shape
 // by a texture goes blocky. The steps follow the GPU's time a frame: up soon after it goes over PNL_VRS_MS (15.5), down late and only with room for what the step saved
@@ -15,14 +15,8 @@ static int pnl_vrs_tick(pnl_vrs_t *v, uint64_t frame, double ms, double budget) 
     return v->level;
 }
 #ifndef PNL_VRS_TEST
-int pnl_vrs; PFN_vkCmdSetFragmentShadingRateKHR pnl_cmd_fsr;   // set as the device is made (vka_dev.c)
-typedef struct { VkCommandBuffer cb; uint32_t w, h; } pnl_vrs_arg;
-static void pnl_vrs_cmd(const void *a) {
-    pnl_vrs_arg w; memcpy(&w, a, sizeof w);
-    VkExtent2D e = {w.w, w.h}; VkFragmentShadingRateCombinerOpKHR ops[2] = {VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR, VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR};
-    pnl_cmd_fsr(w.cb, &e, ops);
-}
-static uint32_t g_pvrs_cur, g_pvrs_scene;   // the rate set now (w << 8 | h; 0: not known) and the one of this pass's shading (0: not the scene's pass)
+static int pnl_vrs_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("PNL_VRS"); v = e && atoi(e) > 0; if (v) VLOG("lighter shading (PNL_VRS): ready"); } return v; }
+static unsigned g_pvrs_scene;   // the rate of this pass's shading, as set_coarse takes it (0: every pixel)
 static uint64_t g_pvrs_draws, g_pvrs_light;
 double mtl_gpu_ms(uint64_t f);
 static void pnl_vrs_pass(int n, int depth) {   // a pass begins
@@ -37,13 +31,11 @@ static void pnl_vrs_pass(int n, int depth) {   // a pass begins
             f0 = now; l0 = g_pvrs_light; d0 = g_pvrs_draws;
         }
     }
-    g_pvrs_cur = 0;
-    g_pvrs_scene = v.level && n == 1 && depth && R.cf[0] == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && R.df == VK_FORMAT_D32_SFLOAT ? 2u << 8 | (v.level > 1 ? 2 : 1) : 0;
+    g_pvrs_scene = v.level && n == 1 && depth && R.cf[0] == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && R.df == VK_FORMAT_D32_SFLOAT ? v.level > 1 ? 0x11 : 0x01 : 0;
 }
-static inline void pnl_vrs_draw(int shade) {   // before each draw
-    uint32_t r = g_pvrs_scene && shade ? g_pvrs_scene : 1u << 8 | 1;
-    if (g_pvrs_scene) { g_pvrs_draws++; g_pvrs_light += shade != 0; }
-    if (r == g_pvrs_cur) return;
-    g_pvrs_cur = r; pnl_vrs_arg w = {g_cb, r >> 8, r & 255}; if (!vka_enc_call(pnl_vrs_cmd, &w, sizeof w)) pnl_vrs_cmd(&w);
+static inline unsigned pnl_vrs_rate(int shade) {   // a draw's rate (vka_draw.c sets it when it changes)
+    if (!g_pvrs_scene) return 0;
+    g_pvrs_draws++; g_pvrs_light += shade != 0;
+    return shade ? g_pvrs_scene : 0;
 }
 #endif

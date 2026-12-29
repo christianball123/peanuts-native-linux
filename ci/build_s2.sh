@@ -16,7 +16,8 @@ C=$W/cherry
 if [ ! -d "$C/.git" ] || [ "$(git -C "$C" rev-parse HEAD 2>/dev/null)" != "$REF" ] || [ "$(git -C "$C" remote get-url origin 2>/dev/null)" != "$URL" ]; then
   rm -rf "$C"
   git clone -q --filter=blob:none --no-checkout "$URL" "$C"
-  git -C "$C" sparse-checkout set --no-cone '/*' '!/s1/' '!/wiki/' '!/docs/' '!/android/app/' '!/dm/games/01*/' '!/dm/ios/' '/dm/ios/tools/ios_metal.py' '!/dm/mac/' \
+  git -C "$C" sparse-checkout set --no-cone '/*' '!/s1/' '!/wiki/' '!/docs/' '/docs/advanced_settings.tsv' '/docs/env_switches.tsv' '!/android/app/' '/android/app/src/main/java/dev/nxnative/android/VersionExtras.java' \
+    '!/dm/games/01*/' '/dm/games/01*/patches.py' '!/dm/ios/' '/dm/ios/tools/ios_metal.py' '!/dm/mac/' \
     $(grep -o '^01[0-9A-Fa-f]\{14\}' "$HERE/ci/s2_games.txt" | sed 's|.*|/dm/games/&/|')
   git -C "$C" checkout -q "$REF"
 fi
@@ -105,6 +106,8 @@ if "DM_GENERIC_PROFILE" not in t:
     assert "generic_profile.h" in t
     open(m, "w").write(t)
 PY
+# What 2.0 needs of a Linux build (ci/aw/patch_host20.py)
+python3 "$HERE/ci/aw/patch_host20.py" "$C"
 # M_PURGE is Bionic's; glibc gives free heap pages back with malloc_trim
 sed -i 's/mallopt(M_PURGE, 0);/malloc_trim(0);/' "$C/dm/gfx/vk_android/vka_pso.c"
 # Rhythm Heaven Groove's Yum Bot song asks for two corrupt images (48000x1 with 49 levels, 1x270533254 with 257 samples) and the Thor's Turnip crashes in
@@ -116,6 +119,8 @@ sys.path.insert(0, sys.argv[1]); import patch_upstream as P
 root = sys.argv[2]
 ed = [(f, o, n.replace('#ifdef PEANUTS_LINUX', '#ifdef NX_LINUX')) for f, o, n in P.EDITS if f == 'dm/gfx/vk_android/vka_dev.c' and 'pnl_img' in n]
 assert len(ed) == 2, ed
+# (2.0 has more between the two lines the second edit names)
+ed = [(f, o, n) if '#undef D' not in o else (f, o.replace('#undef D\n', ''), n.replace('#undef D\n', '', 1)) for f, o, n in ed]
 ed.append(('dm/host/crash.c', '    dm_backtrace(PLAT_UC_FP(uc));\n',
            '    {   extern void pnl_img_dump(void) __attribute__((weak)); if (pnl_img_dump) pnl_img_dump(); }   // PNL: the images last asked of the driver (vka_dev.c)\n    dm_backtrace(PLAT_UC_FP(uc));\n'))
 for f, o, n in ed:
@@ -161,6 +166,8 @@ python3 "$HERE/ci/aw/patch_vkbuild.py" "$C" "$HERE/ci/aw" || echo "(Asterwake's 
 git -C "$C" apply -p1 "$HERE/ci/aw/s2arm_xlate.diff"
 # Splatoon Raiders: Alpine's rendering fixes, each behind a switch the launcher sets for that game, and its companion on the bottom screen (ci/aw/patch_raiders.py)
 python3 "$HERE/ci/aw/patch_raiders.py" "$C" "$HERE"
+# Shaders and pipeline parts made before play, as Asterwake 2.0's app does (ci/aw/patch_prepare.py: nxhost_<title ID> --prepare, core.cpp aw_prepare)
+python3 "$HERE/ci/aw/patch_prepare.py" "$C"
 echo "Switch 2 engine: $URL $SHA"
 CACHE=$W/s2cache/$SHA-$(cat "$0" "$HERE/scripts/patch_upstream.py" "$HERE"/ci/aw/* "$HERE/ci/s2_cherry.txt" "$HERE/ci/s2_banana.txt" "$HERE/runtime/src/pnl_aaudio.c" "$HERE"/runtime/src/pnl_menu.[ch] "$HERE/runtime/src/pnl_amiibo.h" "$HERE/runtime/src/pnl_stats.c" "$HERE/runtime/src/pnl_mediacodec.c" | sha1sum | cut -c1-8); mkdir -p "$CACHE"   # (a change of this script's patches builds again)
 rm -rf "$OUT"; mkdir -p "$OUT/bin" "$W/s2b"
@@ -225,6 +232,15 @@ E=$OUT/engine; mkdir -p "$E/dm/gfx" "$E/dm/games"
 cp "$C"/dm/games/*.py "$E/dm/games/" 2>/dev/null || true
 for f in "$C"/dm/games/*; do [ -f "$f" ] && cp "$f" "$E/dm/games/"; done
 for id in $(cd "$OUT/bin" && ls | sed 's/^nxhost_//'); do if [ -d "$C/dm/games/$id" ]; then cp -a "$C/dm/games/$id" "$E/dm/games/"; fi; done
+# every game's own patches of its code, without its profile, as in Asterwake's app: 60 fps for some Switch 1 games is made from them (pack_android.py rewrite_fps60)
+( cd "$C" && for f in dm/games/*/patches.py; do [ -f "$E/$f" ] || { mkdir -p "$E/$(dirname "$f")"; cp "$f" "$E/$f"; }; done )
+# what the launcher's Asterwake pages show (launcher/src/aw.cpp): the engine's switches, and what single versions of games have
+python3 "$HERE/ci/aw/tables.py" "$C" "$E" || exit 1
+# OpenGL games: Mesa's Zink, which the engine loads itself (DM_GL_LIB)
+bash "$HERE/ci/build_mesagl.sh" "$W" "$C" "$E/mesa-gl" || rm -rf "$E/mesa-gl"
+# The translator of 32-bit games' code (experimental in Asterwake 2.0): dm/tools/arm32_module.py loads it from beside itself; android/host/CMakeLists.txt nxarm32
+clang -shared -fPIC -O2 -Wno-unused-function -DARM32_LIBRARY -I"$C/dm/host" "$C/dm/tools/arm32_xlate.c" -o "$E/dm/tools/libnxarm32.so" && strip "$E/dm/tools/libnxarm32.so" ||
+  echo "(the translator of 32-bit games' code did not build: 32-bit games cannot be prepared)"
 # a generated profile's guess (profile_guess.py) needs the host's hook names, which it reads from dm/host's sources unless they are packed (the APK's nxPackHostHooks)
 python3 "$C/dm/games/profile_guess.py" --write-host-hooks "$E/dm/games/host_hooks.txt"
 [ -s "$E/dm/games/host_hooks.txt" ] || { echo "no host_hooks.txt"; exit 1; }
