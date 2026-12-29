@@ -717,8 +717,9 @@ LIVE_C = r'''#ifdef PEANUTS_LINUX
 // (pnl_live_poll, from the draws' program lookup) a new one is opened, checked as a mod's library is, and searched after the game's and the mods' (lib_find). A
 // program with a missing shader is not kept on Linux (the rekey edit), and pnl_live_gen empties the draws' program cache (vka_draw.c prog_ps), so its next draw
 // finds the new shader: the parts that drew nothing draw a few seconds after the worker has made them, without a rebuild. Libraries are never closed (their
-// shaders stay in use)
-#define PNL_LIVE_MAX 64
+// shaders stay in use). Each holds the few shaders one place of the game wanted, so a game played for days has hundreds: with 64 at most, what was made later was
+// never opened, and models stayed without parts (Dragon Ball Xenoverse 2)
+#define PNL_LIVE_MAX 1024
 static vka_shlib g_live[PNL_LIVE_MAX]; static _Atomic unsigned g_nlive; _Atomic unsigned pnl_live_gen;
 static char g_live_seen[2 * PNL_LIVE_MAX][80]; static unsigned g_nlive_seen;   // the names opened or refused (each tried once)
 static const dmsh_vk_entry *pnl_live_find(uint64_t key, const vka_shlib **L) {
@@ -737,13 +738,14 @@ void pnl_live_poll(void) {
     if (!init) { dir = getenv("PNL_LIVE_SHLIB_DIR"); init = 1; }
     DIR *d = dir && *dir ? opendir(dir) : NULL;
     if (d) {
-        static char names[256][80]; unsigned nn = 0; struct dirent *de;
-        while ((de = readdir(d)) && nn < 256) { size_t l = strlen(de->d_name); if (de->d_name[0] != '.' && l > 4 && l < 80 && !strcmp(de->d_name + l - 4, ".lib")) snprintf(names[nn++], 80, "%s", de->d_name); }
+        static char names[2 * PNL_LIVE_MAX][80]; unsigned nn = 0; struct dirent *de;
+        while ((de = readdir(d)) && nn < 2 * PNL_LIVE_MAX) { size_t l = strlen(de->d_name); if (de->d_name[0] != '.' && l > 4 && l < 80 && !strcmp(de->d_name + l - 4, ".lib")) snprintf(names[nn++], 80, "%s", de->d_name); }
         closedir(d);
         qsort(names, nn, 80, pnl_live_cmp);
         unsigned added = 0, n = atomic_load(&g_nlive);
         for (unsigned i = 0; i < nn && n < PNL_LIVE_MAX && g_nlive_seen < 2 * PNL_LIVE_MAX; i++) {
-            int seen = 0; for (unsigned k = 0; k < g_nlive_seen; k++) if (!strcmp(g_live_seen[k], names[i])) { seen = 1; break; }
+            int seen = i < g_nlive_seen && !strcmp(g_live_seen[i], names[i]);   // (mostly in the order they were opened in)
+            for (unsigned k = 0; !seen && k < g_nlive_seen; k++) if (!strcmp(g_live_seen[k], names[i])) seen = 1;
             if (seen) continue;
             snprintf(g_live_seen[g_nlive_seen++], 80, "%s", names[i]);
             char p[1200], err[256] = ""; snprintf(p, sizeof p, "%s/%s", dir, names[i]);
@@ -755,6 +757,7 @@ void pnl_live_poll(void) {
             atomic_store_explicit(&g_nlive, ++n, memory_order_release); added++;
         }
         if (added) atomic_fetch_add(&pnl_live_gen, 1);
+        static int full; if (n >= PNL_LIVE_MAX && !full) { full = 1; VRED("live shader libraries: %u opened, the most there can be: later ones wait for the next build of the game", n); }
     }
     pthread_mutex_unlock(&mu);
 }
