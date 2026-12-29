@@ -1385,6 +1385,7 @@ static void player_env(std::vector<std::string> &env) {
 static std::string g_play_log;   // (Android: where the reason of a game that vanished goes)
 static void play_hold(const Game &g);
 static std::string droid_libs() { const char *l = getenv("PNL_LIBDIR"); return l ? l : ""; }
+static std::string companion_port(const Game &g);
 static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &error) {
     std::string host = aw_host(g.tid);
     if (host.empty()) { error = "This release has no Asterwake engine for " + g.tid + "."; return -1; }
@@ -1553,6 +1554,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
       if (!ov.empty()) env.push_back("DM_ROMFS_OVERLAY=" + ov); }
     // the bottom screen: the game's companion package in place, or off
     if (C.game(g.tid, "bottom_screen", "1") == "1" && companion_install(g)) {
+        if (std::string h = companion_port(g); !h.empty()) env.push_back("PNL_COMPANION_HELPER=" + h);   // (only for the log)
         env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log");
         if (C.get("bottom_stats", "1") == "1") env.push_back("PNL_BOTTOM_STATS=1");   // a companion that does not load: the stats page in its place, not an empty screen
     } else {
@@ -1955,6 +1957,30 @@ bool companion_install(const Game &g, std::string *why) {
     if (rename(tmp.c_str(), dst.c_str()) != 0) { if (why) *why = "could not put the companion in place"; return false; }
     run_capture({"rm", "-rf", old}, {}, out);
     return true;
+}
+// The companion's helper (what it does in the game by touch) on another update than the one it was made for: found again in this update's code (builder/pnl_companion_port.py).
+// That takes the code of the update it was made for, once: the importer keeps the newest update's only, so an older update file of the player's is read for it
+static std::string companion_port(const Game &g) {
+    std::string work = g.build_dir + "/" + g.tid + "-work", pkg = work + "/peanuts/DualScreen-" + g.tid, direct = g.build_dir + "/direct [" + g.tid + "]", state, why;
+    if (!is_dir(pkg + "/dualscreen/guest") || !is_dir(direct)) return "";
+    auto run = [&](const std::string &older) {
+        std::vector<std::string> c = {P.python, P.engine + "/pnl_companion_port.py", pkg, work + "/companion-code", direct}; if (!older.empty()) c.push_back(older);
+        std::string out; state = why = ""; run_capture(c, tool_env(), out);
+        for (auto &l : split(out, '\n')) { if (l.rfind("port=", 0) == 0) state = trim(l.substr(5)); if (l.rfind("why=", 0) == 0) why = trim(l.substr(4)); }
+        if (state.empty()) why = trim(out).substr(0, 300);
+    };
+    run("");
+    if (state == "old") {
+        std::string dir = work + "/companion-older", out;
+        for (auto &u : g.updates) {
+            if (state != "old") break;
+            if (u.version >= g.version || !is_file(u.path) || !is_file(g.base)) continue;
+            run_capture({P.bin + "/nximport_cli", "--keys", C.get("keys"), "exefs", dir, g.tid, g.base, u.path}, tool_env(), out);
+            run(dir); run_capture({"rm", "-rf", dir}, {}, out);
+        }
+    }
+    fprintf(stderr, "[launcher] %s: the companion's helper: %s: %s\n", g.tid.c_str(), state.c_str(), why.c_str());
+    return state + ": " + why;
 }
 // ---------- saves ----------
 std::vector<EmuSave> saves_from_emus(const std::string &tid) {
