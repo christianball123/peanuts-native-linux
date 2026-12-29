@@ -1964,7 +1964,7 @@ static std::string companion_port(const Game &g) {
     std::string work = g.build_dir + "/" + g.tid + "-work", pkg = work + "/peanuts/DualScreen-" + g.tid, direct = g.build_dir + "/direct [" + g.tid + "]", state, why;
     if (!is_dir(pkg + "/dualscreen/guest") || !is_dir(direct)) return "";
     auto run = [&](const std::string &older) {
-        std::vector<std::string> c = {P.python, P.engine + "/pnl_companion_port.py", pkg, work + "/companion-code", direct}; if (!older.empty()) c.push_back(older);
+        std::vector<std::string> c = {P.python, P.engine_src + "/pnl_companion_port.py", pkg, work + "/companion-code", direct}; if (!older.empty()) c.push_back(older);
         std::string out; state = why = ""; run_capture(c, tool_env(), out);
         for (auto &l : split(out, '\n')) { if (l.rfind("port=", 0) == 0) state = trim(l.substr(5)); if (l.rfind("why=", 0) == 0) why = trim(l.substr(4)); }
         if (state.empty()) why = trim(out).substr(0, 300);
