@@ -9,9 +9,9 @@
 import os, sys
 
 d = os.path.join(sys.argv[1], 'native/modules')
-H, C = os.path.join(d, 'ffr_reader.h'), os.path.join(d, 'ffr_reader.cpp')
-if not os.path.isfile(H) or not os.path.isfile(C): print('ffr_reader: not in this companions commit, left alone'); sys.exit(0)
-T = {p: open(p, encoding='utf-8').read() for p in (H, C)}
+H, C, M = os.path.join(d, 'ffr_reader.h'), os.path.join(d, 'ffr_reader.cpp'), os.path.join(d, '0100606026F12000.cpp')
+if not all(map(os.path.isfile, (H, C, M))): print('ffr_reader: not in this companions commit, left alone'); sys.exit(0)
+T = {p: open(p, encoding='utf-8').read() for p in (H, C, M)}
 if 'FindRoots' in T[C]: print('ffr_reader: already patched'); sys.exit(0)
 
 E = [
@@ -22,7 +22,11 @@ E = [
      '    bool IsNamePool(uint64_t blocks) const;\n'
      '    bool IsObjectArray(uint64_t arr) const;\n'
      '    uint64_t found_blocks_ = 0, found_objarr_ = 0, find_at_ = 0, find_rest_ms_ = 0;\n'
-     '    std::vector<uint8_t> find_main_;\n'),
+     '    std::vector<uint8_t> find_main_;\n'
+     '    void PlayerLayout();  // where the player is kept, by the names of the reflection (the addresses of 1.0.1 where a name is not there)\n'
+     '    uint64_t layout_pc_ = 0, layout_mini_ = 0, layout_actor_ = 0, layout_root_ = 0, player_log_ms_ = 0;\n'
+     '    int player_logs_ = 0;\n'
+     '    uint32_t at_loc_ = 0x170, at_pawn_ = 0x350, at_root_ = 0x1b8, at_pos_ = 0x140, at_rot_ = 0x158;\n'),
     (C, '    blocks_ = main_ + r->name_blocks;\n    objarr_ = main_ + r->object_array;\n    if (Name(0) != "None") {\n',
      '    blocks_ = main_ + r->name_blocks;\n    objarr_ = main_ + r->object_array;\n'
      '    if (!IsNamePool(blocks_) || !IsObjectArray(objarr_)) {  // Peanuts Native for Linux: another update, or the engine is not up yet\n'
@@ -33,6 +37,66 @@ E = [
      '        }\n'
      '    }\n'
      '    if (Name(0) != "None") {\n'),
+    (C, '    bool ok = g_.Read(minimap_.addr + kMiniPlayerLoc, &loc, sizeof loc);\n'
+        '    if (controller_.addr) {  // the live pawn: PlayerController.AcknowledgedPawn -> RootComponent\n'
+        '        const uint64_t pawn = g_.Get<uint64_t>(controller_.addr + kPcPawn);\n'
+        '        const uint64_t root = pawn ? g_.Get<uint64_t>(pawn + kActorRoot) : 0;\n'
+        '        if (root && g_.Read(root + kSceneLoc, &loc, sizeof loc)) {\n'
+        '            g_.Read(root + kSceneRot, &rot, sizeof rot);  // pitch, yaw, roll\n'
+        '            ok = true;\n'
+        '        }\n'
+        '    }\n',
+     '    PlayerLayout();  // Peanuts Native for Linux (all of this)\n'
+     '    auto sane = [](const auto& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::fabs(v.x) < 1e8 && std::fabs(v.y) < 1e8; };\n'
+     '    bool ok = g_.Read(minimap_.addr + at_loc_, &loc, sizeof loc) && sane(loc);\n'
+     '    const auto mini = loc;\n'
+     '    const uint64_t pawn = controller_.addr ? g_.Get<uint64_t>(controller_.addr + at_pawn_) : 0;\n'
+     '    const uint64_t root = pawn ? g_.Get<uint64_t>(pawn + at_root_) : 0;\n'
+     '    decltype(loc) live{};\n'
+     '    if (root && g_.Read(root + at_pos_, &live, sizeof live) && sane(live)) {  // the live pawn: PlayerController.AcknowledgedPawn -> RootComponent\n'
+     '        loc = live, ok = true;\n'
+     '        if (!g_.Read(root + at_rot_, &rot, sizeof rot) || !sane(rot)) rot = {};\n'
+     '    }\n'
+     '    if (!ok) loc = {};\n'
+     '    if (found_blocks_ && player_logs_ < 10 && NowMs() >= player_log_ms_) {\n'
+     '        player_log_ms_ = NowMs() + (player_logs_++ < 3 ? 5000 : 60000);\n'
+     '        char t[360];\n'
+     '        std::snprintf(t, sizeof t, "ffr: the player on map %d: %.0f %.0f %.0f, yaw %.0f, %s (minimap %.0f %.0f; controller %d, pawn %d, root %d; kept at %x %x %x %x %x)", m.map_id, loc.x, loc.y, loc.z, rot.y,\n'
+     '                      !ok ? "not read" : root ? "live" : "from the minimap", mini.x, mini.y, controller_.addr != 0, pawn != 0, root != 0, at_loc_, at_pawn_, at_root_, at_pos_, at_rot_);\n'
+     '        if (host->log) host->log(host->userdata, EDEN_DSMOD_LOG_INFO, t);\n'
+     '    }\n'),
+    (C, 'bool Reader::ReadPlayer(const EdenDsmodHostApi* host, MapState& m) {\n',
+     '''void Reader::PlayerLayout() {
+    const MemRead read = [&](uint64_t at, void* out, size_t n) { return g_.Read(at, out, n); };
+    const NameOf name = [&](uint32_t id) { return Name(id); };
+    auto take = [&](uint64_t cls, const char* prop, int size, uint32_t& at) {
+        const Property p = FindProperty(cls, prop, read, name);
+        if (p.field && p.size == size && p.offset > 0 && p.offset < 0x4000) at = uint32_t(p.offset);
+    };
+    if (minimap_.addr && minimap_.cls != layout_mini_) layout_mini_ = minimap_.cls, take(minimap_.cls, "PlayerLocation", 24, at_loc_);
+    if (!controller_.addr) return;
+    if (controller_.cls != layout_pc_) layout_pc_ = controller_.cls, take(controller_.cls, "AcknowledgedPawn", 8, at_pawn_);
+    const uint64_t pawn = g_.Get<uint64_t>(controller_.addr + at_pawn_), pawn_cls = pawn ? g_.Get<uint64_t>(pawn + 0x10) : 0;
+    if (!pawn_cls) return;
+    if (pawn_cls != layout_actor_) layout_actor_ = pawn_cls, take(pawn_cls, "RootComponent", 8, at_root_);
+    const uint64_t root = g_.Get<uint64_t>(pawn + at_root_), root_cls = root ? g_.Get<uint64_t>(root + 0x10) : 0;
+    if (root_cls && root_cls != layout_root_) layout_root_ = root_cls, take(root_cls, "RelativeLocation", 24, at_pos_), take(root_cls, "RelativeRotation", 24, at_rot_);
+}
+
+bool Reader::ReadPlayer(const EdenDsmodHostApi* host, MapState& m) {
+'''),
+    (M, '        if (!im) return false;\n        sink(receiver, uint32_t(im->w), uint32_t(im->h), im->rgba.data(), im->rgba.size());\n        return true;\n    }\n    if (k == "dot") {',
+     '''        if (!im && k == "ui:Icon/MAP/ICON_MAP_Player") {  // Peanuts Native for Linux: the game's pointer cannot be read: one of our own, pointing up
+            Log(&in->host, EDEN_DSMOD_LOG_WARNING, "the player's pointer is not in the game's files as expected: drawn here");
+            ffr::Canvas c(64, 64);
+            c.Triangle(32, 3, 57, 59, 7, 59, ffr::C(0xE0000000)), c.Triangle(32, 10, 52, 55, 12, 55, ffr::C(0xFFFFFFFF)), c.Triangle(32, 44, 52, 56, 12, 56, ffr::C(0xE0000000));
+            return send(c);
+        }
+        if (!im) return false;
+        sink(receiver, uint32_t(im->w), uint32_t(im->h), im->rgba.data(), im->rgba.size());
+        return true;
+    }
+    if (k == "dot") {'''),
     (C, 'std::string Reader::Name(uint32_t id) {\n',
      r'''// Peanuts Native for Linux: FNamePool::Blocks, with the current block and the cursor in it just before: the first name is always "None"
 bool Reader::IsNamePool(uint64_t blocks) const {
