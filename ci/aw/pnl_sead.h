@@ -4,7 +4,7 @@
 // next instruction, main+0x3df02c0, loads it for the step of the game's time: 60 / rate. The probe there puts the measured rate in that field and in the framework's own (+0xe0), the two
 // fields the gate's rate goes to, once a frame on the game's own thread
 // SPDX-License-Identifier: GPL-3.0-or-later
-enum { PNL_AT = 0x3df02c0, PNL_FW_CTL_RATE = 0x2b0, PNL_FW_RATE = 0xe0, PNL_STEP = 0x4d24ef0 };
+enum { PNL_AT = 0x3df02c0, PNL_FW_CTL_RATE = 0x2b0, PNL_FW_RATE = 0xe0, PNL_STEP = 0x4d24ef0, PNL_MIN = 15 };
 static const uint32_t pnl_sead_code[] = {0xbd42b260, 0x52a84e08, 0x910b8260, 0x1e270101};   // ldr s0, [x19, #0x2b0]; mov w8, #0x42700000; add x0, x19, #0x2e0; fmov s1, w8
 static struct { struct timespec last; double debt; uint32_t n, bad; int32_t given; } g_ps;
 static uint64_t g_ps_base;
@@ -15,6 +15,7 @@ static void pnl_sead_rate(uint64_t fw, struct timespec now) {
     int32_t *a = (int32_t *)(uintptr_t)(fw + PNL_FW_CTL_RATE), *b = (int32_t *)(uintptr_t)(fw + PNL_FW_RATE), v = *a;
     if (v < 1 || v > 240) { g_ps.bad++; return; }   // not a rate
     int32_t r = sead_rate_pick((double)(now.tv_sec - was.tv_sec) + (now.tv_nsec - was.tv_nsec) / 1e9, &g_ps.debt);
+    if (r < PNL_MIN) { r = PNL_MIN; g_ps.debt = 0; }   // a long frame (a load): no larger a step than the game itself takes at its slowest
     *a = r; if (*b >= 1 && *b <= 240) *b = r;
     g_ps.given = v; __atomic_fetch_add(&g_ps.n, 1, __ATOMIC_RELAXED);
 }

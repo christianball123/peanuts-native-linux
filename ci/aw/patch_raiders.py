@@ -209,6 +209,12 @@ GROUPS = [
   (CM, 'target_link_libraries(nxhost PRIVATE aw_companion ',
    'if(GAME STREQUAL "0400380020056000")   # PNL (ci/aw/pnl_gpureset.c)\n  target_sources(nxhost PRIVATE ${ROOT}/linux/raiders/pnl_gpureset.c)\nendif()\ntarget_link_libraries(nxhost PRIVATE aw_companion '),
  ]),
+ # What the game waits for, into the log when the player opens the in-game menu (PNL_WAIT_NOTE=1): the files it opened last are kept by pnl_gpureset.c, which only this game's program has
+ ('the game\'s last files for the log (PNL_WAIT_NOTE)', [
+  ('dm/host/hle_fs.c', 'HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", ', '__attribute__((weak)) void pnl_fs_opened(const char *path, int found);   // PNL (ci/aw/pnl_gpureset.c)\nHLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", '),
+  ('dm/host/hle_fs.c', '    if (img_path(path, &mi, &k)) {\n        if (k < 0) return err_res("open", path);\n', '    if (img_path(path, &mi, &k)) {\n        if (pnl_fs_opened) pnl_fs_opened(path, k >= 0);   // PNL\n        if (k < 0) return err_res("open", path);\n'),
+  ('dm/host/hle_fs.c', '    int fd = open(hp, writes ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);\n    if (fd < 0) return writes ? change_err(', '    int fd = open(hp, writes ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);\n    { int e = errno; if (pnl_fs_opened) pnl_fs_opened(path, fd >= 0); errno = e; }   // PNL\n    if (fd < 0) return writes ? change_err('),
+ ]),
  # The companion, for this game's program alone
  ('the companion on the bottom screen', [
   (CM, 'target_link_libraries(nxhost PRIVATE aw_companion ',

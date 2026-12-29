@@ -63,6 +63,7 @@ static void key(int s, int b, int k, bool down) {
     nxhost_input_key((int)P[s].id, k, down);
     if (b >= 0 && b < 32) P[s].key[b] = down ? k : -1;
 }
+__attribute__((weak)) void pnl_wait_note(void);   // ci/aw/pnl_gpureset.c, in a program that has it: what the game waits for
 static void menu_quit(void) { fprintf(stderr, "[front] quit from the in-game menu: the host is asked to end (SIGTERM)\n"); kill(getpid(), SIGTERM); }
 static int menu_button(int b) {
     if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) return PNL_IN_UP;
@@ -85,7 +86,7 @@ void pnl_aw_button(SDL_JoystickID id, int b, bool down, int k) {
     if ((P[s].held & MENU) == MENU) {
         if ((was & MENU) != MENU) {
             P[s].pend &= ~MENU;   // the first of the two, held back, never reaches the game
-            if (!pnl_menu_is_open()) { pnl_menu_open(); if (pnl_menu_is_open()) release_all(); } else pnl_menu_close();
+            if (!pnl_menu_is_open()) { pnl_menu_open(); if (pnl_menu_is_open()) { release_all(); if (pnl_wait_note) pnl_wait_note(); } } else pnl_menu_close();
             P[s].menu_since = SDL_GetTicks();
         }
         return;
