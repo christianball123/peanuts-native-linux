@@ -2024,6 +2024,87 @@ EDITS += [
      "    sys.path.append(str(REPO)); import pnl_split   # PNL: Try it anyway searched these files minutes ago for the profile's tables: its package, not a second search\n    if not pnl_split.take(tmp, rd, ed / 'main', [f'{i}={p}' for i, p in aoc], g.dir, nros):\n        r = subprocess.run([py, str(SPLIT), str(rd), str(ed / 'main'), str(tmp / 'pkg'),\n                            *[str(tmp / f) for f in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')], *([AOC_SEP.join(f'{i}={p}' for i, p in aoc)] if aoc else [])], env=env)\n        if r.returncode: raise Error(f'shader_split.py exit code {r.returncode}')\n"),
 ]
 
+# Bayonetta 3 on Turnip: light lines and dots along the triangle edges of its models. PNL_EDGE_FIX=1 (launcher/src/core.cpp) changes the library's words when a
+# module is made, so nothing is built again; PNL_SHOT_LOG=1 writes a frame's passes and draws to the log after a screenshot (DM_VK_RT_LOG's lines, passes of any size)
+EDITS += [
+    ('dm/gfx/vk_android/vka_shader.c',
+     "// The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), a geometry shader's empty runs filled (gs_fill)\nstatic void prep_words(",
+     r"""#ifdef PEANUTS_LINUX
+// PNL (scripts/patch_upstream.py): PNL_EDGE_FIX=1 (default 0).
+// Pixel shaders: OpDPdx / OpDPdy / OpFwidth as their Fine forms. The translator writes them for Maxwell's SHFL + FSWZADD, which subtracts within each lane's own row or
+// column of the quad; Turnip answers the plain forms with one coarse value for the whole quad and keeps only the helper lanes that value needs.
+// Vertex-side shaders: every floating-point product, sum and quotient is NoContraction, so a depth pass and the colour pass that tests EQUAL against it get the same position
+static uint32_t *pnl_edge_words(int stage, const uint32_t *w, size_t nw, size_t *on, int *changed) {
+    enum { Cap = 17, DerivativeControl = 51, Decorate = 71, Function = 54, NoContraction = 42 };
+    *changed = 0; *on = 0;
+    if (nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 0x3fffff) return NULL;
+    size_t cap_end = 0, first_dec = 0, first_fn = 0; int has = 0, fs = stage == DMSH_VK_STAGE_FS; uint32_t bound = w[3];
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; if (!len || len > nw - i) return NULL;
+        if (op == Cap && len == 2) { cap_end = i + 2; if (w[i + 1] == DerivativeControl) has = 1; }
+        if (op == Decorate && !first_dec) first_dec = i;
+        if (op == Function && !first_fn) first_fn = i;
+        i += len;
+    }
+    if (!first_fn || !cap_end || (!fs && !first_dec)) return NULL;
+    uint8_t *had = calloc(bound, 1); uint32_t *o = malloc((nw + 2 + (fs ? 0 : 3 * (size_t)bound)) * 4); size_t n = 0;
+    if (!had || !o) { free(had); free(o); return NULL; }
+    if (fs) {
+        memcpy(o, w, cap_end * 4); n = cap_end;
+        if (!has) { o[n++] = 2u << 16 | Cap; o[n++] = DerivativeControl; }
+        size_t d = n - cap_end; memcpy(o + n, w + cap_end, (nw - cap_end) * 4); n += nw - cap_end;
+        for (size_t i = first_fn; i < nw; i += w[i] >> 16) { uint32_t op = w[i] & 0xffff; if (op >= 207 && op <= 209 && w[i] >> 16 == 4) { o[i + d] = 4u << 16 | (op + 3); ++*changed; } }
+    } else {
+        for (size_t i = first_dec; i < first_fn; i += w[i] >> 16) if ((w[i] & 0xffff) == Decorate && w[i] >> 16 == 3 && w[i + 1] < bound && w[i + 2] == NoContraction) had[w[i + 1]] = 1;
+        memcpy(o, w, first_dec * 4); n = first_dec;
+        for (size_t i = first_fn; i < nw; i += w[i] >> 16) {
+            uint32_t op = w[i] & 0xffff, id = w[i] >> 16 >= 4 ? w[i + 2] : bound;   // OpFNegate, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFRem, OpFMod, the vector and matrix products, OpDot
+            if (!(op == 127 || op == 129 || op == 131 || op == 133 || op == 136 || op == 140 || op == 141 || (op >= 142 && op <= 148)) || id >= bound || had[id]) continue;
+            had[id] = 1; o[n++] = 3u << 16 | Decorate; o[n++] = id; o[n++] = NoContraction; ++*changed;
+        }
+        memcpy(o + n, w + first_dec, (nw - first_dec) * 4); n += nw - first_dec;
+    }
+    free(had);
+    if (!*changed) { free(o); return NULL; }
+    *on = n; return o;
+}
+static void pnl_edge_fix(int stage, uint32_t **w, size_t *nb) {
+    static int env = -1; if (env < 0) { const char *q = getenv("PNL_EDGE_FIX"); env = q && *q == '1'; }
+    if (!env || (stage != DMSH_VK_STAGE_FS && stage != DMSH_VK_STAGE_VS && stage != DMSH_VK_STAGE_TES)) return;
+    size_t on; int ch; uint32_t *o = pnl_edge_words(stage, *w, *nb / 4, &on, &ch); if (!o) return;
+    free(*w); *w = o; *nb = on * 4;
+    static _Atomic int nn[2]; int fs = stage == DMSH_VK_STAGE_FS, k = atomic_fetch_add(&nn[fs], 1) + 1;
+    if (!(k & (k - 1))) VLOG("PNL: %d %s modules so far %s (PNL_EDGE_FIX=1)", k, fs ? "pixel shader" : "vertex-side", fs ? "take derivatives in each pixel's own row and column" : "compute without fused arithmetic");
+}
+#endif
+// The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), a geometry shader's empty runs filled (gs_fill)
+static void prep_words("""),
+    ('dm/gfx/vk_android/vka_shader.c',
+     "    gs_fill(key, e->stage, w, nb);\n    vka_tf_prep(key, w, nb);",
+     "    gs_fill(key, e->stage, w, nb);\n#ifdef PEANUTS_LINUX\n    pnl_edge_fix(e->stage, w, nb);   // PNL\n#endif\n    vka_tf_prep(key, w, nb);"),
+    ('dm/gfx/vk_android/vka_draw.c',
+     "static int rtl_size(uint32_t w, uint32_t h) {\n",
+     r"""#ifdef PEANUTS_LINUX   // PNL (scripts/patch_upstream.py): PNL_SHOT_LOG=1: the passes and draws of the frame after a screenshot (vka_ctl.c), of any size; the first 6 screenshots, 1500 lines each
+_Atomic int pnl_shot_frame; static int g_pnl_shot_n, g_pnl_shot_lines; static uint64_t g_pnl_shot_f;
+static int pnl_shot_on(void) {
+    uint64_t vka_frame(void);
+    if (atomic_load_explicit(&pnl_shot_frame, memory_order_relaxed)) { atomic_store(&pnl_shot_frame, 0); if (g_pnl_shot_n < 6) { g_pnl_shot_n++; g_pnl_shot_lines = 1500; g_pnl_shot_f = vka_frame() + 1; } }
+    return g_pnl_shot_f && vka_frame() == g_pnl_shot_f && g_pnl_shot_lines > 0;
+}
+#endif
+static int rtl_size(uint32_t w, uint32_t h) {
+#ifdef PEANUTS_LINUX
+    if (pnl_shot_on()) return 1;
+#endif
+"""),
+    ('dm/gfx/vk_android/vka_draw.c',
+     "static int rtl_room(void) { int lim",
+     "static int rtl_room(void) {\n#ifdef PEANUTS_LINUX\n    if (pnl_shot_on()) { g_pnl_shot_lines--; return 1; }   // PNL\n#endif\n    int lim"),
+    ('dm/gfx/vk_android/vka_ctl.c',
+     "    atomic_store(&g_shot_want, 0);\n    { char sp[64];",
+     "    atomic_store(&g_shot_want, 0);\n#ifdef PEANUTS_LINUX\n    { extern _Atomic int pnl_shot_frame; static int on = -1; if (on < 0) { const char *q = getenv(\"PNL_SHOT_LOG\"); on = q && *q == '1'; } if (on) atomic_store(&pnl_shot_frame, 1); }   // PNL (vka_draw.c)\n#endif\n    { char sp[64];"),
+]
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
