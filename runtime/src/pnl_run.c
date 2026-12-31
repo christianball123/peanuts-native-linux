@@ -392,6 +392,70 @@ static void quit_now(int code) {
     _exit(code);
 }
 
+// The capture test: one captured frame drawn as in the game, then again with one suspect changed each time, each in a process of its own. The replay counts every picture's
+// stray dots (scripts/patch_upstream.py, vcap_png); a setting that takes most of them away is written to PNL_REPLAY_FIX, and the launcher starts the game with it from
+// then on. <capture>.out/send.txt names the few pictures worth sending
+static const struct { const char *name, *key, *val; int fix; } REPLAY_TESTS[] = {
+    {"as-played", NULL, NULL, 0},
+    {"quad-shuffles", "DM_VK_QUAD_SHFL", "1", 1},
+    {"no-edge-fix", "PNL_EDGE_FIX", "0", 1},
+    {"depth-tolerance", "PNL_EQ_TOL", "16", 1},
+    {"compute-buffers", "DM_VK_SB_GW", "1", 1},
+    {"no-lrz", "TU_DEBUG", "nolrz", 1},
+    {"no-ubwc", "TU_DEBUG", "noubwc", 1},
+    {"sysmem", "TU_DEBUG", "sysmem", 1},
+    {"flush-all", "TU_DEBUG", "flushall", 1},
+    {"plain-buffers", "PNL_ROBUST_BUF", "0", 1},
+    {"plain-images", "PNL_ROBUST_IMG", "0", 1},
+    {"without-half-resolve", "DM_VK_SKIP_FS", "58d326a226842403", 0},   // which pass draws them: the pass left out
+    {"without-shadow-pass", "DM_VK_SKIP_FS", "d3bf9e8df178f18c", 0},
+};
+enum { REPLAY_TESTS_N = sizeof REPLAY_TESTS / sizeof *REPLAY_TESTS };
+// the grid's dots in the shown frame, from a dots file; -1: the replay did not get that far
+static int replay_dots(const char *file) {
+    FILE *f = fopen(file, "r"); char l[700], name[512]; unsigned a, b, g; int r = -1; if (!f) return -1;
+    while (fgets(l, sizeof l, f)) if (sscanf(l, "%u %u %u %*s %511s", &a, &b, &g, name) == 4 && !strncmp(name, "frame-", 6)) r = (int)g;
+    fclose(f); return r;
+}
+// the setting to keep: the first (they are in the order of their cost) that leaves under half of the dots, or one that leaves far fewer still
+static int replay_pick(const int *dots) {
+    int best = -1; if (dots[0] < 120) return -1;
+    for (int i = 1; i < REPLAY_TESTS_N; i++) if (REPLAY_TESTS[i].fix && dots[i] >= 0 && dots[i] * 2 < dots[0] && (best < 0 || dots[i] * 3 < dots[best])) best = i;
+    return best;
+}
+static int pnl_replay_test(char **argv, const char *cap, const char *outd) {
+    int dots[REPLAY_TESTS_N]; char self[4096], file[1400], frame[1400]; ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) return 2; self[n] = 0;
+    note("capture test: %s, %d replays", cap, (int)REPLAY_TESTS_N);
+    for (int i = 0; i < REPLAY_TESTS_N; i++) {
+        const char *nm = REPLAY_TESTS[i].name; dots[i] = -1;
+        snprintf(file, sizeof file, "%s/%s.dots", outd, nm); snprintf(frame, sizeof frame, "%s/frame-%s.png", outd, nm); unlink(file); unlink(frame);
+        note("capture test %d of %d: %s%s%s%s%s", i + 1, (int)REPLAY_TESTS_N, nm, REPLAY_TESTS[i].key ? " (" : "", REPLAY_TESTS[i].key ? REPLAY_TESTS[i].key : "", REPLAY_TESTS[i].key ? "=" : "", REPLAY_TESTS[i].key ? REPLAY_TESTS[i].val : "");
+        fflush(stdout); fflush(stderr);
+        pid_t pid = fork(); if (pid < 0) return 2;
+        if (!pid) {
+            unsetenv("PNL_REPLAY_TEST"); setenv("PNL_DOTS", file, 1); setenv("PNL_REPLAY_FRAME", frame, 1);
+            if (i) { setenv("PNL_DOTS_ONLY", "1", 1); unsetenv("PNL_REPLAY_LOG"); setenv(REPLAY_TESTS[i].key, REPLAY_TESTS[i].val, 1); } else setenv("PNL_REPLAY_LOG", "1", 1);
+            execv(self, argv); _exit(127); }
+        int st = 0, left = 300 * 10; pid_t r;
+        while ((r = waitpid(pid, &st, WNOHANG)) == 0 && left-- > 0) usleep(100000);
+        if (r == 0) { kill(pid, SIGKILL); waitpid(pid, &st, 0); note("capture test: %s took over 5 minutes and was stopped", nm); }
+        dots[i] = replay_dots(file);
+        if (dots[i] < 0) { note("capture test: %s: no picture (%s %d)", nm, WIFSIGNALED(st) ? "signal" : "exit", WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st)); if (!i) return 2; }
+        else note("capture test result: %-22s %6d dots in a grid", nm, dots[i]);
+    }
+    int best = replay_pick(dots); const char *fx = getenv("PNL_REPLAY_FIX");
+    if (fx && *fx) { unlink(fx); if (best > 0) { FILE *f = fopen(fx, "w"); if (f) { fprintf(f, "%s=%s\n", REPLAY_TESTS[best].key, REPLAY_TESTS[best].val); fclose(f); } } }
+    if (best > 0) note("capture test: %s takes the dots away (%d, was %d): the game starts with %s=%s from now on", REPLAY_TESTS[best].name, dots[best], dots[0], REPLAY_TESTS[best].key, REPLAY_TESTS[best].val);
+    else note("capture test: no setting takes the dots away; the pictures and this log show which pass draws them");
+    snprintf(file, sizeof file, "%s/send.txt", outd); FILE *o = fopen(file, "w"); if (!o) return 2;
+    fprintf(o, "frame-as-played.png\n"); if (best > 0) fprintf(o, "frame-%s.png\n", REPLAY_TESTS[best].name);
+    snprintf(file, sizeof file, "%s/as-played.dots", outd); FILE *f = fopen(file, "r");   // the four pictures of the game's own targets with the most dots
+    if (f) { struct { unsigned g; char n[512]; } top[4] = {{0}}; char l[700], name[512]; unsigned a, b, g;
+        while (fgets(l, sizeof l, f)) if (sscanf(l, "%u %u %u %*s %511s", &a, &b, &g, name) == 4 && strncmp(name, "frame-", 6))
+            for (int i = 0; i < 4; i++) if (g > top[i].g) { memmove(&top[i + 1], &top[i], sizeof top[0] * (size_t)(3 - i)); top[i].g = g; snprintf(top[i].n, sizeof top[i].n, "%s", name); break; }
+        fclose(f); for (int i = 0; i < 4; i++) if (top[i].g) fprintf(o, "%s\n", top[i].n); }
+    fclose(o); return 0;
+}
 void pnl_log_limit(void);   // pnl_log.c
 int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IOLBF, 0);
@@ -401,11 +465,15 @@ int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: peanuts-run <pack folder>   (normally started by Peanuts Native)\n"); extern unsigned pnl_tables_check(void); fprintf(stderr, "takeovers: %u, ok\n", pnl_tables_check()); return 2; }
     // PNL_REPLAY=<capture>: replay a debug capture (Save a debug capture in the in-game menu) instead of playing: the frame redrawn by this build without the game, its
     // colour targets written as PNGs beside it (vka_replay.c nxhost_replay; started by the launcher with the game's own settings). PNL_REPLAY_ARGS: more of its options
+    // PNL_REPLAY_TEST=1: the capture test (pnl_replay_test): the frame drawn once as in the game, then once for each suspect
     { const char *rp = getenv("PNL_REPLAY");
-      if (rp && *rp) { extern int nxhost_replay(int, char **); static char *ra[32]; int na = 0; static char outd[1100]; snprintf(outd, sizeof outd, "%s.out", rp);
-        ra[na++] = "nxreplay"; ra[na++] = (char *)rp; ra[na++] = "--dump-rt"; ra[na++] = "--out"; ra[na++] = outd;
-        static char extra[512]; const char *ea = getenv("PNL_REPLAY_ARGS"); if (ea) { snprintf(extra, sizeof extra, "%s", ea); for (char *tok = strtok(extra, " "); tok && na < 30; tok = strtok(NULL, " ")) ra[na++] = tok; }
-        ra[na] = NULL; mkdir(outd, 0755);
+      if (rp && *rp) { extern int nxhost_replay(int, char **); static char *ra[32]; int na = 0; static char outd[1100]; snprintf(outd, sizeof outd, "%s.out", rp); mkdir(outd, 0755);
+        if (getenv("PNL_REPLAY_TEST")) { int r = pnl_replay_test(argv, rp, outd); note("replay ended (%d)", r); fflush(stdout); fflush(stderr); _exit(r); }
+        ra[na++] = "nxreplay"; ra[na++] = (char *)rp; ra[na++] = "--out"; ra[na++] = outd;
+        static char extra[2048]; const char *ea = getenv("PNL_REPLAY_ARGS"), *frame = getenv("PNL_REPLAY_FRAME");
+        if (frame) { ra[na++] = "--dump-gpu"; ra[na++] = "--png"; ra[na++] = (char *)frame; } else ra[na++] = "--dump-rt";
+        if (ea) { snprintf(extra, sizeof extra, "%s", ea); for (char *tok = strtok(extra, " "); tok && na < 30; tok = strtok(NULL, " ")) ra[na++] = tok; }
+        ra[na] = NULL;
         note("replaying the debug capture %s (pictures into %s)", rp, outd);
         int r = nxhost_replay(na, ra); note("replay ended (%d)", r); fflush(stdout); fflush(stderr); _exit(r); } }
     g_labelled = getenv("PNL_LAYOUT") && !strcmp(getenv("PNL_LAYOUT"), "xbox");
