@@ -2124,7 +2124,7 @@ static void screen_game_settings() {
       std::string v = gv("language", "");
       if (choice_row("Game language", "The language the game is told the console uses. A game without it picks one of its own", opts, v, w)) C.set(key("language"), v); }
     if (!aw_mode(g)) { std::string v = res_scale_of(g.tid);
-      if (choice_row("Resolution scale", "Draws the game itself larger, so the picture is truly sharper. Higher needs more of the GPU: go down a step if it slows. Below 1x is softer and faster. From the next start", {{"0.5", "0.5x"}, {"0.75", "0.75x"}, {"1", "1x"}, {"1.25", "1.25x"}, {"1.5", "1.5x"}, {"2", "2x"}}, v, w)) C.set(key("res_scale"), v); }
+      if (choice_row("Resolution scale", "Draws the game itself larger, so the picture is truly sharper. Higher needs more of the GPU: go down a step if it slows. Below 1x is softer and faster. Also in the in-game menu", {{"0.5", "0.5x"}, {"0.75", "0.75x"}, {"1", "1x"}, {"1.25", "1.25x"}, {"1.5", "1.5x"}, {"2", "2x"}}, v, w)) C.set(key("res_scale"), v); }
     { std::string v = gv("upscaler", "sgsr");
       if (choice_row("Upscaler", "How the picture is scaled up to the screen (and what replaces a game's own upscaler)", {{"sgsr", "SGSR 1"}, {"fsr", "FSR 1"}, {"bilinear", "Bilinear"}, {"nearest", "Nearest"}, {"native", "Game's own"}}, v, w)) C.set(key("upscaler"), v); }
     if (gv("upscaler", "sgsr") == "fsr") { std::string v = gv("upscaler_sharp", "0.25");

@@ -157,7 +157,7 @@ one of the Switch's own profile pictures (read from the firmware added in Settin
 screen's refresh rate, needs a steady game and some GPU power to spare, and fast scenes can show small smears. The frame rate counter then shows both numbers.
 
 **Resolution scale:** per game, with a default in Settings, the size the game itself is drawn at: 0.5x to 2x of what it asks for. A game that draws at 1280x720 is drawn at
-1920x1080 with 1.5x, the size of the Thor's screen. Above 1x needs more of the GPU and memory; it counts from the game's next start. Some scenes stay at 1x, where a game uses its
+1920x1080 with 1.5x, the size of the Thor's screen. Above 1x needs more of the GPU and memory; it can also be tried live in the in-game menu (Start + Select), which does not change the saved setting. Some scenes stay at 1x, where a game uses its
 picture in a way that has no scaled form (the game's log has `res scale:` lines). Not for games played with Asterwake, which have their own sizes.
 
 **Upscaler:** per game, SGSR 1 (the default, as in the Android app), FSR 1 (with its sharpness), bilinear, nearest or the game's own.
