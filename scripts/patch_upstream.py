@@ -2199,6 +2199,65 @@ int vka_tex_rs_can(vka_img *im) { if (!im || im->rs_no || g_pnl_rs_pend) return 
     ('dm/gfx/vk_android/vka_exec.c',
      "    vka_draw_sub_begin(g_cb, k);\n    { void vka_pso_pause(int on); vka_pso_pause(0); }",
      "    vka_draw_sub_begin(g_cb, k);\n    pnl_rs_live(g_cb);   // PNL: the resolution scale from the in-game menu\n    { void vka_pso_pause(int on); vka_pso_pause(0); }"),
+    # The capture test (runtime/src/pnl_run.c, PNL_REPLAY): one captured frame drawn again with one suspect changed each time, and every picture's stray dots counted on the
+    # device: pixels brighter (or darker) than all four neighbours, whose neighbours agree with each other
+    ('dm/gfx/vk_android/vka_capture.c',
+     "    uLongf zn = compressBound((uLong)(rowb * h)); uint8_t *z = malloc(zn); int ok = 0;\n",
+     """#ifdef PEANUTS_LINUX
+    // PNL (scripts/patch_upstream.py): PNL_DOTS=<file>: the picture's stray dots, a line in the file and the log; PNL_DOTS_ONLY=1: no picture but the one named frame-*
+    { const char *df = getenv("PNL_DOTS"), *base = strrchr(path, '/'); base = base ? base + 1 : path;
+      if (df && *df && w > 2 && h > 2) {
+        uint32_t up = 0, down = 0, pair = 0; uint8_t *was = calloc(w, 2);   // was: the dots of the two rows above
+        #define PNL_L(x, y) ({ const uint8_t *q_ = raw + (size_t)(y) * rowb + 1 + (size_t)(x) * 4; (3 * q_[0] + 6 * q_[1] + q_[2]) / 10; })
+        for (uint32_t y = 1; was && y + 1 < h; y++) { uint8_t *row = was + (y & 1) * w; int left2 = 0, left1 = 0;
+            for (uint32_t x = 1; x + 1 < w; x++) {
+                int c = PNL_L(x, y), a = PNL_L(x - 1, y), b = PNL_L(x + 1, y), t = PNL_L(x, y - 1), u = PNL_L(x, y + 1), hi = MAX(MAX(a, b), MAX(t, u)), lo = MIN(MIN(a, b), MIN(t, u)), dot = 0;
+                if (hi - lo < 30) { if (c > hi + 12) { up++; dot = 1; } else if (c + 12 < lo) { down++; dot = 1; } }
+                if (dot && (left2 || row[x])) pair++;   // another dot two pixels to the left or above: a grid
+                left2 = left1; left1 = dot; row[x] = (uint8_t)dot; } }
+        #undef PNL_L
+        free(was);
+        FILE *o = fopen(df, "a"); if (o) { fprintf(o, "%u %u %u %ux%u %s\\n", up, down, pair, w, h, base); fclose(o); }
+        printf("  dots: %u bright, %u dark, %u in a grid: %s (%ux%u VkFormat %d)\\n", up, down, pair, base, w, h, fmt);
+        const char *only = getenv("PNL_DOTS_ONLY"); if (only && *only == '1' && strncmp(base, "frame-", 6)) { free(raw); return 1; }
+      } }
+#endif
+    uLongf zn = compressBound((uLong)(rowb * h)); uint8_t *z = malloc(zn); int ok = 0;
+"""),
+    # its log: every pass and draw of the frame, and what each pixel shader uses
+    ('dm/gfx/vk_android/vka_draw.c',
+     "static int pnl_shot_on(void) {\n    uint64_t vka_frame(void);\n",
+     "static int pnl_shot_on(void) {\n    uint64_t vka_frame(void);\n    static int rl = -1; if (rl < 0) { const char *q = getenv(\"PNL_REPLAY_LOG\"); rl = q && *q == '1'; if (rl) g_pnl_shot_lines = 12000; }\n    if (rl) return g_pnl_shot_lines > 0;   // a capture's replay is the one frame\n"),
+    # PNL_EQ_TOL=<n>: a depth test for EQUAL that writes no depth takes what is nearer too, and up to n steps farther (the depth pass and the colour pass a little apart)
+    ('dm/gfx/vk_android/vka_draw.c',
+     "    uint32_t dfv = eq_relax && d->ds.df == NVN_DEPTH_FUNC_EQUAL ? NVN_DEPTH_FUNC_LEQUAL : d->ds.df;   // mesh_cut\n",
+     "    static int pnl_eqt = -1; if (pnl_eqt < 0) { const char *q = getenv(\"PNL_EQ_TOL\"); pnl_eqt = q ? atoi(q) : 0; if (pnl_eqt < 0) pnl_eqt = 0; }   // PNL (scripts/patch_upstream.py)\n    int eqt = pnl_eqt && d->ds.dt && !d->ds.dw && d->ds.df == NVN_DEPTH_FUNC_EQUAL;\n    uint32_t dfv = (eq_relax || eqt) && d->ds.df == NVN_DEPTH_FUNC_EQUAL ? NVN_DEPTH_FUNC_LEQUAL : d->ds.df;   // mesh_cut\n"),
+    ('dm/gfx/vk_android/vka_draw.c',
+     "    DY_SET1(dbe, (uint32_t)(bias), vk.vkCmdSetDepthBiasEnable(g_cb, DY.dbe));\n    { float db[3] = {bias ? d->po.units : 0,",
+     "    DY_SET1(dbe, (uint32_t)(bias || eqt), vk.vkCmdSetDepthBiasEnable(g_cb, DY.dbe));\n    { float db[3] = {(bias ? d->po.units : 0) - (eqt ? (float)pnl_eqt : 0),"),
+    ('dm/gfx/vk_android/vka_shader.c',
+     "// The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), a geometry shader's empty runs filled (gs_fill)\n",
+     """#ifdef PEANUTS_LINUX
+// PNL (scripts/patch_upstream.py): PNL_REPLAY_LOG=1 (a capture's replay): how often a pixel shader uses what depends on the pixel's place in its 2x2 block or in the screen
+static void pnl_fs_facts(uint64_t key, const uint32_t *w, size_t nw) {
+    static int on = -1; if (on < 0) { const char *q = getenv("PNL_REPLAY_LOG"); on = q && *q == '1'; }
+    if (!on || nw < 5) return;
+    unsigned coarse = 0, fine = 0, grp = 0, samp = 0, fetch = 0, kill = 0, depth = 0, coord = 0, lane = 0, helper = 0, sbuf = 0;
+    for (size_t i = 5; i < nw;) { uint32_t op = w[i] & 0xffff, len = w[i] >> 16; if (!len || len > nw - i) break;
+        if ((op >= 207 && op <= 209) || (op >= 213 && op <= 215)) coarse++; else if (op >= 210 && op <= 212) fine++; else if (op >= 333 && op <= 366) grp++;
+        else if (op == 87 || op == 89) samp++; else if (op == 95) fetch++; else if (op == 252 || op == 4416 || op == 5380) kill++; else if (op == 16 && len >= 3 && w[i + 2] == 12) depth = 1;
+        else if (op == 71 && len >= 4 && w[i + 2] == 11) { if (w[i + 3] == 15) coord = 1; if (w[i + 3] == 41) lane = 1; if (w[i + 3] == 23) helper = 1; }
+        else if (op == 59 && len >= 4 && w[i + 3] == 12) sbuf++;
+        i += len; }
+    printf("  pixel shader %016llx: derivatives %u plain or coarse, %u fine; group operations %u; samples with own level %u, fetches %u; discards %u; writes depth %u; reads pixel position %u, lane %u, helper %u; storage buffers %u\\n",
+           (unsigned long long)key, coarse, fine, grp, samp, fetch, kill, depth, coord, lane, helper, sbuf);
+}
+#endif
+// The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), a geometry shader's empty runs filled (gs_fill)
+"""),
+    ('dm/gfx/vk_android/vka_shader.c',
+     "    pnl_edge_fix(e->stage, w, nb);   // PNL\n",
+     "    pnl_edge_fix(e->stage, w, nb);   // PNL\n    if (e->stage == DMSH_VK_STAGE_FS) pnl_fs_facts(key, *w, *nb / 4);\n"),
 ]
 
 def edits(root, some):

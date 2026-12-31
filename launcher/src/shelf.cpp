@@ -257,6 +257,8 @@ std::string report_make(const std::string &tid, const std::string &name, const s
         if (is_file(P.logs + "/" + tid + suffix)) in.push_back({P.logs + "/" + tid + suffix, as});
     { std::string best; for (auto &n : names_in(P.logs)) if (n.rfind("build-" + tid + "-", 0) == 0 && ends(n, ".log")) best = n;   // (the date is in the name)
       if (!best.empty()) in.push_back({P.logs + "/" + best, "build.log"}); }
+    { std::string best; for (auto &n : names_in(P.logs)) if (n.rfind(tid + "-replay-", 0) == 0 && ends(n, ".log") && n > best) best = n;   // the capture test (Test the saved frame)
+      if (!tid.empty() && !best.empty()) in.push_back({P.logs + "/" + best, "frame-test.log"}); }
     if (in.empty()) { why = "There is no log for this game yet. Play or build it once, then send a report."; return ""; }
     char dir[4096]; mkdirs(P.cache); snprintf(dir, sizeof dir, "%s/report-XXXXXX", P.cache.c_str()); if (!mkdtemp(dir)) { why = std::string("The report's folder could not be made: ") + strerror(errno); return ""; }
     std::string d = dir, about = std::string(kAndroid ? "Peanuts Native for Android (the Linux port) " : "Peanuts Native for Linux ") + P.version + " (engine " + P.engine_version + ")\nGame: " + name + " [" + tid + "]\nMade: " + now_stamp() + "\n\nSettings:\n" + settings + "\nLogs:\n";
@@ -264,6 +266,11 @@ std::string report_make(const std::string &tid, const std::string &name, const s
     std::string safe; for (char c : name) safe += isalnum((unsigned char)c) ? c : '-'; while (safe.find("--") != std::string::npos) put_all(safe, "--", "-"); safe = safe.substr(0, 40);
     std::string dl = downloads(), out = dl + "/report-" + safe + "-" + now_stamp() + ".zip"; mkdirs(dl); py.push_back(out); py.push_back(d); py.push_back("about.txt");
     for (auto &[p, as] : in) { struct stat st = {}; stat(p.c_str(), &st); about += "  " + as + ": " + basename_of(p) + ", " + human_size((uint64_t)st.st_size) + "\n"; write_file(d + "/" + as, report_scrub(log_cut(p, 2 << 20, 4 << 20), home(), player)); py.push_back(as); }
+    if (std::string cap = tid.empty() ? "" : latest_capture(tid); !cap.empty()) {   // the test's pictures it names itself (runtime/src/pnl_run.c), 24 MB at most
+        uint64_t sum = 0;
+        for (auto &l : split(read_file(cap + ".out/send.txt"), '\n')) { std::string n = trim(l); struct stat st;
+            if (n.empty() || n.find('/') != std::string::npos || !ends(n, ".png") || stat((cap + ".out/" + n).c_str(), &st) || (sum += (uint64_t)st.st_size) > 24ull << 20) continue;
+            std::string x; if (run_capture({"cp", "--", cap + ".out/" + n, d + "/" + n}, {}, x) == 0) { py.push_back(n); about += "  picture of the frame test: " + n + "\n"; } } }
     write_file(d + "/about.txt", report_scrub(about, home(), player));
     std::string o; int rc = run_capture(py, {}, o); std::string x; run_capture({"rm", "-rf", "--", d}, {}, x);
     if (rc || !is_file(out)) { unlink(out.c_str()); why = "The .zip could not be written to " + dl + "." + (trim(o).empty() ? "" : "\n\n" + trim(o)); return ""; }

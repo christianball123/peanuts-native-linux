@@ -1242,6 +1242,11 @@ bool pso_async_on(const std::string &tid) {
     return C.game(tid, "pso_async", "1") == "1";
 }
 static bool ue_own_malloc(const std::string &tid) { return tid == "0100606026F12000"; }
+std::string capture_fix_file(const std::string &tid) { return P.data + "/capture-fix-" + tid + ".env"; }
+bool capture_fix_ok(const std::string &l) {   // one line NAME=value of the settings the test tries
+    size_t e = l.find('='); if (e == std::string::npos || e + 1 >= l.size() || l.size() > 60 || l.find('\n') != std::string::npos) return false;
+    std::string k = l.substr(0, e); return k == "TU_DEBUG" || k == "DM_VK_QUAD_SHFL" || k == "PNL_EDGE_FIX" || k == "PNL_EQ_TOL" || k == "DM_VK_SB_GW" || k == "PNL_ROBUST_BUF" || k == "PNL_ROBUST_IMG";
+}
 std::string latest_capture(const std::string &tid) {
     std::string dir = P.data + "/captures", best; time_t bt = 0;
     if (DIR *d = opendir(dir.c_str())) { while (dirent *e = readdir(d)) { std::string n = e->d_name;
@@ -1629,7 +1634,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // settled. DM_VK_QUAD_SHFL=0 (warp shuffles inside a quad left as they are, in FilterShaderResolveWithHalf among others) did not take the lines away. PNL_EDGE_FIX
     // (patch_upstream.py): derivatives per row and column as on the Switch, and the same positions in the depth and colour passes. PNL_SHOT_LOG: a frame's passes and
     // draws in the log after a screenshot, for the next look. "PNL_EDGE_FIX=0" in the game's extra environment turns the first off
-    if (!aw && g.tid == "01004A4010FEA000") { env.push_back("DM_VK_QUAD_SHFL=0"); env.push_back("PNL_EDGE_FIX=1"); env.push_back("PNL_SHOT_LOG=1"); }
+    if (!aw && g.tid == "01004A4010FEA000") { env.push_back("DM_VK_QUAD_SHFL=0"); env.push_back("PNL_EDGE_FIX=1"); env.push_back("PNL_SHOT_LOG=1"); env.push_back("PNL_CAPTURE_MENU=1"); }
     // Every game: buffer and image accesses past their end as on the Switch (a read gives 0, a write is dropped: scripts/patch_upstream.py, vka_dev.c). Without them
     // Turnip reads whatever follows (FINAL FANTASY RESONANCE: text and models thrown across the screen), and an access far past the end can stop the GPU: the driver
     // loses the device and the game closes (Yoshi's Crafted World after 4 minutes, "GPU hang ... the device is lost"). "PNL_ROBUST_BUF=0" / "PNL_ROBUST_IMG=0" in
@@ -1776,9 +1781,12 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
         mkdirs(live_lib_dir(g.tid)); env.push_back("PNL_LIVE_SHLIB_DIR=" + live_lib_dir(g.tid));
     }
     for (auto &e : best_env(g.tid)) env.push_back(e);   // Game settings › Best settings
+    if (std::string f = replay.empty() ? read_file(capture_fix_file(g.tid)) : ""; !f.empty()) {   // what the capture test found to take the dots away (runtime/src/pnl_run.c REPLAY_TESTS)
+        std::string t = trim(f); if (capture_fix_ok(t)) env.push_back(t); }
     if (replay.empty()) shelf_play_env(g, env);   // power, screenshots, the button map, cheats
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
-    if (!replay.empty()) env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)
+    if (!replay.empty()) { env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)
+        env.push_back("PNL_REPLAY_TEST=1"); env.push_back("PNL_REPLAY_FIX=" + capture_fix_file(g.tid)); }
     log_path = P.logs + "/" + g.tid + (replay.empty() ? "-" : "-replay-") + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
     if (fd < 0) { error = "Cannot write the log " + log_path; online_host_end(); rustendo_play_end(); return -1; }
