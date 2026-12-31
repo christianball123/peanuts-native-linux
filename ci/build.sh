@@ -184,7 +184,7 @@ say "Turnip drivers to bundle (Mesa: the newest release and main)"
 rm -rf "$W/turnip"; bash "$HERE/ci/build_turnip.sh" "$W/tb" "$W/turnip" || true
 
 say "Switch 2 engine (Cherry Native)"
-bash "$HERE/ci/build_s2.sh" "$W" "$PFX" "$W/s2" || { echo "(the Switch 2 engine did not build: the AppImage goes without it)"; rm -rf "$W/s2"; }
+bash "$HERE/ci/build_s2.sh" "$W" "$PFX" "$W/s2" || { echo "the Switch 2 engine did not build: no release without it"; exit 1; }
 
 say "the AppImage $VER"
 B=$W RUNTIME=$DL/runtime-aarch64 SYSROOT=$PFX INTER=$W/inter STRIP=strip PYTHON_DIR=$PY \

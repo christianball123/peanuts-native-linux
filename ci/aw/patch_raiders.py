@@ -134,7 +134,7 @@ GROUPS = [
   (TEX, '    // DM_VK_IMG_HOLD=1 (live, default 0 = off): while MemAvailable is under',
    '    if (lws) {   // PNL\n        uint64_t avail = 0, gpu = 0, need = img_need_bytes(cur_frame, (uint64_t)lws, &gpu);\n'
    '        int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);\n'
-   '        if (fd >= 0) { char buf[2048]; ssize_t n = read(fd, buf, sizeof buf - 1); close(fd); if (n > 0) { buf[n] = 0; avail = meminfo_kb(buf, "MemAvailable:") << 10; } }\n'
+   '        if (fd >= 0) { char buf[2048]; ssize_t n = read(fd, buf, sizeof buf - 1); close(fd); if (n > 0) { buf[n] = 0; int64_t b = vkrs_bytes(buf, "MemAvailable"); avail = b > 0 ? (uint64_t)b : 0; } }\n'
    '        lim = vktl_pinned_ws(lim, need, imgs, avail);\n'
    '        static uint64_t t0, f0, mn, mb, gn[2], an[2], ab[2]; uint64_t t = now_ns();\n'
    '        if (!t0 || t - t0 >= 10000000000ull) {\n            uint64_t fr = cur_frame > f0 ? cur_frame - f0 : 1;\n'
