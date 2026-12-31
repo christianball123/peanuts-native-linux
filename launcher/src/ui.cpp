@@ -2041,6 +2041,17 @@ static void screen_game_settings() {
       if (choice_row("FSR sharpness", nullptr, {{"-1", "Off"}, {"1", "Softer"}, {"0.5", "Soft"}, {"0.25", "Default"}, {"0", "Max"}}, v, w)) C.set(key("upscaler_sharp"), v); }
     if (!aw_mode(g)) { std::string v = gv("smooth", "off");
       if (choice_row("Smooth motion", "Makes extra frames between the game's own: a 30 fps game moves like 60. Needs a steady game and some GPU power to spare; fast scenes can show small smears, and buttons answer slightly later. Also in the in-game menu", {{"off", "Off"}, {"2", "2x frames"}, {"3", "3x frames"}, {"4", "4x frames"}}, v, w)) C.set(key("smooth"), v); }
+    if (!aw_mode(g)) {
+      std::string v = gv("tex_detail", "");
+      if (choice_row("Texture sharpness", "Floors, roads and walls seen at an angle stay clear further away. Costs a little speed", {{"", "As the game"}, {"fine", "Finer"}, {"finest", "Finest"}}, v, w)) C.set(key("tex_detail"), v);
+      v = gv("touch_up", "");
+      if (choice_row("Picture touch-ups", "Goes over the finished picture: sharper, richer colors, or smoother edges and skies", {{"", "Off"}, {"sharp", "Sharper"}, {"vivid", "Vivid"}, {"smooth", "Smooth edges"}, {"all", "All of them"}}, v, w)) C.set(key("touch_up"), v);
+      v = gv("color_help", "");
+      if (choice_row("Color blindness help", "Moves colors that look alike apart", {{"", "Off"}, {"1", "Red weak"}, {"2", "Green weak"}, {"3", "Blue weak"}}, v, w)) C.set(key("color_help"), v);
+      bool fl = gv("fast_loads", "0") == "1";
+      if (toggle_row("Faster loading screens", "Lifts the frame limit while a game loads. Turn off if a game acts up around loading", fl, w)) C.set(key("fast_loads"), fl ? "0" : "1"); }
+    if (g.tid == "0400380020056000") { bool on = gv("raiders_steady", "0") == "1";
+      if (toggle_row("Steadier graphics", "Try this if Splatoon Raiders freezes or crashes: the graphics chip finishes each step before the next. Costs about 2 fps", on, w)) C.set(key("raiders_steady"), on ? "0" : "1"); }
     { std::string v = gv("console_mode", "auto"); if (choice_row("Console mode", "Docked games render at a higher resolution; handheld runs lighter", {{"auto", "Game default"}, {"handheld", "Handheld"}, {"docked", "Docked"}}, v, w)) C.set(key("console_mode"), v); }
     if (aw_mode(g)) if (auto rs = aw_resolutions(g.tid); !rs.empty()) {
         std::vector<std::pair<std::string, std::string>> o = {{"", "Auto"}};

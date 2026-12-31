@@ -85,7 +85,7 @@ fi
 L2=$DKS/dm/games/010048701995E000
 # Super Mario Maker 2: this engine's core lock is "lock"; the launcher keeps it on for the whole session and sets the command memory rule (core.cpp)
 [ ! -f "$DKS/dm/games/01009B90006DC000/game.tsv" ] || sed -i 's/^core_preempt\tlock_always$/core_preempt\tlock/; /^cmd_reclaim\t/d' "$DKS/dm/games/01009B90006DC000/game.tsv"
-for i in 0100EA80032EA000 0100F4C009322000 010048701995E000; do [ ! -f "$DKS/dm/games/$i/game.tsv" ] || sed -i 's/^baseline\t4$/baseline\t3/' "$DKS/dm/games/$i/game.tsv"; done
+for i in 0100EA80032EA000 0100F4C009322000 010048701995E000 0100D830204E0000 0100D680194B2000 0100AA80194B0000 01008E200C5C2000; do [ ! -f "$DKS/dm/games/$i/game.tsv" ] || sed -i 's/^baseline\t4$/baseline\t3/' "$DKS/dm/games/$i/game.tsv"; done
 [ ! -d "$L2" ] || { sed -i '/glslc_capture/d; /^capture_keys\t/d' "$L2/game.tsv" "$L2/shader_map.tsv"; sed -i '/d3ff93e32f2f20dc/d; /5295c34e7179442e/d' "$L2"/*.tsv; }
 n=0; mkdir -p "$E/pnl-3decker-s1"
 for i in $IDS; do if [ ! -d "$E/dm/games/$i" ] && [ ! -d "$E/pnl-cherry-s1/$i" ] && [ -f "$DKS/dm/games/$i/game.tsv" ]; then

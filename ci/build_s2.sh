@@ -42,6 +42,13 @@ cn=0; bn=0; for id in $(grep -o '^04[0-9A-Fa-f]\{14\}' "$HERE/ci/s2_cherry.txt")
   [ -d "$C/dm/games/$id" ] && continue
   if [ -f "$BN/dm/games/$id/game.tsv" ]; then cp -a "$BN/dm/games/$id" "$C/dm/games/"; touch "$C/dm/games/$id/.pnl-banana"; bn=$((bn + 1))
   elif [ -f "$CN/dm/games/$id/game.tsv" ]; then cp -a "$CN/dm/games/$id" "$C/dm/games/"; cn=$((cn + 1)); fi; done
+# Tears of the Kingdom, from Banana Native 97682971 (its whole newer profile needs rewriter modules this engine has none of): GPU times a submission segment, which its dynamic
+# resolution reads (it held the full size and dropped frames), and its movies without the neural upscaler (323 ms of GPU a picture on an Adreno). The cut is for that build of main only
+TK=$C/dm/games/0400F2C0115B6001
+if [ -f "$TK/.pnl-banana" ] && [ ! -e "$TK/patches.py" ]; then
+  grep -q '^gpu_timestamps' "$TK/game.tsv" || printf 'gpu_timestamps\tsegment\n' >> "$TK/game.tsv"
+  cp "$HERE/ci/aw/totk_s2_patches.py" "$TK/patches.py"
+fi
 echo "Switch 2 profiles Asterwake has none of: $bn from Banana Native, $cn from Cherry Native, put into Asterwake's tree"
 # Cherry's Linux CMakeLists lags its Android one: the host's companion.c needs the aw_companion library
 python3 - "$C/linux/host/CMakeLists.txt" <<'PY'
@@ -165,6 +172,8 @@ git -C "$C" apply -p1 "$HERE/ci/aw/s2arm_xlate.diff"
 python3 "$HERE/ci/aw/patch_raiders.py" "$C" "$HERE"
 # Shaders and pipeline parts made before play, as Asterwake 2.0's app does (ci/aw/patch_prepare.py: nxhost_<title ID> --prepare, core.cpp aw_prepare)
 python3 "$HERE/ci/aw/patch_prepare.py" "$C"
+# Banana Native 97682971: pages marked written before they can be written (1e53971), swaps with player 1 in handheld mode (0ab02a1)
+git -C "$C" apply -p1 "$HERE/ci/aw/banana_1231.diff"
 echo "Switch 2 engine: $URL $SHA"
 CACHE=$W/s2cache/$SHA-$(cat "$0" "$HERE/scripts/patch_upstream.py" "$HERE"/ci/aw/* "$HERE/ci/s2_cherry.txt" "$HERE/ci/s2_banana.txt" "$HERE/runtime/src/pnl_aaudio.c" "$HERE"/runtime/src/pnl_menu.[ch] "$HERE/runtime/src/pnl_amiibo.h" "$HERE/runtime/src/pnl_stats.c" "$HERE/runtime/src/pnl_mediacodec.c" | sha1sum | cut -c1-8); mkdir -p "$CACHE"   # (a change of this script's patches builds again)
 rm -rf "$OUT"; mkdir -p "$OUT/bin" "$W/s2b"
