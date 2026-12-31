@@ -2251,13 +2251,86 @@ static void pnl_fs_facts(uint64_t key, const uint32_t *w, size_t nw) {
         i += len; }
     printf("  pixel shader %016llx: derivatives %u plain or coarse, %u fine; group operations %u; samples with own level %u, fetches %u; discards %u; writes depth %u; reads pixel position %u, lane %u, helper %u; storage buffers %u\\n",
            (unsigned long long)key, coarse, fine, grp, samp, fetch, kill, depth, coord, lane, helper, sbuf);
+    if (!grp) return;
+    uint32_t bound = w[3]; uint32_t *cv = bound < 0x400000 ? calloc(bound, 8) : NULL; if (!cv) return;   // cv: value, 1 = a constant
+    char t[700]; int k = 0, calls = 0; t[0] = 0;
+    for (size_t i = 5; i < nw;) { uint32_t op = w[i] & 0xffff, len = w[i] >> 16; if (!len || len > nw - i) break;
+        if (op == 43 && len == 4 && w[i + 2] < bound) { cv[2 * w[i + 2]] = w[i + 3]; cv[2 * w[i + 2] + 1] = 1; }
+        else if (op >= 333 && op <= 366 && k < 600) k += snprintf(t + k, sizeof t - (size_t)k, " op %u;", op);
+        else if (op == 57 && len == 8 && w[i + 5] < bound && w[i + 6] < bound && ++calls <= 24 && k < 640)
+            k += cv[2 * w[i + 5] + 1] && cv[2 * w[i + 6] + 1] ? snprintf(t + k, sizeof t - (size_t)k, " f%u(%x,%x)", w[i + 3], cv[2 * w[i + 5]], cv[2 * w[i + 6]]) : snprintf(t + k, sizeof t - (size_t)k, " f%u(?)", w[i + 3]);
+        i += len; }
+    free(cv); printf("    its group operations:%s; %d calls\\n", t, calls);
 }
 #endif
 // The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), a geometry shader's empty runs filled (gs_fill)
 """),
     ('dm/gfx/vk_android/vka_shader.c',
      "    pnl_edge_fix(e->stage, w, nb);   // PNL\n",
-     "    pnl_edge_fix(e->stage, w, nb);   // PNL\n    if (e->stage == DMSH_VK_STAGE_FS) pnl_fs_facts(key, *w, *nb / 4);\n"),
+     "    pnl_edge_fix(e->stage, w, nb);   // PNL (its pixel shaders' facts are logged above)\n"),
+    # The replay places no pool: the game's own calls (a buffer made on a pool, its address taken) do, and the replay does not make them. Every buffer read as missing, draws and
+    # dispatches were skipped, and the picture was not the game's. Each pool is placed here, whole, as the game had them
+    ('dm/gfx/vk_android/vka_replay.c',
+     "nvn_dirty_add_range((void *)(uintptr_t)a.mem, a.size); rp_pools_added++;\n",
+     "nvn_dirty_add_range((void *)(uintptr_t)a.mem, a.size); rp_pools_added++;\n        mtl_pool_need((void *)(uintptr_t)a.mem, a.size, \"the replay\");   // PNL (scripts/patch_upstream.py)\n"),
+    ('dm/gfx/vk_android/vka_replay.c',
+     "        if (!vcap_digest(&pt, md, &bytes, &w, &h, &pf, pngp, flip, &mine)) RFAIL(\"the presented texture cannot be read back\");\n",
+     "        if (!vcap_digest(&pt, md, &bytes, &w, &h, &pf, pngp, flip, &mine)) RFAIL(\"the presented texture cannot be read back\");\n"
+     "        { const char *rl = getenv(\"PNL_REPLAY_LOG\"); if (rl && *rl == '1' && !rep && lpix && w == pres->width && h == pres->height && lpixn == mine.n) {   // PNL: the frame as the game showed it, beside the replay's\n"
+     "            char lp[1300]; snprintf(lp, sizeof lp, \"%s/live-frame.png\", outdir); vcap_png(lp, lpix, w, h, (VkFormat)pres->pixfmt, flip); } }\n"),
+    # PNL_QUAD_ALL=1 (Bayonetta 3): a pixel shader's warp shuffles, whatever their index and mask, take their value by quad broadcasts. vka_spv_quad_shfl takes only calls
+    # with constants it knows, and left the game's character shaders (Pbs00, Pbs01, Skin20, Fbr00, Hair20, Eye02) as they were: a plain shuffle reads helper lanes ir3 has
+    # already ended. PNL_ONE_LANE_FS=1: pixel shaders' subgroup operations as one-invocation subgroups (a shuffle gives the pixel's own value)
+    ('dm/gfx/vk_android/vka_shader.c',
+     "static void pnl_edge_fix(int stage, uint32_t **w, size_t *nb) {\n",
+     """static int pnl_quad_shuffles;   // (for the log)
+static uint32_t *pnl_quad_words(const uint32_t *w, size_t nw, size_t *on) {
+    enum { Cap = 17, TypeBool = 20, TypeInt = 21, Constant = 43, Function = 54, BitAnd = 199, Select = 169, IEqual = 170, Shuffle = 345, QuadBroadcast = 365, CapQuad = 68 };
+    if (nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 0x3fffff) return NULL;
+    size_t cap_end = 0, fn = 0; uint32_t next = w[3], tb = 0, tu = 0, k[4] = {0}; int has = 0, sites = 0;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; if (!len || len > nw - i) return NULL;
+        if (op == Function && !fn) fn = i;
+        if (op == Cap && len == 2) { cap_end = i + 2; if (w[i + 1] == CapQuad) has = 1; }
+        else if (op == TypeBool) tb = w[i + 1];
+        else if (op == TypeInt && len == 4 && w[i + 2] == 32 && !w[i + 3]) tu = w[i + 1];
+        else if (op == Constant && len == 4 && tu && w[i + 1] == tu && w[i + 3] < 4 && !k[w[i + 3]]) k[w[i + 3]] = w[i + 2];
+        else if (op == Shuffle && len == 6 && fn) sites++;
+        i += len;
+    }
+    if (!sites || !cap_end || !fn || !tb || !tu) return NULL;
+    uint32_t *o = malloc((nw + 2 + 16 + 64 * (size_t)sites) * 4); size_t n = 0; if (!o) return NULL;
+    memcpy(o, w, cap_end * 4); n = cap_end;
+    if (!has) { o[n++] = 2u << 16 | Cap; o[n++] = CapQuad; }
+    memcpy(o + n, w + cap_end, (fn - cap_end) * 4); n += fn - cap_end;
+    for (uint32_t q = 0; q < 4; q++) if (!k[q]) { k[q] = next++; o[n++] = 4u << 16 | Constant; o[n++] = tu; o[n++] = k[q]; o[n++] = q; }
+    for (size_t i = fn; i < nw; i += w[i] >> 16) {
+        uint32_t len = w[i] >> 16; if ((w[i] & 0xffff) != Shuffle || len != 6) { memcpy(o + n, w + i, len * 4); n += len; continue; }
+        uint32_t t = w[i + 1], id = w[i + 2], q[4], lane = next++, was;
+        for (int j = 0; j < 4; j++) { q[j] = next++; o[n++] = 6u << 16 | QuadBroadcast; o[n++] = t; o[n++] = q[j]; o[n++] = w[i + 3]; o[n++] = w[i + 4]; o[n++] = k[j]; }
+        o[n++] = 5u << 16 | BitAnd; o[n++] = tu; o[n++] = lane; o[n++] = w[i + 5]; o[n++] = k[3];
+        was = q[0];
+        for (int j = 1; j < 4; j++) { uint32_t c = next++, r = j == 3 ? id : next++;
+            o[n++] = 5u << 16 | IEqual; o[n++] = tb; o[n++] = c; o[n++] = lane; o[n++] = k[j];
+            o[n++] = 6u << 16 | Select; o[n++] = t; o[n++] = r; o[n++] = c; o[n++] = q[j]; o[n++] = was; was = r; }
+    }
+    o[3] = next; *on = n; pnl_quad_shuffles += sites; return o;
+}
+static void pnl_quad_all(uint64_t key, int stage, uint32_t **w, size_t *nb) {
+    static int env = -1; if (env < 0) { const char *q = getenv("PNL_QUAD_ALL"); env = q && *q == '1'; }
+    if (!env || stage != DMSH_VK_STAGE_FS || !V.subgroup_quad || runs_one_lane(key, stage)) return;
+    size_t on; uint32_t *o = pnl_quad_words(*w, *nb / 4, &on); if (!o) return;
+    free(*w); *w = o; *nb = on * 4;
+    static _Atomic int n; int c = atomic_fetch_add(&n, 1) + 1; if (c <= 12 || !(c & (c - 1))) VLOG("PNL: pixel shader %016llx: its warp shuffles read inside the pixel's own quad (PNL_QUAD_ALL=1; %d so far)", (unsigned long long)key, c);
+}
+static void pnl_edge_fix(int stage, uint32_t **w, size_t *nb) {
+"""),
+    ('dm/gfx/vk_android/vka_shader.c',
+     "    if (e->flags & DMSH_VK_F_SUBGROUP) quad_shfl(key, e->stage, w, nb);   // PEANUTS: quad shuffles keep their helper lanes\n",
+     "    if (e->stage == DMSH_VK_STAGE_FS) pnl_fs_facts(key, *w, *nb / 4);   // PNL\n    if (e->flags & DMSH_VK_F_SUBGROUP) quad_shfl(key, e->stage, w, nb);   // PEANUTS: quad shuffles keep their helper lanes\n    if (e->flags & DMSH_VK_F_SUBGROUP) pnl_quad_all(key, e->stage, w, nb);   // PNL\n"),
+    ('dm/gfx/vk_android/vka_shader.c',
+     "static int runs_one_lane(uint64_t key, int stage) { return stage >= 0 && stage < 8 && (g_sg_one[stage] || one_lane_forced(key)); }",
+     "static int pnl_fs_one(int stage) { static int on = -1; if (on < 0) { const char *q = getenv(\"PNL_ONE_LANE_FS\"); on = q && *q == '1'; } return on && stage == DMSH_VK_STAGE_FS; }   // PNL (scripts/patch_upstream.py)\nstatic int runs_one_lane(uint64_t key, int stage) { return stage >= 0 && stage < 8 && (g_sg_one[stage] || pnl_fs_one(stage) || one_lane_forced(key)); }"),
 ]
 
 def edits(root, some):
