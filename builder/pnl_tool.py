@@ -73,12 +73,14 @@ def selector_of(romfs_rel, version):
     for ext in ('.nup:', '.nsp:'):
         k = romfs_rel.rfind(ext)
         if k >= 0:
-            rest = romfs_rel[k + len(ext):]
+            rest = romfs_rel[k + len(ext):]; pre = ''
+            c = rest.split('/', 2)
+            if c[0] == 'program' and len(c) == 3 and c[1].isdigit(): pre, rest = f'program/{int(c[1])}/', c[2]   # another program of a game of several
             for sel in ('base',):
-                if rest == sel or rest.startswith(sel + '/'): return sel
+                if rest == sel or rest.startswith(sel + '/'): return pre + sel
             if rest.startswith('update/'):
                 v = rest[len('update/'):].split('/', 1)[0]
-                if v.isdigit(): return f'update/{int(v)}'
+                if v.isdigit(): return f'{pre}update/{int(v)}'
             if rest.startswith('addon/'): return rest.split('/', 2)[0] + '/' + rest.split('/', 2)[1].lower()
     try: v = int(version)
     except ValueError: v = 0
@@ -200,6 +202,13 @@ def profile_env(gt, main_build):
     elif num('fps_target') == 0:   # the fps_target list: the main screen's default of 60 (FrameRateCaps.targetDefault); a profile's own fps_target the host starts at itself
         out.append('DM_FPS_TARGET=60')
     if elapsed: out.append('DM_FPS_ELAPSED_STEP=1')
+    # 3decker-NX's rows for one game each (ci/s1_3decker.txt), which its host reads from the profile and ours from these lines (scripts/patch_upstream.py LAST_DIFFS):
+    # Sonic Frontiers' lighting, STAR WARS: Battlefront Classic Collection's pictures, World War Z's server inside the game, Project DIVA Mega Mix's videos and sound
+    for key, on, line in (('unorm_tie_rtne', 'on', 'DM_VK_UNORM_TIE=1'), ('vk_row_align_one', 'on', 'PNL_VK_ROW_ALIGN_ONE=1'), ('net_ipv4_literal', 'on', 'PNL_NET_IPV4=1'),
+                          ('net_local_sockets', 'on', 'PNL_NET_LOCAL=1'), ('audio_follow', 'off', 'PN_AUDIO_FOLLOW=0'),
+                          ('nvn_own_minor', 'on', 'PNL_NVN_OWN_MINOR=1')):   # (the last: Assassin's Creed III Remastered)
+        if one(key) == on: out.append(line)
+    if 1 <= num('movie_video_outputs') <= 16: out.append(f'PNL_MOVIE_OUTPUTS={num("movie_video_outputs")}')
     last = {l.partition('=')[0]: l for l in out}   # a key set twice: the later line, as the launcher's environment takes it
     return [l for l in out if last[l.partition('=')[0]] is l]
 
@@ -233,10 +242,13 @@ def launch(pack_dir, nup_path, data):
         n = nup.Nup(str(nup_path))
         sel = selector_of(one('romfs'), one('version'))
         pkg = next((p for p in n.packages if p.selector == sel), None)
-        if pkg is not None and pkg.romfs == nup.NONE and sel.startswith('update/'):   # an update without a RomFS of its own: the base's
-            pkg = next((p for p in n.packages if p.kind == nup.BASE), None); sel = 'base'
+        if pkg is not None and pkg.romfs == nup.NONE and 'update/' in sel:   # an update without a RomFS of its own: the base's
+            pkg = next((p for p in n.packages if p.kind == nup.BASE and p.program == pkg.program), None); sel = sel.split('update/')[0] + 'base'
         if pkg is None or pkg.romfs == nup.NONE: fail(f'{nup_path.name} has no RomFS in {sel}: build the game again')
         out.append(f'DM_ROMFS={nup_path}:{sel}/romfs')
+        for v in rows.get('romfs_program', []):   # a program of a game of several: each program's RomFS, for the MountRom that names one by its number (hle_fs.c)
+            i, _, rel = v.partition('\t')
+            if i.isdigit() and '.nup:' in rel: out.append(f'DM_ROMFS_PROGRAM_{int(i)}={nup_path}:{selector_of(rel, one("version"))}/romfs')
         try: out.append(f'PNL_NACP_LANGS={nacp_languages(n):x}')   # the game's languages: the launcher gives it one it has (Xenoblade Chronicles 3's European release crashed given en-US)
         except Exception: pass
         addons = {p.title_id & 0xFFF: nup_path for p in n.packages if p.kind == nup.ADDON and p.romfs != nup.NONE}
@@ -275,7 +287,7 @@ def launch(pack_dir, nup_path, data):
         for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep):
             if d and (Path(d) / tid / 'game.tsv').is_file():
                 gdir = Path(d) / tid
-                if os.environ.get('PNL_SHDUMP', '1') != '0': out.append(f'DM_NVN_SHDUMP={Path(d) / (tid + ".shdump")}')
+                if os.environ.get('PNL_SHDUMP', '1') != '0': out.append(f'DM_NVN_SHDUMP={Path(d) / (tid[:15] + "0.shdump")}')   # (a game of several programs: the first one's folder for all)
                 break
     src = gdir / 'vk_prewarm.bin'
     seed.write_bytes(src.read_bytes() if src.is_file() else b'')
@@ -1216,13 +1228,18 @@ def new_profile(nup_path, tid, out_root, name=''):
     import build_ipa_from_nsp as B
     B.pg, B.nacp = pg, nacp   # (its main() imports these as globals)
     if (ENGINE / 'dm' / 'games' / tid / 'game.tsv').is_file(): fail(f'Peanuts Native has a profile for {tid}: build it as usual')
+    prog = int(tid, 16) & 0xF   # program n of a game of several (peanuts_build.py pnl_programs)
     out = Path(out_root) / tid
     nupp = Path(nup_path).resolve()
     try: app, vers, dlc = pack_dump.scan(nupp)
     except Exception as e: fail(f'{nupp.name}: {e}')
-    if f'{app:016X}' != tid: fail(f'{nupp.name} is {app:016X}, not {tid}')
+    if f'{app + prog if not app & 0xF else app:016X}' != tid: fail(f'{nupp.name} is {app:016X}, not {tid}')
     ver = max(vers, default=0)
-    exefs, rom = (pack_dump.version_part(nupp, vers, ver, part) for part in ('exefs', 'romfs'))
+    if prog and not app & 0xF:
+        found = pack_dump.program_dir(nupp, prog)
+        if found is None: fail(f'{nupp.name} has no program {prog}')
+        ver, exefs, rom = found[0], found[1] / 'exefs', found[1] / 'romfs'
+    else: exefs, rom = (pack_dump.version_part(nupp, vers, ver, part) for part in ('exefs', 'romfs'))
     work = Path(out_root) / f'{tid}.work'
     shutil.rmtree(work, ignore_errors=True); work.mkdir(parents=True)
     try:
@@ -1246,11 +1263,11 @@ def new_profile(nup_path, tid, out_root, name=''):
                 with (exefs / 'main').open('rb') as f: h = f.read(0x60)
                 same = h[:4] == b'NSO0' and f'main={h[0x40:0x50].hex()}' in (tmp / 'game.tsv').read_text(encoding='utf-8').split()
                 if not same: print('provisional profile: made from another version of the game, so its shaders are looked for in this one\'s files', flush=True)
-            shd0 = Path(out_root) / f'{tid}.shdump'
+            shd0 = Path(out_root) / f'{tid[:15]}0.shdump'
             n0 = sum(1 for f in shd0.iterdir() if f.name.endswith('.code')) if shd0.is_dir() else 0
             if same and (tmp / 'shader_map.tsv').is_file(): (tmp / 'split.stamp').write_text(f'add-ons {len(dlc)}\nsaved shaders {n0}\n', encoding='utf-8')
             shutil.rmtree(out, ignore_errors=True); os.replace(tmp, out)
-            for sib in sorted(seed.parent.glob(tid[:15] + '?')) if seed.is_dir() else ():   # the other programs of a game of several (Super Mario 3D All-Stars), beside it
+            for sib in sorted(seed.parent.glob(tid[:15] + '?')) if seed.is_dir() and not prog else ():   # the other programs of a game of several (Super Mario 3D All-Stars), beside it
                 if sib.name != tid and not (Path(out_root) / sib.name).exists(): shutil.copytree(sib, Path(out_root) / sib.name)
             print(f'provisional profile: {who}: {out / "game.tsv"}', flush=True)
         if not (out / 'game.tsv').is_file():
@@ -1266,7 +1283,7 @@ def new_profile(nup_path, tid, out_root, name=''):
             F = pg.facts_of(work / 'ExeFS', work / 'romfs_manifest.tsv')
             print('survey: modules ' + ', '.join(F['mods']) + '; markers ' + ('; '.join(f'{k} ({", ".join(v)})' for k, v in F['markers'].items()) or 'none'), flush=True)
             tmp = Path(str(out) + '.partial'); shutil.rmtree(tmp, ignore_errors=True)
-            B.write_profile(tmp, app, {'F': F, 'name': name or '', 'display': f'v{ver}', 'version': f'v{ver}', 'survey': 'Peanuts Native for Linux (Try it anyway)'})
+            B.write_profile(tmp, int(tid, 16), {'F': F, 'name': name or '', 'display': f'v{ver}', 'version': f'v{ver}', 'survey': 'Peanuts Native for Linux (Try it anyway)'})
             if 'NVN' not in F['markers'] and ({'Vulkan', 'EGL / OpenGL'} & set(F['markers'])):   # it draws through the Vulkan or OpenGL layer: no NVN shaders to split (pack_android.py no_nvn_shaders)
                 t = (tmp / 'game.tsv').read_text(encoding='utf-8').replace('shaders (provisional profile)', 'shaders (provisional profile): no NVN shaders, it draws with ' + ' and '.join(sorted({'Vulkan', 'EGL / OpenGL'} & set(F['markers']))))
                 (tmp / 'game.tsv').write_text(t, encoding='utf-8')
@@ -1287,10 +1304,10 @@ def new_profile(nup_path, tid, out_root, name=''):
             shutil.copyfile(gt, out / 'patches.tsv'); print(f'game patches: {tid}/patches.tsv put into the profile', flush=True)
         mapf = out / 'shader_map.tsv'
         if 'no nvn shaders' in (out / 'game.tsv').read_text(encoding='utf-8', errors='replace').lower():
-            print('shaders: none to split (the game draws through Vulkan or OpenGL)', flush=True); return
+            empty_tables(out); print('shaders: none to split (the game draws through Vulkan or OpenGL)', flush=True); return
         # the shaders the host saved in play because the library lacked them (pnl_tool.py launch sets DM_NVN_SHDUMP for an experimental profile; shader_split.py
         # nvn_dumps), and the add-ons' RomFS: the tables are made again when either is not what the last split read
-        shd = Path(out_root) / f'{tid}.shdump'
+        shd = Path(out_root) / f'{tid[:15]}0.shdump'
         saved = sum(1 for f in shd.iterdir() if f.name.endswith('.code')) if shd.is_dir() else 0
         aoc = [f'{pack_dump.dlc_index(t, app)}={v}' for t, v in sorted(dlc.items())]   # as pack_android.py's own split names them
         stamp = f'add-ons {len(aoc)}\nsaved shaders {saved}\n'
@@ -1334,6 +1351,13 @@ def new_profile(nup_path, tid, out_root, name=''):
         pnl_split.keep(work, rom, exefs / 'main', aoc, out)   # for the build's own split (pack_android.py split_shaders)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def empty_tables(d):
+    """The shader tables of a game with no NVN shaders, empty as upstream's own of such a game (Balatro): the build reads each and stops where one is missing"""
+    say = '# kind: evidence  the game has no NVN shaders: the table stays empty (its own shaders go through the OpenGL or Vulkan layer)\n'
+    for f, head in (('shader_map.tsv', 'package\tindex\tstage\tdm_ctl_sha16\tsource\n'), ('shader_pairs.tsv', ''), ('shader_facts.tsv', '')):
+        if not (d / f).is_file(): (d / f).write_text(say + head, encoding='utf-8')
 
 
 def after_pack(pack_dir, tid, out_root):

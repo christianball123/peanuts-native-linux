@@ -1,9 +1,9 @@
 # Switch 1 profiles from 3decker-NX (3decker/3decker-NX, dm/games, GPL-3.0; each README.md names who made it) for games neither Peanuts Native nor ci/s1_cherry.txt
 # has one of. scripts/build_appimage.sh packs each into the engine copy as pnl-3decker-s1/<id>.tar.xz; pnl_tool.py new-profile starts an experimental profile
 # (Try it anyway) from it in place of the survey's guess, with its shader tables when the game is the very build they were made from.
-# Left out: games that draw through OpenGL or a Vulkan of their own (Fate, Slay the Spire, DOOM 3, Mega Man Legacy Collection, Factorio, UnMetal, Minecraft, Re:ZERO)
-# and Nintendo 64 Online (needs a code generator service this engine has none of).
-# and games whose profile asks for something this engine does not have (several programs in one game: The Ezio Collection, Chrono Cross ...; Sonic Frontiers, World War Z).
+# Left out: Fate, Slay the Spire, DOOM 3, Mega Man Legacy Collection, Factorio, UnMetal, Minecraft and Re:ZERO (OpenGL or a Vulkan of their own, not looked at yet), Nintendo 64
+# Online (needs a code generator service this engine has none of) and Ni no Kuni (its agreement and its save list are web pages it reads the answer from: a browser this engine has none of).
+# The rows that need something of the engine for one game (Sonic Frontiers, World War Z, games of several programs ...): pnl_tool.py profile_env, patches/upstream_0101.diff, pnl_program.c
 # Many come from other open projects through 3decker-NX and nobody has run them on a handheld yet
 # The first line not a comment: the repository and its commit
 https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad6c
@@ -44,11 +44,13 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01000BA01D500000	Touhou Mystia's Izakaya
 01000BF0152FA000	Zombie Army 4: Dead War
 01000C0029156000	Dicevaders
+01000CA019236000	Hazelnut Hex
 01000CE002072000	The LEGO® NINJAGO® Movie Video Game
 01000D20140F0000	Danganronpa 2: Goodbye Despair Anniversary Edition (Asian release)
 01000D3015088000	Mini Motorways
 01000D500D08A000	Brothers: A Tale of Two Sons
 01000EE010B40000	Piczle Cross Adventure
+01000EF0185BE000	Sophstar
 01000F1021FB0000	DRAGON QUEST MONSTERS: The Withered World
 01000F9020CD4000	Atelier Resleriana: The Red Alchemist & the White Guardian
 01001040220E8000	Troublemaker
@@ -63,6 +65,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 010012B020FDA000	the Game Of Life for Nintendo Switch
 010012F017576000	Game Boy Advance – Nintendo Classics
 01001300232F4000	OCTOPATH TRAVELER 0 (Asian version)
+010013401ABDC000	The Cosmic Wheel Sisterhood
 01001340271EC000	Hello Kitty Party Land
 0100147020984000	Piczle Cross: Rune Factory
 010014E017B14000	OMORI
@@ -94,6 +97,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01001C700873E000	GOD EATER 3
 01001C70249B8000	The Invincible
 01001C8016B4E000	FIFA 23 Legacy Edition
+01001CC00FA1A000	Hatsune Miku: Project DIVA Mega Mix
 01001D301B83A000	Neva
 01001DC025BC4000	Toy Story 3 Complete Edition
 01001DD020796000	The Expanse: A Telltale Series - Deluxe Edition
@@ -116,6 +120,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100276019E96000	The War of Genesis: Remnants of Gray
 010029300E5C4000	The Stanley Parable: Ultra Deluxe
 010029600CD44000	Piczle Colors
+010029600D56A000	Katana ZERO
 010029A0250DE000	Dark Auction
 010029F01BA3E000	Xuan Yuan Sword 7
 01002AA026586000	Maid of Salvation
@@ -173,6 +178,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01003AE01AA76000	Fate/Samurai Remnant
 01003AF0200B0000	Rune Factory: Guardians of Azuma
 01003B0012DC2000	Shin Megami Tensei III Nocturne HD Remaster
+01003B200B372000	Hyper Light Drifter - Special Edition
 01003B4015BE4000	The Sokoban
 01003B90136DA000	Shadowverse: Champion's Battle
 01003BC0000A0000	Splatoon 2
@@ -187,10 +193,13 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01003EC027CC8000	Deep Rock Galactic: Survivor
 01003EF007ABA000	Minecraft: Story Mode - Season Two
 01003F201C5BA000	Piczle Cross: Story of Seasons
+01003F800CF5C000	NARUTO SHIPPUDEN: ULTIMATE NINJA STORM 4 ROAD TO BORUTO
 01003FD01F22E000	Tales of Berseria Remastered (Asian version)
 010040401D564000	MotoGP 24
 010040502453E000	Vampire Crawlers
 010040601FFDE000	MySims
+010040701B948000	STAR WARS™: Battlefront Classic Collection
+010040A01407E000	The Smurfs Mission Vileaf
 010040C01D248000	The Legend of Heroes: Trails through Daybreak
 010040D00BCF4000	Storm Boy
 010042000A986000	DRAGON QUEST BUILDERS 2
@@ -216,6 +225,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 010049901D704000	Shin chan: Shiro and the Coal Town
 010049C0075F0000	OPUS: The Day We Found Earth
 01004A600EC0A000	Immortals Fenyx Rising
+01004AD014BF0000	Sonic Frontiers
 01004B100BDA2000	KEMONO FRIENDS PICROSS
 01004B301415A000	FINAL FANTASY IV (Pixel Remaster)
 01004B800AF5A000	Bloodstained: Curse of the Moon
@@ -257,6 +267,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 010057D00B612000	Into The Breach
 0100582010AE0000	Crysis 2 Remastered
 0100583001DCA000	ACA NEOGEO THE KING OF FIGHTERS '99
+0100584014660000	Mecha Ritz: Steel Rondo
 010059C002AC2000	Minecraft: Story Mode - The Complete Adventure
 010059D020C26000	MARVEL Cosmic Invasion
 01005A901EE3E000	Hyperdimension Neptunia Unlimited
@@ -293,6 +304,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 010066101A55A000	Little Nightmares III
 0100665017A3A000	The Room 2
 010066C027434000	Super Woden Rally Edge
+0100670014482000	Assassin’s Creed® The Ezio Collection
 0100670014482001	Assassin’s Creed Brotherhood
 0100670014482002	Assassin’s Creed Revelations
 0100670014482003	Assassin’s Creed Revelations — The Lost Archive
@@ -315,6 +327,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01006C100EC08000	Minecraft Dungeons
 01006C5027060000	Magical Girl Witch Trials
 01006C600E46E000	Samurai Jack: Battle Through Time
+01006C70146A2000	Child of Light Ultimate Edition + Valiant Hearts: The Great War
 01006C70146A2001	Child of Light Ultimate Edition
 01006C70146A2002	Valiant Hearts: The Great War
 01006C900CC60000	SUPER ROBOT WARS T
@@ -370,11 +383,13 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01007DA0134C0000	Rogue Legacy 2
 01007E700DBF6000	MY HERO ONE'S JUSTICE 2
 01007F200B0C0000	Ys VIII: Lacrimosa of DANA
+01007F600B134000	Assassin's Creed® Ⅲ Remastered
 01007FB013B10000	Alba
 01007FC00206E000	The LEGO® NINJAGO® Movie Video Game
 0100800015926000	Suika Game
 010080001783A000	SD GUNDAM BATTLE ALLIANCE
 0100801011C3E000	Persona 5 Strikers
+010080B00AD66000	Undertale
 0100812014172000	Danganronpa: Trigger Happy Havoc Anniversary Edition
 010081A00EE62000	Boomerang Fu
 010081B01777C000	THEATRHYTHM FINAL BAR LINE
@@ -401,6 +416,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01008A301952C000	Cosmo Dreamer
 01008AF01AD22000	The Patrick Star Game
 01008B1019442000	Piczle Lines 2: Into The Puzzleverse
+01008B101B87A000	FM24 Touch
 01008B701BEE8000	Stacklands
 01008B900DC0A000	FINAL FANTASY VIII Remastered
 01008C50239BE000	Plants vs. Zombies: Replanted for Nintendo Switch™
@@ -418,11 +434,14 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 01008E700CAAC000	Istanbul: Digital Edition
 01008EC006BE2000	Art of Balance
 01008EE0177A8000	Doraemon Story of Seasons - Friends of the Great Kingdom
+01008EF00C900000	The Journey Down Trilogy
+01008F1008DA6000	Darkest Dungeon
 01008F2005154000	South Park: The Fractured but Whole
 01008FD004DB6000	ACA NEOGEO METAL SLUG X
 01009040091E0000	Wolfenstein II: The New Colossus
 01009060193C4000	Five Nights at Freddy's: Security Breach
 010090F00A76A000	BlazBlue: Cross Tag Battle
+01009120119B4000	Deathsmiles I・II
 01009120119B4001	Deathsmiles I
 01009120119B4002	Deathsmiles II
 0100918018510000	NEEDY STREAMER OVERLOAD
@@ -431,6 +450,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100921006A04000	Night in the Woods
 0100926016012000	PowerWash Simulator
 010093C01F256000	MOBILE SUIT GUNDAM SEED BATTLE DESTINY REMASTERED
+010093D00C726000	Downwell
 010093E01CEFE000	GUNDAM BREAKER 4
 01009440095FE000	Pode
 010094E00B52E000	CAPCOM BEAT 'EM UP BUNDLE
@@ -443,12 +463,14 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 010097100EDD6000	Little Nightmares II
 0100990011866000	Aokana - Four Rhythms Across the Blue
 010099801870E000	Atari 50: The Anniversary Celebration
+010099F013898000	World War Z
 01009A9012022000	Atelier Ryza 2: Lost Legends & the Secret Fairy
 01009AA000FAA000	Sonic Mania
 01009AD023F90000	PICROSS S CAPCOM CLASSICS edition
 01009B500007C000	ARMS
 01009B90006DC000	Super Mario Maker 2
 01009B900401E000	Overcooked! Special Edition
+01009C8009026000	LIMBO
 01009CD00E3AA000	Ben 10: Power Trip
 01009CE00AFAE000	ACA NEOGEO METAL SLUG 4
 01009D60076F6000	Enter the Gungeon
@@ -475,6 +497,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100A3E010E56000	A-Train: All Aboard! Tourism
 0100A3E015E2C000	MIYAMOTO
 0100A3F00C536000	Kill la Kill The Game - IF
+0100A4301AA0C000	METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version
 0100A4C023B34000	Atelier Ryza 3: Alchemist of the End & the Secret Key DX
 0100A650179CA000	Citizen Sleeper
 0100A73016576000	Tinykin
@@ -492,6 +515,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100AB401F136000	Guilty Gear Strive
 0100ABA02501A000	CloverPit
 0100AC101BFA2000	Fit Boxing 3
+0100AC20128AC000	CHRONO CROSS: THE RADICAL DREAMERS EDITION
 0100AC20128AC001	CHRONO CROSS
 0100AC20128AC002	RADICAL DREAMERS
 0100AC300919A000	Firewatch
@@ -502,6 +526,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100AD10185F8000	Nintendo World Championships: NES Edition
 0100ADE018E72000	Logic Pic
 0100AE0003424000	Shantae: Half-Genie Hero
+0100B05026436000	TetherGeist
 0100B12017F0A000	LEGO Bricktales
 0100B1300FF08000	The Wonderful 101: Remastered
 0100B1400E8FE000	Sakuna: Of Rice and Ruin
@@ -509,6 +534,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100B2401D2A8000	Urban Myth Dissolution Center
 0100B28014132000	Samurai Warriors 5
 0100B31015AF8000	Death's Door
+0100B3202490A000	Windswept
 0100B3600AE9A000	FINAL FANTASY X/X-2 HD Remaster
 0100B3701E718000	Romancing SaGa 2: Revenge of the Seven
 0100B3C014BDA000	SEGA Genesis – Nintendo Switch Online
@@ -551,6 +577,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100BF500207C000	Bloodstained: Ritual of the Night
 0100BF70140EE000	Danganronpa: Trigger Happy Havoc Anniversary Edition (Asian release)
 0100C0401921A000	River City: Rival Showdown
+0100C07018CA6000	Baten Kaitos I & II HD Remaster
 0100C07018CA6001	Baten Kaitos I
 0100C07018CA6002	Baten Kaitos II
 0100C0E00F0AC000	Double Dragon & Kunio-kun: Retro Brawler Bundle
@@ -567,6 +594,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100C39012E2A000	Voice of Cards: The Forsaken Maiden
 0100C3C012718000	Grand Theft Auto III – The Definitive Edition
 0100C4C00E73E000	Moving Out
+0100C56010FD8000	Plants vs. Zombies: Battle for Neighborville
 0100C5D01128E000	OlliOlli World
 0100C610154CA000	Shadowrun: Hong Kong - Extended Edition
 0100C62011050000	Game Boy – Nintendo Classics
@@ -590,11 +618,14 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100CFD00AFDE000	ACA NEOGEO THE KING OF FIGHTERS 2002
 0100D010190A8000	NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS (Asian release)
 0100D0400D27A000	Romancing SaGa 3
+0100D0B00FB74000	XCOM 2 Collection
 0100D0B00FB74001	XCOM 2 Collection: XCOM 2
 0100D0B00FB74002	XCOM 2 Collection: War of the Chosen
 0100D0B01C4F4002	METAL GEAR SOLID 4: Guns of the Patriots
 0100D11013E6A000	ESCHATOS
 0100D11022B68000	GIRLS MADE PUDDING
+0100D1801A0F4000	Risk of Rain Returns
+0100D1C01B5B6000	The Case of the Golden Idol
 0100D1E01FB56000	Pipistrello and the Cursed Yoyo
 0100D250083B4000	Salt and Sanctuary
 0100D2600736A000	Fe
@@ -614,6 +645,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100D5501857E000	Sam & Max: The Devil's Playhouse
 0100D5701E874000	Kubits Gallery
 0100D680194B2000	Pikmin 2
+0100D700189C0000	Graze Counter GM
 0100D7B01AE58000	Picross S+
 0100D7F00FAAA000	The Great Ace Attorney Chronicles (CN)
 0100D810170D0000	Nine Sols
@@ -643,6 +675,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100DD30110CC000	Exit the Gungeon
 0100DD301A686000	LOLLIPOP CHAINSAW RePOP
 0100DE70085E8000	Outlast 2
+0100DEC01622A000	Chicory: A Colorful Tale
 0100DF3014170000	Danganronpa S: Ultimate Summer Camp
 0100DFD026430000	inKONBINI: One Store, Many Stories
 0100E000191B4000	Rune Factory 3 Special
@@ -727,6 +760,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100FA501AF90000	Castlevania Dominus Collection
 0100FA801DB0A000	PARANORMASIGHT: The Mermaid's Curse
 0100FAA020246000	Tetris® Forever
+0100FB700D224000	Layton's Mystery Journey: Katrielle and the Millionaires' Conspiracy – Deluxe Edition
 0100FB701C48C000	Tale of Immortal
 0100FBD00F5F6000	Remothered: Broken Porcelain
 0100FBD013AB6000	SnowRunner
@@ -735,6 +769,7 @@ https://github.com/3decker/3decker-NX.git 377525b2ab8bb13b294ce87592b91778e14aad
 0100FD101186C000	Life is Strange 2
 0100FD401AB0E000	SHIN MEGAMI TENSEI V: Vengeance (Asian release)
 0100FD501F95A000	Viractal
+0100FDB00AA80000	Layton's Mystery Journey: Katrielle and the Millionaires' Conspiracy DX+
 0100FDE0228C6000	Taxi Chaos 2
 0100FE701475A000	Teenage Mutant Ninja Turtles: Shredder's Revenge
 0100FF500E738000	Nonograms Prophecy
