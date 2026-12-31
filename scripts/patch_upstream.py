@@ -2105,12 +2105,104 @@ static int rtl_size(uint32_t w, uint32_t h) {
      "    atomic_store(&g_shot_want, 0);\n#ifdef PEANUTS_LINUX\n    { extern _Atomic int pnl_shot_frame; static int on = -1; if (on < 0) { const char *q = getenv(\"PNL_SHOT_LOG\"); on = q && *q == '1'; } if (on) atomic_store(&pnl_shot_frame, 1); }   // PNL (vka_draw.c)\n#endif\n    { char sp[64];"),
 ]
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    root = Path(sys.argv[1])
-    apply_diffs(root, FIRST_DIFFS)
-    for rel, old, new in EDITS:
+# Edits of lines that a diff of DIFFS changes or stands beside: made after them
+LATE_EDITS = [
+    # The resolution scale changed while the game runs (the in-game menu's row, runtime/src/pnl_menu.c): at a submission's start every scaled image is made 1x again (its content kept,
+    # its shape not denied), then the factor changes and the game's next passes scale their targets by it. A scaled image keeps its own factor (rsc) for a holder that still reads it
+    ('dm/gfx/vk_android/vka.h',
+     "static inline int vka_rs_on(void) { return vka_rs_q != VKRS_ONE; }\n",
+     """static inline int vka_rs_on(void) { return vka_rs_q != VKRS_ONE; }
+extern _Atomic int pnl_rs_ever;   // PNL (scripts/patch_upstream.py): the scale was changed while the game runs: readers take vka_rs_mu from then on, also at 1x
+static inline int pnl_rs_lk(void) { return vka_rs_on() || atomic_load(&pnl_rs_ever); }
+void pnl_rs_live(VkCommandBuffer cb);
+"""),
+    ('dm/gfx/vk_android/vka.h',
+     "    return vkrs_region(x, w, (uint32_t)im->d.width, vka_rs_q) && vkrs_region(y, h, (uint32_t)im->d.height, vka_rs_q);",
+     "    return vkrs_region(x, w, (uint32_t)im->d.width, im->rsc) && vkrs_region(y, h, (uint32_t)im->d.height, im->rsc);   // PNL: its own factor"),
+    ('dm/gfx/vk_android/vka.h',
+     "    uint8_t rs_fetch;                   // PEANUTS",
+     "    uint8_t pnl_rs_seen;                // PNL: rs_fetch and rs_fb are known (else pnl_rs_scan_late)\n    uint8_t rs_fetch;                   // PEANUTS"),
+    ('dm/gfx/vk_android/vka_shader.c',
+     "if (m && !why && vka_rs_on() && s->mods[DMSH_VK_MOD_BASE]) rs_scan(s, L, s->e, m);",
+     "if (m && !why && vka_rs_on() && s->mods[DMSH_VK_MOD_BASE]) { rs_scan(s, L, s->e, m); s->pnl_rs_seen = 1; }"),
+    ('dm/gfx/vk_android/vka_shader.c',
+     "static _Atomic uint64_t g_idecl;   // PEANUTS: the shaders that declare",
+     """void pnl_rs_scan_late(vka_shader *s) {   // PNL: a shader made while the scale was off, at its first draw with it on (the recording thread)
+    if (s->pnl_rs_seen) return;
+    s->pnl_rs_seen = 1;
+    const dmsh_vk_module *m = s->e && s->lib && s->mods[DMSH_VK_MOD_BASE] ? vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE) : NULL;
+    if (m) rs_scan(s, s->lib, s->e, m);
+}
+static _Atomic uint64_t g_idecl;   // PEANUTS: the shaders that declare"""),
+    ('dm/gfx/vk_android/vka_draw.c',
+     "        const vka_shader *s = sh[st]; if (!s || !s->rs_fetch || (st == 1 && d->rast_discard)) continue;\n",
+     "        if (sh[st] && !sh[st]->pnl_rs_seen) { void pnl_rs_scan_late(vka_shader *s); pnl_rs_scan_late(sh[st]); }   // PNL\n"
+     "        const vka_shader *s = sh[st]; if (!s || !s->rs_fetch || (st == 1 && d->rast_discard)) continue;\n"),
+    ('dm/gfx/vk_android/vka_tex.c',
+     "im->h = vkrs_dim(im->h, vka_rs_q); im->rsc = 1;",
+     "im->h = vkrs_dim(im->h, vka_rs_q); im->rsc = (uint8_t)vka_rs_q;"),
+    ('dm/gfx/vk_android/vka_tex.c',
+     "int rs_lock = vka_rs_on(); VkImage rsrc",
+     "int rs_lock = pnl_rs_lk(); VkImage rsrc"),
+    ('dm/gfx/vk_android/vka_present.c',
+     "    int rs_lock = vka_rs_on(); if (rs_lock)",
+     "    int rs_lock = pnl_rs_lk(); if (rs_lock)"),
+    ('dm/gfx/vk_android/vka_present.c',
+     "        if (vka_rs_on()) pthread_mutex_lock(&vka_rs_mu);",
+     "        int rs_lk = pnl_rs_lk(); if (rs_lk) pthread_mutex_lock(&vka_rs_mu);"),
+    ('dm/gfx/vk_android/vka_present.c',
+     "        if (vka_rs_on()) pthread_mutex_unlock(&vka_rs_mu);",
+     "        if (rs_lk) pthread_mutex_unlock(&vka_rs_mu);"),
+    ('dm/gfx/vk_android/vka_resscale.inc',
+     "static void rs_event(const vka_img *im, int up, int why, uint32_t ow, uint32_t oh, const char *content) {\n",
+     """_Atomic int pnl_rs_ever; static _Atomic int g_pnl_rs_want; static _Atomic uint64_t g_pnl_rs_at; static int g_pnl_rs_pend;   // PNL (below: pnl_rs_live); pend: the recording thread's
+static void rs_event(const vka_img *im, int up, int why, uint32_t ow, uint32_t oh, const char *content) {
+    if (g_pnl_rs_pend) return;   // PNL: every image goes to 1x for a change of the factor
+"""),
+    ('dm/gfx/vk_android/vka_resscale.inc',
+     "im->rsc = (uint8_t)(up != 0);",
+     "im->rsc = (uint8_t)(up ? vka_rs_q : 0);"),
+    ('dm/gfx/vk_android/vka_resscale.inc',
+     "    if (!up) { int r = vkrs_deny_add(",
+     "    if (!up && !g_pnl_rs_pend) { int r = vkrs_deny_add("),
+    ('dm/gfx/vk_android/vka_resscale.inc',
+     "int vka_tex_rs_can(vka_img *im) { if (!im || im->rs_no) return 0;",
+     """// PNL: the factor changed from the in-game menu, in quarters (nxhost_res_scale_set, any thread). It counts once the player has left it alone for 0.6 s, at the start of a
+// submission (no pass is open, no clear waits). An image a holder reads just then is tried again at the next one
+static uint64_t pnl_rs_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
+__attribute__((visibility("default"))) void nxhost_res_scale_set(int q) {
+    if (q != 2 && q != 3 && q != 4 && q != 5 && q != 6 && q != 8) return;
+    atomic_store(&pnl_rs_ever, 1); atomic_store(&g_pnl_rs_at, pnl_rs_ms()); atomic_store(&g_pnl_rs_want, q);
+}
+__attribute__((visibility("default"))) int nxhost_res_scale_get(void) { int w = atomic_load(&g_pnl_rs_want); return w ? w : (int)vka_rs_q; }
+void pnl_rs_live(VkCommandBuffer cb) {
+    int w = atomic_load_explicit(&g_pnl_rs_want, memory_order_relaxed); if (!w || !cb) return;
+    static int tries;
+    if (!g_pnl_rs_pend && pnl_rs_ms() - atomic_load(&g_pnl_rs_at) < 600) return;
+    if ((uint32_t)w == vka_rs_q) { g_pnl_rs_pend = 0; atomic_compare_exchange_strong(&g_pnl_rs_want, &w, 0); return; }
+    if (!g_pnl_rs_pend) { g_pnl_rs_pend = 1; tries = 0; }
+    int left = 0, n = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = 0; i < g_nlive; i++) if (g_live[i]->rsc) { if (rs_set_locked(g_live[i], cb, 0, RS_WHY_PASS_MIX, 0) > 0) n++; else left++; }
+    if (!left) { for (int i = 0; i < g_nlive; i++) g_live[i]->rs_no = 0; }   // (what a factor refused for its size may fit at another; a denied shape stays denied)
+    pthread_mutex_unlock(&g_tmu);
+    if (left && ++tries < 600) return;
+    if (left) VRED("res scale: %d images could not be made 1x: the factor stays x%.2f", left, vka_rs_q / 4.0);
+    else { VLOG("res scale: x%.2f -> x%.2f while the game runs (%d images made again)", vka_rs_q / 4.0, w / 4.0, n); vka_rs_q = (uint32_t)w; }
+    g_pnl_rs_pend = 0; atomic_compare_exchange_strong(&g_pnl_rs_want, &w, 0);   // (a newer choice stays)
+    atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
+}
+int vka_tex_rs_can(vka_img *im) { if (!im || im->rs_no || g_pnl_rs_pend) return 0;"""),
+    ('dm/gfx/vk_android/vka_resscale.inc',
+     "    if (im->rsc) return 1;   // (changes on the recording thread only, which is the one asking)\n",
+     "    if (im->rsc) return 1;   // (changes on the recording thread only, which is the one asking)\n    if (g_pnl_rs_pend) return 0;   // PNL\n"),
+    ('dm/gfx/vk_android/vka_exec.c',
+     "    vka_draw_sub_begin(g_cb, k);\n    { void vka_pso_pause(int on); vka_pso_pause(0); }",
+     "    vka_draw_sub_begin(g_cb, k);\n    pnl_rs_live(g_cb);   // PNL: the resolution scale from the in-game menu\n    { void vka_pso_pause(int on); vka_pso_pause(0); }"),
+]
+
+def edits(root, some):
+    for rel, old, new in some:
         p = root / rel
         s = p.read_text(encoding='utf-8')
         if new in s:
@@ -2120,6 +2212,13 @@ def main():
             sys.exit(f'[RED] {rel}: the text to patch is there {n} times, not once (upstream changed):\n{old}')
         p.write_text(s.replace(old, new), encoding='utf-8')
         print(f'patched {rel}')
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    root = Path(sys.argv[1])
+    apply_diffs(root, FIRST_DIFFS)
+    edits(root, EDITS)
     online_rooms(root)
     ffr_patches(root)
     ryu_fmz(root)
@@ -2128,6 +2227,7 @@ def main():
     runtime_shaders(root)
     lz5_worker(root)
     apply_diffs(root, DIFFS)
+    edits(root, LATE_EDITS)
     no_twice(root)
 
 if __name__ == '__main__':

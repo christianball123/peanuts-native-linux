@@ -1,7 +1,7 @@
 // The in-game menu (Start + Select). peanuts-run draws it into an RGBA picture and hands it to the host's overlay (nxhost_overlay_set slot 0), which the
 // present draws over every game frame. The game keeps running behind it; while the menu is open the controller's buttons go to the menu only.
 //
-//   Resume · Take a screenshot · Bottom screen Shown/Hidden · Power · Frame rate cap (the game's / 30 / 60 ...) · Frame rate counter On/Off · Console mode Handheld/Docked ·
+//   Resume · Take a screenshot · Bottom screen Shown/Hidden · Power · Frame rate cap (the game's / 30 / 60 ...) · Resolution scale (0.5x to 2x) · Frame rate counter On/Off · Console mode Handheld/Docked ·
 //   Local play (when on in Game settings) · CRT filter · Cheats (when the game has a cheat file) · Quit game. At the top right: the time, the battery, the temperature.
 //   The stats page on the bottom screen (pnl_stats.c) has a few of these as touch buttons: pnl_menu_quick
 //
@@ -37,7 +37,13 @@ extern atomic_int pnl_bottom_blank;     // pnl_companion.c: 1 = the bottom scree
 int pnl_companion_active(void);
 #include "pnl_amiibo.h"
 
-enum { IT_RESUME, IT_SHOT, IT_BOTTOM, IT_POWER, IT_CAP, IT_SMOOTH, IT_FPS, IT_MODE, IT_LOCAL, IT_CRT, IT_AMIIBO, IT_CHEATS, IT_CAPTURE, IT_QUIT, IT_N };
+enum { IT_RESUME, IT_SHOT, IT_BOTTOM, IT_POWER, IT_CAP, IT_RES, IT_SMOOTH, IT_FPS, IT_MODE, IT_LOCAL, IT_CRT, IT_AMIIBO, IT_CHEATS, IT_CAPTURE, IT_QUIT, IT_N };
+// Resolution scale: the size the game's picture is drawn at, in quarters of its own (the host's vka_resscale.inc; live: scripts/patch_upstream.py pnl_rs_live)
+__attribute__((weak)) void nxhost_res_scale_set(int quarters);
+__attribute__((weak)) int nxhost_res_scale_get(void);
+static const struct { int q; const char *name; } RES[] = {{2, "0.5x"}, {3, "0.75x"}, {4, "1x"}, {5, "1.25x"}, {6, "1.5x"}, {8, "2x"}};
+static int res_at(void) { int q = nxhost_res_scale_get(); for (int i = 0; i < 6; i++) if (RES[i].q == q) return i; return 2; }
+static void res_step(int dir) { int i = (res_at() + (dir < 0 ? 5 : 1)) % 6; nxhost_res_scale_set(RES[i].q); fprintf(stderr, "[peanuts-run] resolution scale: %s\n", RES[i].name); }
 // Smooth motion: frames made between the game's own (ZeroFG; the host's vka_framegen.c), live
 __attribute__((weak)) void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct);
 __attribute__((weak)) void nxhost_framegen_backend_set(const char *name);
@@ -360,6 +366,7 @@ static int item_shown(int it) {
     if (it == IT_BOTTOM) return pnl_companion_active();
     if (it == IT_AMIIBO) return pnl_amiibo_enabled();
     if (it == IT_CRT) return dm_gfx_ctl_env != NULL;
+    if (it == IT_RES) return nxhost_res_scale_set && nxhost_res_scale_get;
     if (it == IT_SMOOTH) return nxhost_framegen_set && nxhost_framegen_backend_set && nxhost_framegen_status;
     if (it == IT_CAPTURE) return pnl_capture_request && getenv("PNL_CAPTURE_MENU") && atoi(getenv("PNL_CAPTURE_MENU")) > 0;
     if (it == IT_MODE) return dm_opmode && dm_set_opmode;
@@ -419,12 +426,13 @@ void pnl_menu_redraw(void) {
     for (int r = 0; r < n; r++) {
         int it = items[r]; float ry = y + top + r * row; int on = M.sel == it;
         if (on) menu_sel(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
-        const char *label = it == IT_RESUME ? "Resume" : it == IT_SHOT ? "Take a screenshot" : it == IT_POWER ? "Power" : it == IT_CHEATS ? "Cheats" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_SMOOTH ? "Smooth motion" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
+        const char *label = it == IT_RESUME ? "Resume" : it == IT_SHOT ? "Take a screenshot" : it == IT_POWER ? "Power" : it == IT_CHEATS ? "Cheats" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_RES ? "Resolution scale" : it == IT_SMOOTH ? "Smooth motion" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
         char val[64] = "";
         if (it == IT_AMIIBO) { int sr = 0; char on[160] = ""; pnl_amiibo_status(&sr, on, sizeof on);
             if (*on) snprintf(val, sizeof val, "%.40s", on); else snprintf(val, sizeof val, "%s", sr ? "The game is looking" : "Choose one"); }
         if (it == IT_BOTTOM) snprintf(val, sizeof val, "%s", atomic_load(&pnl_bottom_blank) ? "Hidden" : "Shown");
         if (it == IT_CAP) { if (!M.rates) snprintf(val, sizeof val, "Not for this game"); else if (M.cap) snprintf(val, sizeof val, "%d fps", M.cap); else snprintf(val, sizeof val, "Game's own"); }
+        if (it == IT_RES) snprintf(val, sizeof val, "%s", RES[res_at()].name);
         if (it == IT_SMOOTH) { int k = smooth_get(), st = nxhost_framegen_status(NULL, 0); if (!k) snprintf(val, sizeof val, "Off"); else snprintf(val, sizeof val, "%dx frames%s", k, st == -1 ? ", not possible here" : st == 2 ? ", waiting" : ""); }
         if (it == IT_FPS) snprintf(val, sizeof val, "%s", M.show_fps ? "On" : "Off");
         if (it == IT_CRT) snprintf(val, sizeof val, "%s", CRT_NAMES[crt_get()]);
@@ -446,7 +454,7 @@ void pnl_menu_redraw(void) {
         float base = ry + row / 2 + 11 * s;
         text(px, W, H, &M.bold, 32 * s, x + 56 * s, base, label, tc);
         if (*val) {
-            int arrows = on && (it == IT_SMOOTH || it == IT_BOTTOM || it == IT_POWER || it == IT_FPS || it == IT_CRT || it == IT_MODE || (it == IT_CAP && M.rates));
+            int arrows = on && (it == IT_RES || it == IT_SMOOTH || it == IT_BOTTOM || it == IT_POWER || it == IT_FPS || it == IT_CRT || it == IT_MODE || (it == IT_CAP && M.rates));
             char v2[80]; snprintf(v2, sizeof v2, arrows ? "<  %s  >" : "%s", val);
             text(px, W, H, &M.reg, 30 * s, x + pw - 56 * s - text_w(&M.reg, 30 * s, v2), base, v2, vc);
         }
@@ -610,6 +618,7 @@ static int change(int dir) {
     switch (M.sel) {
     case IT_BOTTOM: atomic_store(&pnl_bottom_blank, !atomic_load(&pnl_bottom_blank)); return 1;
     case IT_CAP: cap_step(dir); return 1;
+    case IT_RES: res_step(dir); return 1;
     case IT_SMOOTH: smooth_step(dir); return 1;
     case IT_CRT: crt_step(dir); return 1;
     case IT_POWER: power_step(dir); return 1;
