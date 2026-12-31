@@ -1615,7 +1615,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // flickered with them. "DM_VK_SB_GW=0" / "DM_VK_OCCLUSION=1" in the game's extra environment turn them back
     if (!aw && g.tid == "0100606026F12000") { env.push_back("DM_VK_SB_GW=1"); env.push_back("DM_VK_OCCLUSION=0"); }
     // Bayonetta 3 on the Thor (Turnip): light dots on every second pixel of the characters. Their pixel shaders read their neighbours in the 2x2 block with warp shuffles that
-    // DM_VK_QUAD_SHFL does not know (its log never named one of them); PNL_QUAD_ALL=1 (patch_upstream.py) gives all of them quad reads. Not confirmed on the device yet.
+    // DM_VK_QUAD_SHFL does not know (its log never named one of them); PNL_QUAD_ALL=1 (patch_upstream.py) gives all of them quad reads (confirmed on the Thor).
     // PNL_EDGE_FIX: the same positions in the depth and colour passes. PNL_SHOT_LOG: a frame's passes and draws in the log after a screenshot. PNL_CAPTURE_MENU: Save a debug
     // capture in the in-game menu, for Test the saved frame. "PNL_QUAD_ALL=0" in the game's extra environment turns the first off
     if (!aw && g.tid == "01004A4010FEA000") { env.push_back("PNL_QUAD_ALL=1"); env.push_back("PNL_EDGE_FIX=1"); env.push_back("PNL_SHOT_LOG=1"); env.push_back("PNL_CAPTURE_MENU=1"); }

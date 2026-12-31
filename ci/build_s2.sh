@@ -157,9 +157,6 @@ python3 "$HERE/ci/aw/patch_samplers.py" "$C"
 python3 "$HERE/ci/aw/patch_b2t.py" "$C" "$HERE/ci/aw"
 # Fixes and speed-ups from Alpine, the same engine tuned on a Thor (ci/aw/patch_alpine.py)
 python3 "$HERE/ci/aw/patch_alpine.py" "$C"
-# Fixes 3decker-NX (396b34f1, GPL-3.0) and Banana Native (MIT) made to the same engine: images and views retired one submission later (they could go while the GPU still
-# read them), refused submissions and presents, viewport ranges, room for a sparse bind batch, more learned view formats
-git -C "$C" apply -p1 "$HERE/ci/aw/upstream_fixes.diff"
 python3 "$HERE/ci/aw/patch_vkbuild.py" "$C" "$HERE/ci/aw" || echo "(Asterwake's shader step keeps its threads: the worker-process patch did not apply)"
 # Shader translator fixes from S2Arm (github.com/jhaizhou-ops/S2Arm; as patches/s2arm_shader_fixes.diff in Peanuts, and UBMSK, WARPSYNC, F2I to 64 bits of Switch 2 code)
 # (after the worker processes, whose step compares the library version with the hosts' header)

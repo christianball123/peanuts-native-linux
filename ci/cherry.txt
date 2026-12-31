@@ -1,3 +1,3 @@
 # The Switch 2 engine's repository and commit (ci/build_s2.sh): Asterwake (Link-248/asterwake), the Banana Native / Cherry Native line with an
 # aarch64 Linux host of its own, tested on the AYN Thor. One line: <git URL> <commit>; bump the commit to take a newer one
-https://github.com/Link-248/asterwake.git f1b5fffb3fbd633f0e8a76318255ed5e60041c40
+https://github.com/Link-248/asterwake.git a80aca46f4158a9dd55418711a5f95afa93c6a2f

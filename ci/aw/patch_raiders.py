@@ -40,7 +40,7 @@ GROUPS = [
    'int vka_rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) { rt_key k = rt_key_of(b, hb); return rt_same_k(a, ha, b, hb, &k); }\n'),
   (DRAW, 'static p_set_rt g_miss_rt; static int g_miss_n;', 'static p_set_rt g_miss_rt; static rt_key g_miss_rk; static int g_miss_n;'),
   (DRAW, 'if (g_miss_n && rt_same(rt, 1, &g_miss_rt, 1)) g_miss_n++; else { g_miss_rt = *rt; g_miss_n = 1; }', 'if (g_miss_n && rt_same_k(rt, 1, &g_miss_rt, 1, &g_miss_rk)) g_miss_n++; else { g_miss_rt = *rt; g_miss_rk = rt_key_of(rt, 1); g_miss_n = 1; }'),
-  (DRAW, 'if (!g_pass_keep || (rt_same(rt, has_rt, &R.rt, R.has_rt) && rp_area_fits(', 'if (!g_pass_keep || (rt_same_k(rt, has_rt, &R.rt, R.has_rt, &R.rk) && rp_area_fits('),
+  (DRAW, '(!g_pass_keep || (rt_same(rt, has_rt, &R.rt, R.has_rt) && rp_area_fits(', '(!g_pass_keep || (rt_same_k(rt, has_rt, &R.rt, R.has_rt, &R.rk) && rp_area_fits('),
   (DRAW, '    if (PC.n && !rt_same(rt, has_rt, &PC.rt, 1)) pc_flush();                 ', '    if (PC.n && !rt_same_k(rt, has_rt, &PC.rt, 1, &PC.rk)) pc_flush();       '),
   (DRAW, '    if (has_rt) R.rt = *rt; R.has_rt = has_rt;\n', '    if (has_rt) R.rt = *rt; R.has_rt = has_rt; R.rk = rt_key_of(rt, has_rt);\n'),
   (DRAW, '&& !(g_miss_n >= 2 && has_rt && rt_same(rt, 1, &g_miss_rt, 1)) &&', '&& !(g_miss_n >= 2 && has_rt && rt_same_k(rt, 1, &g_miss_rt, 1, &g_miss_rk)) &&'),
