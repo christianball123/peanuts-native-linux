@@ -373,7 +373,7 @@ std::string provisional_dir() { return P.data + "/game-profiles"; }
 void Catalog::load_extra(const std::string &dir) {
     DIR *d = opendir(dir.c_str()); if (!d) return;
     while (dirent *e = readdir(d)) {
-        std::string tid = e->d_name; if (tid.size() != 16 || tid.find('.') != std::string::npos) continue;
+        std::string tid = e->d_name; if (tid.size() != 16 || tid.find('.') != std::string::npos || tid[15] != '0') continue;   // (…1 to …F: a program of a game of several, not a game of its own)
         std::string tsv = read_file(dir + "/" + tid + "/game.tsv"); if (tsv.empty()) continue;
         CatalogEntry ce; ce.tid = tid; ce.provisional = true; ce.guessed = tsv.find("Peanuts Native for Linux (Try it anyway)") != std::string::npos;
         for (auto &l : split(tsv, '\n')) {
@@ -1061,6 +1061,11 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                 // An XCI may contain its own update or DLC. Pass each container once.
                 std::vector<std::string> files;
                 bool eligible = true;
+                for (int n = 1; n < 16 && eligible; n++) {   // a game of several programs: its other programs are built from the .nup (patch_upstream.py pnl_programs)
+                    std::string pid = g.tid; pid[15] = "0123456789ABCDEF"[n];
+                    if (is_file(P.engine + "/dm/games/" + pid + "/game.tsv") || is_file(P.engine + "/pnl-3decker-s1/" + pid + ".tar.xz") || pid == "0100A4301AA0C001" /* METAL GEAR SOLID 2: no profile of its own, the survey's */) { eligible = false; j.add_line("A game of several programs. Using a full .nup."); }
+                }
+                const bool several = !eligible;
                 for (size_t i = 2; i < argv.size(); ++i) {
                     auto ext = lower(argv[i]);
                     if (!ext.ends_with(".nsp") && !ext.ends_with(".xci")) eligible = false;
@@ -1085,7 +1090,7 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                         env.push_back("DM_NXIMPORT_LIB=" + dirname_of(P.bin) + "/lib/libnximport.so");
                         j.add_line("Direct build. Keep the original game, updates, DLC and keys in place.");
                     } else j.add_line("Compressed data or a different embedded update. Using a full .nup.");
-                } else j.add_line("Compressed input. Using a full .nup.");
+                } else if (!several) j.add_line("Compressed input. Using a full .nup.");
             }
             unlink((g.build_dir + "/.pnl-built").c_str());
             argv.insert(argv.end(), {"--keys", C.get("keys"), "--nup", g.build_dir});
@@ -1404,7 +1409,7 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     for (auto &l : split(out, '\n')) {
         if (l.rfind("error: ", 0) == 0) { error = l.substr(7); return -1; }
         if (l.rfind("PNL_SAVE_ID=", 0) == 0) save_id = l.substr(12);
-        if (l.find('=') != std::string::npos && (l.rfind("DM_", 0) == 0 || l.rfind("PNL_", 0) == 0)) env.push_back(l);
+        if (l.find('=') != std::string::npos && (l.rfind("DM_", 0) == 0 || l.rfind("PNL_", 0) == 0 || l.rfind("PN_AUDIO_FOLLOW=", 0) == 0)) env.push_back(l);
     }
     if (rc) { error = "The game could not be prepared (" + std::to_string(rc) + "): " + trim(out); return -1; }
     std::string save = player_data() + "/saves/" + save_id, temp = P.data + "/temp/" + g.tid, root = P.data + "/root", tmp = P.cache + "/tmp", hm = P.data + "/s2-home";
@@ -1524,6 +1529,48 @@ static std::string log_env_line(const std::string &e) {
     if (e.rfind("DM_COOP=join:", 0) == 0) return "DM_COOP=join:(hidden)";
     return e;
 }
+// A game of several programs (Assassin's Creed: The Ezio Collection, Chrono Cross ...): its menu starts each of its games, and the player does so by starting itself again
+// with that program's build (runtime/src/pnl_program.c). One file per program built beside the game's own pack (scripts/patch_upstream.py pnl_programs), <n>.env: its pack
+// and the lines of the environment that differ from the ones in force. launch: the lines pnl_tool.py launch gave for the menu; env: every line the menu starts with
+static bool fps_line(const std::string &l) {   // a frame rate line pnl_tool.py makes from the profile (profile_env)
+    static const char *const FPS_KEYS[] = {"DM_FPS_TARGET=", "DM_FPS_LIMIT=", "DM_FPSLOCKER", "DM_PRESENT_INTERVAL=", "DM_PRESENT_HZ=", "DM_VSYNC_HZ=",
+                                           "DM_FPS_DECOUPLE=", "DM_FPS_ELAPSED_STEP=", "DM_MAIN_HANDOFF_NOTIFY="};
+    for (auto *k : FPS_KEYS) if (l.rfind(k, 0) == 0) return true;
+    return false;
+}
+static void programs_env(const Game &g, const std::string &source, const std::vector<std::string> &tenv, const std::vector<std::string> &launch, bool pfps, std::vector<std::string> &env) {
+    if (g.tid.size() != 16 || g.tid[15] != '0' || g.nup.empty()) return;
+    std::map<int, std::pair<std::string, std::map<std::string, std::string>>> pr;   // index -> pack, its own lines
+    auto put = [](std::map<std::string, std::string> &m, const std::string &l) { size_t k = l.find('='); if (k != std::string::npos) m[l.substr(0, k)] = l.substr(k + 1); };
+    std::map<std::string, std::string> now, from; for (auto &l : env) put(now, l); for (auto &l : launch) put(from, l);
+    for (int n = 1; n < 16; n++) {
+        std::string tid = g.tid; tid[15] = "0123456789ABCDEF"[n];
+        std::string pack = g.build_dir + "/" + tid + "-work/android-pack", out;
+        if (!is_file(pack + "/pack.tsv")) continue;
+        int rc = run_capture({P.python, P.engine + "/pnl_tool.py", "launch", pack, source, P.data}, tenv, out);
+        std::map<std::string, std::string> m; std::string err;
+        for (auto &l : split(out, '\n')) { if (l.rfind("error: ", 0) == 0) err = l.substr(7); if (l.rfind("DM_", 0) == 0 || l.rfind("PNL_", 0) == 0 || l.rfind("PN_AUDIO_FOLLOW=", 0) == 0) if (pfps || !fps_line(l)) put(m, l); }
+        if (rc || !err.empty() || m.empty()) { fprintf(stderr, "[launcher] program %d of %s is not ready: %s\n", n, g.tid.c_str(), err.empty() ? trim(out).c_str() : err.c_str()); continue; }
+        m["PN_COMPANION"] = "off";   // a companion reads the memory of the program it was made for
+        pr[n] = {pack, m};
+    }
+    if (pr.empty()) return;
+    std::set<std::string> keys; for (auto &p : pr) for (auto &kv : p.second.second) keys.insert(kv.first);
+    // a line the player's settings changed after pnl_tool.py launch gave it stays as it is for every program
+    for (auto &kv : from) { auto it = now.find(kv.first); if (it != now.end() && it->second == kv.second) keys.insert(kv.first); }
+    for (auto it = keys.begin(); it != keys.end();) { auto a = now.find(*it), b = from.find(*it);
+        bool set_here = a != now.end() && (b == from.end() || a->second != b->second); it = set_here ? keys.erase(it) : std::next(it); }
+    keys.erase("DM_NVN_SHDUMP");   // one folder of shaders saved in play for all of them (pnl_tool.py)
+    keys.insert("PN_COMPANION"); keys.insert("DM_ROMFS_OVERLAY");   // the menu's own: its companion, its mods' files
+    pr[0] = {g.pack_dir, now};
+    std::string dir = P.data + "/programs/" + g.tid, o; run_capture({"rm", "-rf", dir}, {}, o); mkdirs(dir);
+    for (auto &p : pr) {
+        std::string f = "pack\t" + p.second.first + "\n";
+        for (auto &k : keys) { auto it = p.second.second.find(k); f += it == p.second.second.end() ? "unset\t" + k + "\n" : "set\t" + k + "=" + it->second + "\n"; }
+        write_file(dir + "/" + std::to_string(p.first) + ".env", f);
+    }
+    env.push_back("PNL_PROGRAMS_DIR=" + dir); env.push_back("PNL_PROGRAM_INDEX=0");
+}
 pid_t play_start(const Game &g, std::string &log_path, std::string &error, const std::string &replay) {
     if (aw_mode(g)) return play_start_s2(g, log_path, error);
     const auto &source = g.direct_manifest.empty() ? g.nup : g.direct_manifest;
@@ -1537,15 +1584,14 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     std::vector<std::string> env; std::string save_id = g.tid;
     // Game settings › Profile frame rate off: none of the frame rate lines pnl_tool.py makes from the profile (profile_env), the game's own rate as before
     const bool pfps = C.game(g.tid, "profile_fps", "1") == "1";
-    static const char *const FPS_KEYS[] = {"DM_FPS_TARGET=", "DM_FPS_LIMIT=", "DM_FPSLOCKER", "DM_PRESENT_INTERVAL=", "DM_PRESENT_HZ=", "DM_VSYNC_HZ=",
-                                           "DM_FPS_DECOUPLE=", "DM_FPS_ELAPSED_STEP=", "DM_MAIN_HANDOFF_NOTIFY="};
     for (auto &l : split(out, '\n')) {
         if (l.rfind("error: ", 0) == 0) { error = l.substr(7); return -1; }
-        if (!pfps) { bool f = false; for (auto *k : FPS_KEYS) if (l.rfind(k, 0) == 0) f = true; if (f) continue; }
+        if (!pfps && fps_line(l)) continue;
         if (l.rfind("PNL_SAVE_ID=", 0) == 0) save_id = l.substr(12);
-        if (l.find('=') != std::string::npos && (l.rfind("DM_", 0) == 0 || l.rfind("PNL_", 0) == 0)) env.push_back(l);
+        if (l.find('=') != std::string::npos && (l.rfind("DM_", 0) == 0 || l.rfind("PNL_", 0) == 0 || l.rfind("PN_AUDIO_FOLLOW=", 0) == 0)) env.push_back(l);
     }
     if (rc) { error = "The game could not be prepared (" + std::to_string(rc) + "): " + trim(out); return -1; }
+    const std::vector<std::string> launch_env = env;
     // off: said to the host too, which takes the profile's own rows where no line says otherwise (The Witcher 3 stayed at 60)
     if (!pfps) { env.push_back("DM_PRESENT_INTERVAL=game"); env.push_back("DM_FPS_LIMIT=0"); }
     fps_cap_env(g, env);
@@ -1796,6 +1842,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
     if (!replay.empty()) { env.push_back("PNL_REPLAY=" + replay);   // peanuts-run replays the capture instead of playing (pnl_run.c)
         env.push_back("PNL_REPLAY_TEST=1"); env.push_back("PNL_REPLAY_FIX=" + capture_fix_file(g.tid)); }
+    if (replay.empty()) programs_env(g, source, tenv, launch_env, pfps, env);
     log_path = P.logs + "/" + g.tid + (replay.empty() ? "-" : "-replay-") + now_stamp() + ".log";
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   // append: mem_guard writes to it too
     if (fd < 0) { error = "Cannot write the log " + log_path; online_host_end(); rustendo_play_end(); return -1; }

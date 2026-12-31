@@ -1421,6 +1421,61 @@ EDITS += [
      "            if pid: subprocess.call([sys.executable, str(REPO / 'pnl_tool.py'), 'after-pack', str(pack_dir), pid, os.environ['PNL_NEW_PROFILE']], env=ENV)\n"),
 ]
 
+# A game of several programs whose menu (program 0) is a game of its own here (Assassin's Creed: The Ezio Collection, Chrono Cross, Baten Kaitos I & II, SONIC X SHADOW
+# GENERATIONS): after its own build, each other program in the .nup that has a profile (the engine's, one made before, or another project's: ci/s1_3decker.txt,
+# ci/s1_cherry.txt) gets its build beside it, and the player starts them as the menu asks (runtime/src/pnl_program.c). A collection members() knows packs its games and
+# not its menu; when the launcher asks for the menu's profile too (PNL_NEW_PROFILE) it is packed first, as the launcher starts that. One that does not build is said and
+# left out: the menu and the others play. PNL_PROGRAMS=0: only what upstream packs
+EDITS += [
+    ('peanuts/scripts/peanuts_build.py',
+     "def check_profile(app, version, any_version):\n    tsv = REPO / 'dm' / 'games' / app / 'game.tsv'\n    if not tsv.is_file():   # PNL",
+     "def pnl_programs(app, nup, progs):   # PNL: [(n, title ID)] of the builds to make: runtime/src/pnl_program.c starts them\n"
+     "    first = [(0, app)] if not progs or os.environ.get('PNL_NEW_PROFILE') else []\n"
+     "    if not app or int(app, 16) & 0xF or nup is None or not Path(nup).is_file() or os.environ.get('PNL_PROGRAMS') == '0': return first or progs\n"
+     "    sys.path[:0] = [str(REPO / 'scripts'), str(REPO / 'dm' / 'tools')]\n"
+     "    import pack_dump\n"
+     "    named = set()   # the ones the menu's own profile names (3decker-NX's row programs): one of them with no profile of its own gets the survey's (METAL GEAR SOLID 2)\n"
+     "    for d in [str(REPO / 'dm/games'), *[d for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d]]:\n"
+     "        f = Path(d) / app / 'game.tsv'\n"
+     "        for l in f.read_text(encoding='utf-8', errors='replace').splitlines() if f.is_file() else ():\n"
+     "            if l.startswith('programs\\t'): named |= {x.partition('=')[2].strip().upper() for x in l.split('\\t', 1)[1].split()}\n"
+     "    if not os.environ.get('DM_GAMES_DIR'): named = set()\n"
+     "    out = []\n"
+     "    for n in range(1, 0x10):\n"
+     "        pid = f'{int(app, 16) + n:016X}'\n"
+     "        where = [REPO / 'dm/games' / pid / 'game.tsv', REPO / 'pnl-3decker-s1' / f'{pid}.tar.xz', REPO / 'pnl-cherry-s1' / pid / 'game.tsv',\n"
+     "                 *[Path(d) / pid / 'game.tsv' for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d]]\n"
+     "        if pid not in named and not any(f.is_file() for f in where): continue\n"
+     "        try: there = pack_dump.program_dir(Path(nup), n) is not None\n"
+     "        except Exception as e: say(f'[RED] program {n} of this game does not read: {e}'); there = False\n"
+     "        if there: out.append((n, pid))\n"
+     "        else: say(f'program {n} of this game ({pid}) is not in {Path(nup).name}: it is not built')\n"
+     "    if out: say('a game of several programs: ' + ', '.join(f'program {n}: {pid}' for n, pid in first + out))\n"
+     "    return first + out or progs\n\n\n"
+     "def pnl_program_pack(target, n, pid):   # PNL: program n's profile, where it needs one, and its pack; None when it does not build\n"
+     "    pd = next((d for d in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if d), None)\n"
+     "    old = Path(target).resolve().parent / f'{pid}-work' / 'android-pack' / 'pack.tsv'\n"
+     "    try:\n"
+     "        if pd and not (REPO / 'dm/games' / pid / 'game.tsv').is_file():\n"
+     "            rc = subprocess.call([sys.executable, str(REPO / 'pnl_tool.py'), 'new-profile', str(target), pid, pd], env=ENV)\n"
+     "            if rc: die(f'the profile of program {n} was not made (exit code {rc})')\n"
+     "        done = pack(target, ['--program', str(n)], False)\n"
+     "        if not done or not Path(done).is_dir(): die(f'program {n}: pack_android.py printed no done: line')\n"
+     "        if pd: subprocess.call([sys.executable, str(REPO / 'pnl_tool.py'), 'after-pack', str(done), pid, pd], env=ENV)\n"
+     "        return Path(done)\n"
+     "    except SystemExit as e:\n"
+     "        old.unlink(missing_ok=True)   # a build of an earlier release would not fit this one\n"
+     "        say(f'[RED] program {n} of this game ({pid}) did not build, so the menu cannot start it: {e}'); return None\n\n\n"
+     "def check_profile(app, version, any_version):\n    tsv = REPO / 'dm' / 'games' / app / 'game.tsv'\n    if not tsv.is_file():   # PNL"),
+    ('peanuts/scripts/peanuts_build.py',
+     "    for n, pid in progs or [(0, app)]:\n        extra_n = pack_extra",
+     "    for n, pid in progs if args.dry_run and progs else pnl_programs(app, nup, progs):   # PNL: a game's other programs too\n"
+     "        if n and packs and not args.dry_run:\n"
+     "            if (d := pnl_program_pack(target, n, pid)) is not None: keep_pairs(d, pid)\n"
+     "            continue\n"
+     "        extra_n = pack_extra"),
+]
+
 # Which games' Unreal shader archives (and Oodle streams) this computer decodes comes from dm/games/<title ID>/pc_build.tsv, which is not part of a build kit, and 13 of upstream's own
 # profiles with /ue_shaders/ rows have none either: Spyro Reignited Trilogy, Crash Bandicoot 4, Minecraft Dungeons, Sifu, Bloodstained and some 35 more stopped with "needs a step this
 # computer cannot run" (build log 2026-12-27), though the split reads them here. Without the file they are decoded like the listed ones, for profiles with such rows and for games only a kit
@@ -1692,6 +1747,10 @@ LAST_DIFFS = [   # made against the tree with every change above in it
     # without the frame limit (DM_FAST_LOADS), finer textures (DM_VK_ANISO, DM_VK_LOD_BIAS), picture touch-ups (DM_VK_FINISH). Banana Native 97682971: pages marked written before
     # they can be written (1e53971), swaps with player 1 in handheld mode (0ab02a1), Age of Calamity 1.4.1's loading (6907ba0ec, after nxnative, MIT)
     ('upstream_1231.diff', 'dm/gfx/vk_android/vka_exec.c', 'vka_cbr_turn'),
+    # What the games of 3decker-NX's profiles that were left out need (377525b2, GPL-3; sockets of a game to itself and numeric addresses after nxnative, MIT; ci/s1_3decker.txt): desktop
+    # and older OpenGL on Mesa's OpenGL ES without a window (their frames go to Vulkan, by pnl_ahb.c in place of Android's hardware buffers; PNL_GL_COPY=1: copied), Sonic Frontiers'
+    # lighting and coverage outputs, Battlefront's row alignment, Mega Mix's four pictures of a movie, World War Z's server inside the game, Assassin's Creed III's NVN version
+    ('upstream_0101.diff', 'dm/gfx/vk_android/vka_gl.c', 'vka_glwin.inc'),
 ]
 def apply_diffs(root, diffs):
     import subprocess

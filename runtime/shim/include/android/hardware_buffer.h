@@ -1,5 +1,6 @@
-// Peanuts Native for Linux: Android's AHardwareBuffer API, which Linux does not have. The host's GL interop (vka_gl.c) asks for one to share a GL texture with
-// NVN; here allocating one always fails, so the GL texture is simply not shared (the host logs it once) and nothing else changes.
+// Peanuts Native for Linux: Android's AHardwareBuffer API, which Linux does not have. The host's OpenGL layer (vka_gl.c, vka_glwin.inc) asks for one to share a picture
+// between OpenGL and the replay; the engine's vk_android/pnl_ahb.c (patches/upstream_0101.diff) makes it of Vulkan memory exported as a dma-buf. An engine without
+// that file (the Switch 2 programs: ci/build_s2.sh) gets the answers below: allocating one always fails, so the GL texture is simply not shared.
 #pragma once
 #include <stdint.h>
 #include <errno.h>
@@ -22,10 +23,17 @@ enum {
 #define AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER (1ull << 9)
 #define AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER
 #define AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER (1ull << 24)
+#ifdef PNL_AHB
+int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **out);
+void AHardwareBuffer_acquire(AHardwareBuffer *b);
+void AHardwareBuffer_release(AHardwareBuffer *b);
+void AHardwareBuffer_describe(const AHardwareBuffer *b, AHardwareBuffer_Desc *d);
+#else
 static inline int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **out) { (void)d; if (out) *out = 0; return -ENOSYS; }
 static inline void AHardwareBuffer_acquire(AHardwareBuffer *b) { (void)b; }
 static inline void AHardwareBuffer_release(AHardwareBuffer *b) { (void)b; }
 static inline void AHardwareBuffer_describe(const AHardwareBuffer *b, AHardwareBuffer_Desc *d) { (void)b; if (d) *d = (AHardwareBuffer_Desc){0}; }
+#endif
 #ifdef __cplusplus
 }
 #endif

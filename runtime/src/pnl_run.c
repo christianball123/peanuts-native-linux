@@ -496,7 +496,10 @@ static int pnl_replay_test(char **argv, const char *cap, const char *outd) {
     fclose(o); return 0;
 }
 void pnl_log_limit(void);   // pnl_log.c
+void pnl_program_begin(void); void pnl_program_ready(void);   // pnl_program.c: a game of several programs
+void pnl_program_leaving(void) { pnl_journal_end(SDL_GetTicks()); }
 int main(int argc, char **argv) {
+    pnl_program_begin();
     setvbuf(stderr, NULL, _IOLBF, 0);
     pnl_log_limit();
 #ifdef __ANDROID__
@@ -577,6 +580,7 @@ int main(int argc, char **argv) {
     touch_layout(pw, ph);
     nxhost_rumble_callback(rumble, NULL);
     nxhost_text_input_callback(text_input, NULL);
+    pnl_program_ready();
     nxhost_set_window(nw);
     { int pct = -1; bool chg = false; SDL_PowerState st = SDL_GetPowerInfo(NULL, &pct); if (st != SDL_POWERSTATE_UNKNOWN && st != SDL_POWERSTATE_NO_BATTERY) pn_host_battery_set(pct, st == SDL_POWERSTATE_CHARGING || st == SDL_POWERSTATE_CHARGED); (void)chg; }
 

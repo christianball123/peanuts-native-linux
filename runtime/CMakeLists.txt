@@ -134,6 +134,9 @@ target_include_directories(nxhost BEFORE PRIVATE ${SHIM})
 target_include_directories(nxhost PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config
   ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${COOP_DIR} ${PNL_PREFIX}/include)
 target_compile_definitions(nxhost PRIVATE __ANDROID__=1 PEANUTS_LINUX=1 _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} NX_LSFG $<$<BOOL:${PNL_ZEROFG}>:NX_ZEROFG>)
+if(EXISTS ${GFX}/vk_android/pnl_ahb.c)
+  target_compile_definitions(nxhost PRIVATE PNL_AHB)   # shim/include/android/hardware_buffer.h
+endif()
 target_compile_options(nxhost PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden -fPIC -fno-strict-aliasing
   -Wno-unused-variable -Wno-unused-but-set-variable -Wno-stringop-truncation -Wno-format-truncation -Wno-misleading-indentation -Wno-maybe-uninitialized
   -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Wno-address-of-packed-member -Wno-array-bounds -Wno-stringop-overflow -Wno-dangling-pointer
@@ -175,7 +178,7 @@ target_compile_definitions(pnl_shim PRIVATE _GNU_SOURCE)
 
 # ---- peanuts-run: pnl_tls.c FIRST (its thread-local word must lead the executable's TLS segment: pnl_tls.c) ----
 # The host goes in whole (--whole-archive: its HLE tables are sections every object adds to, reached by no symbol), after pnl_tls.o and pnl_run.o
-add_executable(peanuts-run ${PNL}/pnl_tls.c ${PNL}/pnl_run.c ${PNL}/pnl_menu.c ${PNL}/pnl_journal.c ${PNL}/pnl_turbo.c ${PNL}/pnl_amiibo.c ${PNL}/pnl_stats.c ${PNL}/pnl_splash.c)
+add_executable(peanuts-run ${PNL}/pnl_tls.c ${PNL}/pnl_run.c ${PNL}/pnl_program.c ${PNL}/pnl_menu.c ${PNL}/pnl_journal.c ${PNL}/pnl_turbo.c ${PNL}/pnl_amiibo.c ${PNL}/pnl_stats.c ${PNL}/pnl_splash.c)
 set_source_files_properties(${PNL}/pnl_menu.c ${PNL}/pnl_stats.c PROPERTIES COMPILE_OPTIONS "-Wno-unused-function")   # (stb_truetype: the parts the menu does not use)
 target_include_directories(peanuts-run PRIVATE ${SHIM} ${PNL} ${HOST}/android ${HOST} ${PNL_PREFIX}/include)
 target_compile_options(peanuts-run PRIVATE -O2 -g -Wall)
