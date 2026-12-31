@@ -400,6 +400,10 @@ static void test_frontend_files() {   // a frontend's game file, as a path or as
     is("Other [010051c0134f8000][v0].nsp", x.tid); is("Other [010051C0134F8800][v131072].nsp", x.tid); is("Other [010051C0134F9003].nsp", x.tid); is("Other [0100000000099000].nsp", "");
     is("The Witcher 3 - Wild Hunt (USA) [v0].nsz", y.tid); is("Pokémon Legends Z-A.xci", z.tid); is("Unknown.nsp", ""); is("", ""); is("[].nsp", ""); is("[", "");
 }
+static void test_res_scale() {   // Resolution scale: a game's own, else the default, and only the sizes offered
+    const std::string tid = "0100000000000A00"; check(res_scale_of(tid) == "1", "drawn at its own size"); C.set("res_scale", "1.5"); check(res_scale_of(tid) == "1.5" && res_scale_of("") == "1.5", "the default for every game");
+    C.set(tid + ".res_scale", "1"); check(res_scale_of(tid) == "1", "the game's own scale wins"); C.set(tid + ".res_scale", "3"); check(res_scale_of(tid) == "1", "no other scale"); C.kv.erase(tid + ".res_scale"); C.kv.erase("res_scale");
+}
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
