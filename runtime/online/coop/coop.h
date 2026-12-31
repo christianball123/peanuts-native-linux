@@ -180,6 +180,8 @@ uint32_t coop_ldn_connect_private(coop_node *n, const void *netcfg, const void *
 uint32_t coop_ldn_disconnect(coop_node *n);
 uint32_t coop_ldn_network_info(coop_node *n, void *out);
 uint32_t coop_ldn_ipv4(coop_node *n, uint32_t *ip, uint32_t *mask);
+// GetNetworkInfo with the node changes since the last such call: count NodeLatestUpdate of 8 bytes (at most 8), the first byte 0 none, 1 connected, 2 disconnected, 3 both
+uint32_t coop_ldn_network_info_latest(coop_node *n, void *out, void *updates, int count);
 uint32_t coop_ldn_network_config(coop_node *n, void *out);
 uint32_t coop_ldn_security_parameter(coop_node *n, void *out);
 int coop_ldn_disconnect_reason(coop_node *n);
@@ -189,6 +191,7 @@ uint32_t coop_ldn_reject(coop_node *n, uint32_t ip);
 // which name the device in every network (node_mac). Up to COOP_FILTER_MAX entries; cleared at OpenAccessPoint
 #define COOP_FILTER_MAX 32
 uint32_t coop_ldn_add_accept_filter(coop_node *n, const uint8_t mac[6]);
+uint32_t coop_ldn_clear_accept_filter(coop_node *n);
 
 // ---------- nn::socket on the virtual network. FreeBSD values throughout (Horizon's); results are >= 0 or -errno. Sockaddrs are BSD sockaddr_in
 // (len, family, port and address in network order). Only AF_INET datagram sockets made while the LDN is initialized are virtual: coop_vnet_socket

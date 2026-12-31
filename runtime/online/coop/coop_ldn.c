@@ -654,6 +654,24 @@ uint32_t coop_ldn_network_info(coop_node *n, void *out) {
     cnode_unlock(n);
     return r;
 }
+uint32_t coop_ldn_network_info_latest(coop_node *n, void *out, void *updates, int count) {
+    if (!updates || count < 0 || count > LDN_NODES) return COOP_LDN_INVALID_ARGUMENT;
+    memset(updates, 0, 8 * (size_t)count);
+    uint32_t r = coop_ldn_network_info(n, out);
+    cnode_lock(n);
+    if (!r) {
+        const uint8_t *info = out;
+        if (memcmp(n->upd_sid, info + 0x10, 16)) { memset(n->upd_on, 0, sizeof n->upd_on); memcpy(n->upd_sid, info + 0x10, 16); }   // another network: every node in it is new
+        for (int k = 0; k < LDN_NODES; k++) {
+            const uint8_t *nd = info + 0x68 + 0x40 * k; int on = nd[0xB] != 0; uint8_t c = 0;
+            if (n->upd_on[k] && (!on || memcmp(n->upd_was[k], nd + 4, 6))) { c |= 2; n->upd_on[k] = 0; }
+            if (on && !n->upd_on[k]) { c |= 1; n->upd_on[k] = 1; memcpy(n->upd_was[k], nd + 4, 6); }
+            if (k < count) ((uint8_t *)updates)[8 * k] = c;
+        }
+    }
+    cnode_unlock(n);
+    return r;
+}
 uint32_t coop_ldn_ipv4(coop_node *n, uint32_t *ip, uint32_t *mask) {
     cnode_lock(n);
     int ok = (n->ls == COOP_LS_AP_CREATED || n->ls == COOP_LS_STATION_CONNECTED) && n->subnet;
@@ -698,6 +716,13 @@ uint32_t coop_ldn_add_accept_filter(coop_node *n, const uint8_t mac[6]) {
     if (!r) memcpy(n->filter[n->nfilter++], mac, 4);
     cnode_unlock(n);
     return r;
+}
+uint32_t coop_ldn_clear_accept_filter(coop_node *n) {
+    cnode_lock(n);
+    if (n->ls != COOP_LS_AP && n->ls != COOP_LS_AP_CREATED) { cnode_unlock(n); return COOP_LDN_INVALID_STATE; }
+    n->nfilter = 0;
+    cnode_unlock(n);
+    return 0;
 }
 uint32_t coop_ldn_reject(coop_node *n, uint32_t ip) {
     cnode_lock(n);

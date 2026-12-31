@@ -1432,10 +1432,18 @@ index b62ff7d..b98285c 100644
  static int in(const char *const *t, const char *k) { for (; *t; t++) if (!strcmp(*t, k)) return 1; return 0; }
  
 diff --git a/dm/gfx/vk_android/vka_dev.c b/dm/gfx/vk_android/vka_dev.c
-index 4c23b30..3612fc0 100644
+index 4c23b30..e54f1d6 100644
 --- a/dm/gfx/vk_android/vka_dev.c
 +++ b/dm/gfx/vk_android/vka_dev.c
-@@ -14,6 +14,7 @@
+@@ -2,6 +2,7 @@
+ // Feature and extension choices follow the probe of android/spike (results/honor-pnm-n49.md): placed memory maps, buffer device addresses, update-after-bind arrays, display timing
+ #if defined(__ANDROID__)
+ #include "vka.h"
++#include "vka_unreserve.h"   // 3DECKER-NX
+ #include <dlfcn.h>
+ #ifdef PEANUTS_LINUX
+ #include <android/native_window.h>   // PNL: pnl_window_instance_extensions
+@@ -14,6 +15,7 @@
  #include "vka_fd_alias.h"
  #include "../../peanuts/peanuts_memory_probe.h"   // PEANUTS: guest-buffer remap probe (#47)
  #include "vka_tlsig.h"
@@ -1443,7 +1451,7 @@ index 4c23b30..3612fc0 100644
  #include "vka_compwake.h"
  #include "vk_android.h"   // PEANUTS: vka_guest_enabled
  #include "vka_auto.h"
-@@ -99,7 +100,7 @@ static int vka_placed_probe(void) {
+@@ -99,7 +101,7 @@ static int vka_placed_probe(void) {
          r = vk.vkMapMemory2KHR(V.dev, &mi, &q);
          if (!r && q == at) { volatile uint32_t *w = q; w[0] = 0x5eed1234u; w[n / 4 - 1] = 0xc0ffee00u; ok = w[0] == 0x5eed1234u && w[n / 4 - 1] == 0xc0ffee00u; }
          if (!r) { VkMemoryUnmapInfoKHR ui = {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR, .memory = mem}; vk.vkUnmapMemory2KHR(V.dev, &ui); }
@@ -1452,7 +1460,7 @@ index 4c23b30..3612fc0 100644
      }
      vk.vkFreeMemory(V.dev, mem, NULL);
      VLOG("placed maps: not advertised by the driver; a placed map %s (vkMapMemory2 %d, asked %p, got %p)%s", ok ? "works" : "does not work", r, at, q,
-@@ -157,6 +158,8 @@ static void compile_trace(const char *kind, uint64_t begin, uint64_t end, VkResu
+@@ -157,6 +159,8 @@ static void compile_trace(const char *kind, uint64_t begin, uint64_t end, VkResu
      VLOG("compile trace kind=%s start=%llu end=%llu duration=%llu tid=%ld result=%d count=%u bytes=%zu", kind,
           (unsigned long long)begin, (unsigned long long)end, (unsigned long long)(end - begin), (long)gettid(), (int)result, count, bytes);
  }
@@ -1461,7 +1469,7 @@ index 4c23b30..3612fc0 100644
  static PFN_vkCreateShaderModule g_csm; static PFN_vkCreateGraphicsPipelines g_cgp; static PFN_vkCreateComputePipelines g_ccp;
  static VkResult VKAPI_CALL fp_csm(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
      uint64_t f = vka_fp_host(NULL), begin = g_compile_trace ? now_ns() : 0;
-@@ -475,6 +478,7 @@ static int init_once(void) {
+@@ -475,6 +479,7 @@ static int init_once(void) {
          VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
      }
      vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
@@ -1469,7 +1477,7 @@ index 4c23b30..3612fc0 100644
      if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
      VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");
      vka_kgsl_after(V.perf_hint != NULL);
-@@ -760,8 +764,8 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
+@@ -760,8 +765,8 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
      VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = nwait, .pWaitSemaphoreValues = wv, .signalSemaphoreValueCount = ns, .pSignalSemaphoreValues = sv};
      VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = nwait, .pWaitSemaphores = ws, .pWaitDstStageMask = wst,
                         .commandBufferCount = cb ? 1 : 0, .pCommandBuffers = &cb, .signalSemaphoreCount = ns, .pSignalSemaphores = sig};
@@ -1480,7 +1488,7 @@ index 4c23b30..3612fc0 100644
      if (hf) tls_queued(V.tl, signal, hf, r);
      g_qs_lock_ns += t1 - t0; g_qs_call_ns += now_ns() - t1; g_qs_n++;
      if (!r && signal > V.tl_queued) __atomic_store_n(&V.tl_queued, signal, __ATOMIC_RELEASE);
-@@ -1156,20 +1160,41 @@ void vka_mem_grew(uint64_t bytes) {
+@@ -1156,20 +1161,41 @@ void vka_mem_grew(uint64_t bytes) {
      VLOG("memory: placed pools %.0f MiB, images %.0f MiB (%d), sparse tile blocks %.0f MiB, scratch %.0f MiB (%u blocks): %.0f MiB", pl / 1048576.0, img / 1048576.0, ni, sp / 1048576.0,
           scr / 1048576.0, ns, (pl + img + sp + scr) / 1048576.0);
  }
@@ -1532,7 +1540,7 @@ index 4c23b30..3612fc0 100644
  int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
      if (!align) align = 16;
      int c = vka_scr_up ? 1 : 0;
-@@ -1177,13 +1202,14 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+@@ -1177,13 +1203,14 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
      sblk *b = g_open[c];
      VkDeviceSize o = b ? (b->used + align - 1) / align * align : 0;
      if (!b || o + n > b->size) {
@@ -1551,7 +1559,7 @@ index 4c23b30..3612fc0 100644
          b->used = 0; b->up = c; b->next = g_open[c]; g_open[c] = b; o = 0;
      }
      b->used = o + n; *out = (vka_span){b->buf, b->ptr + o, o};
-@@ -1194,7 +1220,7 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+@@ -1194,7 +1221,7 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
  static void retire(int c, uint64_t value) {
      pthread_mutex_lock(&g_smu);
      while (g_open[c]) { sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value; b->next = g_busy; g_busy = b; }
@@ -1560,7 +1568,7 @@ index 4c23b30..3612fc0 100644
      pthread_mutex_unlock(&g_smu);
  }
  void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
-@@ -1281,7 +1307,7 @@ void vka_up_flush(void) {
+@@ -1281,7 +1308,7 @@ void vka_up_flush(void) {
      if (!r) {
          vks_queue_locked(&nw, ws, wv, wst);
          ti.waitSemaphoreValueCount = nw; ti.pWaitSemaphoreValues = wv; si.waitSemaphoreCount = nw; si.pWaitSemaphores = ws; si.pWaitDstStageMask = wst;
@@ -4645,6 +4653,33 @@ index adc8f66..12618ee 100644
      for (int k = 0; k < g_nsd; k++) {
          int id = g_sdirty[k]; g_sdflag[id] = 0;
          if (id >= (int)g_nsamp_slots) { VRED_ONCE("sampler ID %d beyond the table (%u)", id, g_nsamp_slots); continue; }
+diff --git a/dm/gfx/vk_android/vka_unreserve.h b/dm/gfx/vk_android/vka_unreserve.h
+new file mode 100644
+index 0000000..81445a6
+--- /dev/null
++++ b/dm/gfx/vk_android/vka_unreserve.h
+@@ -0,0 +1,21 @@
++// 3DECKER-NX: give back an address range reserved for a driver's placed map (the start's memory probes), without the part the driver has unmapped itself.
++// vkUnmapMemory2 of a placed map leaves a hole there, and from that moment the hole belongs to whoever maps next: any thread's mmap(NULL) may land in it. munmap over the
++// whole reservation then takes that thread's memory away. Seen in Mario Kart World's start (2026-12-25): Android's own drawing thread maps its first vertex buffer while the
++// readiness check runs, and it wrote to a map that was gone (SIGSEGV in libhwui.so, two seconds after the start; the gap in the map list was the probe's 68 KiB exactly).
++// After a placed map was asked for, [at, at + n) is therefore never unmapped here. A driver that refused the map leaves it reserved without access: address space, no memory
++#ifndef VKA_UNRESERVE_H
++#define VKA_UNRESERVE_H
++#include <stddef.h>
++#include <stdint.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++// base, total: the reservation (mmap's result and length); at, n: where the placed map was asked for and its length; asked: 0 = no placed map was tried, all of it goes
++static inline void vka_unreserve(void *base, size_t total, uintptr_t at, size_t n, int asked) {
++    uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE), lo = (uintptr_t)base, hi = (lo + total + pg - 1) & ~(pg - 1);
++    if (!asked) { munmap(base, total); return; }
++    uintptr_t a = at & ~(pg - 1), b = (at + n + pg - 1) & ~(pg - 1);
++    if (a > lo) munmap(base, a - lo);
++    if (b < hi) munmap((void *)b, hi - b);
++}
++#endif
 diff --git a/dm/gfx/vk_android/vka_worker.c b/dm/gfx/vk_android/vka_worker.c
 index 6c16af1..37ad6aa 100644
 --- a/dm/gfx/vk_android/vka_worker.c
@@ -6410,10 +6445,10 @@ index bd5d613..63527f6 100644
      if (c->len + 4 + n > a->aucap) { a->aucap = (c->len + 4 + n) * 2; a->au = realloc(a->au, a->aucap); if (!a->au) die("movie: AVC buffer allocation failed"); }
      uint8_t *o = a->au + c->len; o[0] = o[1] = o[2] = 0; o[3] = 1; memcpy(o + 4, nal, n); c->len += 4 + n;
 diff --git a/dm/host/plat/plat_android.c b/dm/host/plat/plat_android.c
-index e80a183..1f6215c 100644
+index e80a183..e2784e5 100644
 --- a/dm/host/plat/plat_android.c
 +++ b/dm/host/plat/plat_android.c
-@@ -196,15 +196,19 @@ void *plat_ptrmap_get(plat_ptrmap_t *m, const void *k) {
+@@ -196,15 +196,20 @@ void *plat_ptrmap_get(plat_ptrmap_t *m, const void *k) {
      for (size_t i = ph(k, m->cap), n = 0; n < m->cap && m->k[i]; i = (i + 1) & (m->cap - 1), n++) if (m->k[i] == k) return m->v[i];
      return NULL;
  }
@@ -6423,7 +6458,8 @@ index e80a183..1f6215c 100644
 +    // Deleted keys count towards the probe limit, not the space needed after rebuilding. At half live or less
 +    // the same capacity leaves at least a quarter of the table free before the next rebuild.
 +    plat_ptrmap_t o = *m;
-+    if (plat_ptrmap_list(m, NULL, NULL, 0) > m->cap / 2) m->cap *= 2;
++    size_t live = 0; for (size_t i = 0; i < m->cap; i++) live += m->k[i] && m->k[i] != TOMB;
++    if (live > m->cap / 2) m->cap *= 2;
 +    m->used = 0;
      m->k = calloc(m->cap, sizeof *m->k); m->v = calloc(m->cap, sizeof *m->v);
      if (!m->k || !m->v) die("pointer map allocation failed");
@@ -6436,7 +6472,7 @@ index e80a183..1f6215c 100644
      size_t i = ph(k, m->cap), tomb = SIZE_MAX;
      for (; m->k[i]; i = (i + 1) & (m->cap - 1)) {
          if (m->k[i] == k) { m->v[i] = v; return; }
-@@ -757,9 +761,11 @@ static int swap_keep_load(const char *a, swap_keep *k) {
+@@ -757,9 +762,11 @@ static int swap_keep_load(const char *a, swap_keep *k) {
      return 1;
  }
  static int swap_keep_has(const swap_keep *k, const char *rel) { const char *p = rel; return bsearch(&p, k->v, k->n, sizeof *k->v, swap_keep_cmp) != NULL; }
@@ -6450,7 +6486,7 @@ index e80a183..1f6215c 100644
      for (struct dirent *e; !r && (e = save_next(d, &r));) {
          if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
          char pa[4096], pb[4096], rr[4096];
-@@ -768,16 +774,18 @@ static int swap_stage1(const char *a, const char *b, const swap_keep *k, const c
+@@ -768,16 +775,18 @@ static int swap_stage1(const char *a, const char *b, const swap_keep *k, const c
          struct stat sa, sb;
          if (lstat(pb, &sb)) { if (errno != ENOENT && errno != ENOTDIR) r = -1; continue; }
          if (k->v) {
@@ -6475,7 +6511,7 @@ index e80a183..1f6215c 100644
  }
  // PEANUTS end
  // PEANUTS begin: a file over a file in two renames, the old one aside first (#1270). Android's shared storage (FUSE) gives a file renamed over another
-@@ -815,14 +823,16 @@ static void swap_settle_aside(const char *b) {
+@@ -815,14 +824,16 @@ static void swap_settle_aside(const char *b) {
      settle_aside(b);
  }
  // PEANUTS end
@@ -6493,7 +6529,7 @@ index e80a183..1f6215c 100644
          if (S_ISDIR(sa.st_mode)) {
              if (!lstat(pb, &sb) && !S_ISDIR(sb.st_mode) && swap_rm_tree(pb)) r = -1;
              else if (mkdir(pb, sa.st_mode & 07777) && errno != EEXIST) r = -1;
-@@ -831,9 +841,11 @@ static int swap_stage2(const char *a, const char *b, int top) {   // move a's fi
+@@ -831,9 +842,11 @@ static int swap_stage2(const char *a, const char *b, int top) {   // move a's fi
          else if (!lstat(pb, &sb) && S_ISDIR(sb.st_mode) && swap_rm_tree(pb)) r = -1;   // PEANUTS: a file over a file is one atomic rename (a folder watcher never sees it missing)
          else r = swap_replace(pa, pb, b, e->d_name);   // PEANUTS: #1270
      }
@@ -6507,7 +6543,7 @@ index e80a183..1f6215c 100644
  static int swap_sync_dirs_cb(const char *p, const struct stat *st, int f, struct FTW *w) { return f == FTW_D || f == FTW_DP ? swap_sync_cb(p, st, f, w) : 0; }
  static int swap_sync_dirs(const char *p) { return nftw(p, swap_sync_dirs_cb, 16, FTW_DEPTH | FTW_PHYS); }
  // PEANUTS end
-@@ -860,32 +872,54 @@ static int swap_has_files(const char *a) {
+@@ -860,32 +873,54 @@ static int swap_has_files(const char *a) {
      closedir(d); return r;
  }
  // Stage 2 runs only with .pend1 gone from the storage: a .pend1 left beside a stage 2 that has emptied a would run stage 1 against the empty a at the next recovery and delete
@@ -6572,7 +6608,7 @@ index e80a183..1f6215c 100644
      note_report(a, b);   // PEANUTS: #1270
      return 0;
  }
-@@ -934,7 +968,7 @@ void plat_swap_recover(const char *b) {
+@@ -934,7 +969,7 @@ void plat_swap_recover(const char *b) {
              LOG("[RED] save swap journal %s names %s, which holds no files while %s does: stage 1 refused (it would empty the save); the marker and the empty folder go, the save stays", m, a, b);
              unlink(m); swap_dir_sync(b); swap_rm_tree(a); return;
          }

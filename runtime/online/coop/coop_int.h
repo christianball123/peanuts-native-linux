@@ -281,6 +281,7 @@ struct coop_node {
     uint8_t adv[LDN_ADV_MAX]; uint16_t advn;
     int policy;
     uint8_t filter[COOP_FILTER_MAX][4]; int nfilter;   // AddAcceptFilterEntry: devices by their MAC's first 4 bytes (node_mac), for BlackList / WhiteList
+    uint8_t upd_was[8][6], upd_on[8], upd_sid[16];   // coop_ldn_network_info_latest: the nodes the game was told of last, and in which network
     uint8_t info[LDN_NETINFO]; int have_info;   // host: the network it builds; station: the host's, as last synced
     uint64_t info_gen, info_seen;               // info changes, and the last change the game read (GetNetworkInfo)
     int seen_count;                             // NodeCount the game last read
