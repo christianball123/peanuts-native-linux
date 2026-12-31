@@ -397,7 +397,8 @@ static void quit_now(int code) {
 // then on. <capture>.out/send.txt names the few pictures worth sending
 static const struct { const char *name, *key, *val; int fix; } REPLAY_TESTS[] = {
     {"as-played", NULL, NULL, 0},
-    {"quad-shuffles", "DM_VK_QUAD_SHFL", "1", 1},
+    {"one-lane", "PNL_ONE_LANE_FS", "1", 1},
+    {"no-quad-reads", "PNL_QUAD_ALL", "0", 0},
     {"no-edge-fix", "PNL_EDGE_FIX", "0", 1},
     {"depth-tolerance", "PNL_EQ_TOL", "16", 1},
     {"compute-buffers", "DM_VK_SB_GW", "1", 1},
@@ -412,9 +413,9 @@ static const struct { const char *name, *key, *val; int fix; } REPLAY_TESTS[] = 
 };
 enum { REPLAY_TESTS_N = sizeof REPLAY_TESTS / sizeof *REPLAY_TESTS };
 // the grid's dots in the shown frame, from a dots file; -1: the replay did not get that far
-static int replay_dots(const char *file) {
+static int replay_dots(const char *file, const char *pic) {
     FILE *f = fopen(file, "r"); char l[700], name[512]; unsigned a, b, g; int r = -1; if (!f) return -1;
-    while (fgets(l, sizeof l, f)) if (sscanf(l, "%u %u %u %*s %511s", &a, &b, &g, name) == 4 && !strncmp(name, "frame-", 6)) r = (int)g;
+    while (fgets(l, sizeof l, f)) if (sscanf(l, "%u %u %u %*s %511s", &a, &b, &g, name) == 4 && !strncmp(name, pic, strlen(pic))) r = (int)g;
     fclose(f); return r;
 }
 // the setting to keep: the first (they are in the order of their cost) that leaves under half of the dots, or one that leaves far fewer still
@@ -424,7 +425,7 @@ static int replay_pick(const int *dots) {
     return best;
 }
 static int pnl_replay_test(char **argv, const char *cap, const char *outd) {
-    int dots[REPLAY_TESTS_N]; char self[4096], file[1400], frame[1400]; ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) return 2; self[n] = 0;
+    int dots[REPLAY_TESTS_N], live = -1; char self[4096], file[1400], frame[1400]; ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) return 2; self[n] = 0;
     note("capture test: %s, %d replays", cap, (int)REPLAY_TESTS_N);
     for (int i = 0; i < REPLAY_TESTS_N; i++) {
         const char *nm = REPLAY_TESTS[i].name; dots[i] = -1;
@@ -433,25 +434,28 @@ static int pnl_replay_test(char **argv, const char *cap, const char *outd) {
         fflush(stdout); fflush(stderr);
         pid_t pid = fork(); if (pid < 0) return 2;
         if (!pid) {
-            unsetenv("PNL_REPLAY_TEST"); setenv("PNL_DOTS", file, 1); setenv("PNL_REPLAY_FRAME", frame, 1);
+            unsetenv("PNL_REPLAY_TEST"); setenv("DM_VK_PSO_ASYNC", "0", 1);   // every draw waits for its pipeline
+            setenv("PNL_DOTS", file, 1); setenv("PNL_REPLAY_FRAME", frame, 1);
             if (i) { setenv("PNL_DOTS_ONLY", "1", 1); unsetenv("PNL_REPLAY_LOG"); setenv(REPLAY_TESTS[i].key, REPLAY_TESTS[i].val, 1); } else setenv("PNL_REPLAY_LOG", "1", 1);
             execv(self, argv); _exit(127); }
         int st = 0, left = 300 * 10; pid_t r;
         while ((r = waitpid(pid, &st, WNOHANG)) == 0 && left-- > 0) usleep(100000);
         if (r == 0) { kill(pid, SIGKILL); waitpid(pid, &st, 0); note("capture test: %s took over 5 minutes and was stopped", nm); }
-        dots[i] = replay_dots(file);
+        dots[i] = replay_dots(file, "frame-"); if (!i) live = replay_dots(file, "live-frame");
         if (dots[i] < 0) { note("capture test: %s: no picture (%s %d)", nm, WIFSIGNALED(st) ? "signal" : "exit", WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st)); if (!i) return 2; }
         else note("capture test result: %-22s %6d dots in a grid", nm, dots[i]);
     }
-    int best = replay_pick(dots); const char *fx = getenv("PNL_REPLAY_FIX");
+    int same = live < 0 || dots[0] * 2 >= live;   // the replay shows the grid the game showed
+    note("capture test: the game's own picture has %d dots in a grid, the replay's %d%s", live, dots[0], same ? "" : ": the replay does not show the game's grid, so its results say nothing");
+    int best = same ? replay_pick(dots) : -1; const char *fx = getenv("PNL_REPLAY_FIX");
     if (fx && *fx) { unlink(fx); if (best > 0) { FILE *f = fopen(fx, "w"); if (f) { fprintf(f, "%s=%s\n", REPLAY_TESTS[best].key, REPLAY_TESTS[best].val); fclose(f); } } }
     if (best > 0) note("capture test: %s takes the dots away (%d, was %d): the game starts with %s=%s from now on", REPLAY_TESTS[best].name, dots[best], dots[0], REPLAY_TESTS[best].key, REPLAY_TESTS[best].val);
     else note("capture test: no setting takes the dots away; the pictures and this log show which pass draws them");
     snprintf(file, sizeof file, "%s/send.txt", outd); FILE *o = fopen(file, "w"); if (!o) return 2;
-    fprintf(o, "frame-as-played.png\n"); if (best > 0) fprintf(o, "frame-%s.png\n", REPLAY_TESTS[best].name);
+    fprintf(o, "live-frame.png\nframe-as-played.png\n"); if (best > 0) fprintf(o, "frame-%s.png\n", REPLAY_TESTS[best].name);
     snprintf(file, sizeof file, "%s/as-played.dots", outd); FILE *f = fopen(file, "r");   // the four pictures of the game's own targets with the most dots
     if (f) { struct { unsigned g; char n[512]; } top[4] = {{0}}; char l[700], name[512]; unsigned a, b, g;
-        while (fgets(l, sizeof l, f)) if (sscanf(l, "%u %u %u %*s %511s", &a, &b, &g, name) == 4 && strncmp(name, "frame-", 6))
+        while (fgets(l, sizeof l, f)) if (sscanf(l, "%u %u %u %*s %511s", &a, &b, &g, name) == 4 && strncmp(name, "frame-", 6) && strncmp(name, "live-", 5))
             for (int i = 0; i < 4; i++) if (g > top[i].g) { memmove(&top[i + 1], &top[i], sizeof top[0] * (size_t)(3 - i)); top[i].g = g; snprintf(top[i].n, sizeof top[i].n, "%s", name); break; }
         fclose(f); for (int i = 0; i < 4; i++) if (top[i].g) fprintf(o, "%s\n", top[i].n); }
     fclose(o); return 0;

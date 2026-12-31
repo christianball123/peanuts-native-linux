@@ -1149,7 +1149,7 @@ static bool ue_own_malloc(const std::string &tid) { return tid == "0100606026F12
 std::string capture_fix_file(const std::string &tid) { return P.data + "/capture-fix-" + tid + ".env"; }
 bool capture_fix_ok(const std::string &l) {   // one line NAME=value of the settings the test tries
     size_t e = l.find('='); if (e == std::string::npos || e + 1 >= l.size() || l.size() > 60 || l.find('\n') != std::string::npos) return false;
-    std::string k = l.substr(0, e); return k == "TU_DEBUG" || k == "DM_VK_QUAD_SHFL" || k == "PNL_EDGE_FIX" || k == "PNL_EQ_TOL" || k == "DM_VK_SB_GW" || k == "PNL_ROBUST_BUF" || k == "PNL_ROBUST_IMG";
+    std::string k = l.substr(0, e); return k == "TU_DEBUG" || k == "PNL_ONE_LANE_FS" || k == "PNL_EDGE_FIX" || k == "PNL_EQ_TOL" || k == "DM_VK_SB_GW" || k == "PNL_ROBUST_BUF" || k == "PNL_ROBUST_IMG";
 }
 std::string latest_capture(const std::string &tid) {
     std::string dir = P.data + "/captures", best; time_t bt = 0;
@@ -1614,11 +1614,11 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     // screen) now and then in the Earth Shrine, with it none in 10 minutes of going in and out. Occlusion queries off (every query reports visible): the HUD
     // flickered with them. "DM_VK_SB_GW=0" / "DM_VK_OCCLUSION=1" in the game's extra environment turn them back
     if (!aw && g.tid == "0100606026F12000") { env.push_back("DM_VK_SB_GW=1"); env.push_back("DM_VK_OCCLUSION=0"); }
-    // Bayonetta 3 on the Thor (Turnip): light lines and dots along the triangle edges of characters, hair and railings, on every second pixel at a lower resolution. Not
-    // settled. DM_VK_QUAD_SHFL=0 (warp shuffles inside a quad left as they are, in FilterShaderResolveWithHalf among others) did not take the lines away. PNL_EDGE_FIX
-    // (patch_upstream.py): derivatives per row and column as on the Switch, and the same positions in the depth and colour passes. PNL_SHOT_LOG: a frame's passes and
-    // draws in the log after a screenshot, for the next look. "PNL_EDGE_FIX=0" in the game's extra environment turns the first off
-    if (!aw && g.tid == "01004A4010FEA000") { env.push_back("DM_VK_QUAD_SHFL=0"); env.push_back("PNL_EDGE_FIX=1"); env.push_back("PNL_SHOT_LOG=1"); env.push_back("PNL_CAPTURE_MENU=1"); }
+    // Bayonetta 3 on the Thor (Turnip): light dots on every second pixel of the characters. Their pixel shaders read their neighbours in the 2x2 block with warp shuffles that
+    // DM_VK_QUAD_SHFL does not know (its log never named one of them); PNL_QUAD_ALL=1 (patch_upstream.py) gives all of them quad reads. Not confirmed on the device yet.
+    // PNL_EDGE_FIX: the same positions in the depth and colour passes. PNL_SHOT_LOG: a frame's passes and draws in the log after a screenshot. PNL_CAPTURE_MENU: Save a debug
+    // capture in the in-game menu, for Test the saved frame. "PNL_QUAD_ALL=0" in the game's extra environment turns the first off
+    if (!aw && g.tid == "01004A4010FEA000") { env.push_back("PNL_QUAD_ALL=1"); env.push_back("PNL_EDGE_FIX=1"); env.push_back("PNL_SHOT_LOG=1"); env.push_back("PNL_CAPTURE_MENU=1"); }
     // Every game: buffer and image accesses past their end as on the Switch (a read gives 0, a write is dropped: scripts/patch_upstream.py, vka_dev.c). Without them
     // Turnip reads whatever follows (FINAL FANTASY RESONANCE: text and models thrown across the screen), and an access far past the end can stop the GPU: the driver
     // loses the device and the game closes (Yoshi's Crafted World after 4 minutes, "GPU hang ... the device is lost"). "PNL_ROBUST_BUF=0" / "PNL_ROBUST_IMG=0" in
