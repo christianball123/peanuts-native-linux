@@ -1686,6 +1686,13 @@ def no_twice(root):
 # peanuts-run without a game (runtime/src/pnl_run.c, ci/build.sh): the takeover list as a game's start reads it, which ends the program when a name is there twice
 EDITS += [('dm/host/loader.c', 'static void *force_lookup(const char *name) {\n', '#ifdef PEANUTS_LINUX\nunsigned pnl_tables_check(void) { force_init(); return g_nforce; }\n#endif\nstatic void *force_lookup(const char *name) {\n')]
 
+LAST_DIFFS = [   # made against the tree with every change above in it
+    # 3decker-NX 2.1.2 (377525b2, GPL-3): on Turnip command memory is given back during long sessions, image memory blocks emptied, a driver call out of memory tried again, a movie's
+    # last pictures, saves committed together, more shader readers, more of the controller calls (Super Mario Party), any number of font engines; behind settings: loading screens
+    # without the frame limit (DM_FAST_LOADS), finer textures (DM_VK_ANISO, DM_VK_LOD_BIAS), picture touch-ups (DM_VK_FINISH). Banana Native 97682971: pages marked written before
+    # they can be written (1e53971), swaps with player 1 in handheld mode (0ab02a1), Age of Calamity 1.4.1's loading (6907ba0ec, after nxnative, MIT)
+    ('upstream_1231.diff', 'dm/gfx/vk_android/vka_exec.c', 'vka_cbr_turn'),
+]
 def apply_diffs(root, diffs):
     import subprocess
     pd = Path(__file__).resolve().parent.parent / 'patches'
@@ -2360,6 +2367,7 @@ def main():
     lz5_worker(root)
     apply_diffs(root, DIFFS)
     edits(root, LATE_EDITS)
+    apply_diffs(root, LAST_DIFFS)
     no_twice(root)
 
 if __name__ == '__main__':

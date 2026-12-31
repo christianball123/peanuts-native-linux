@@ -1724,6 +1724,15 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
       env.push_back(std::string("DM_VK_PRESENT_NEAREST=") + (nd == 3 ? "1" : "0")); env.push_back(std::string("DM_VK_PRESENT_SGSR=") + (nd == 4 ? "1" : "0")); }
     // Resolution scale: the engine makes the game's own render targets larger or smaller (vka_resscale.inc); from the next start
     if (!aw) if (std::string rs = res_scale_of(g.tid); rs != "1") env.push_back("DM_RES_SCALE=" + rs);
+    // from 3decker-NX, off unless picked: loading screens without the frame limit, finer textures (vka_sampboost.h), the finished picture's touch-ups (vka_finish.h: sharpening, vibrance,
+    // gamma, colour blindness, smooth colour bands, smooth edges)
+    if (!aw) {
+        if (C.game(g.tid, "fast_loads", "0") == "1") env.push_back("DM_FAST_LOADS=1");
+        std::string td = C.game(g.tid, "tex_detail", ""), fin = picture_touch_of(g.tid);
+        if (td == "fine") env.push_back("DM_VK_ANISO=8");
+        else if (td == "finest") { env.push_back("DM_VK_ANISO=16"); env.push_back("DM_VK_LOD_BIAS=-0.5"); }
+        if (!fin.empty()) env.push_back("DM_VK_FINISH=" + fin);
+    }
     // Smooth motion: ZeroFG makes frames between the game's own (off, 2, 3 or 4 times as many; also live in the in-game menu)
     if (!aw) { std::string sm = C.game(g.tid, "smooth", "off"); bool on = sm == "2" || sm == "3" || sm == "4"; env.push_back("DM_FG_BACKEND=zerofg"); env.push_back(std::string("DM_LSFG=") + (on ? "1" : "0")); env.push_back("DM_LSFG_MULT=" + (on ? sm : std::string("2"))); }
     // the player's Miis (Settings › Miis): the games list them as the console's own
@@ -1991,6 +2000,14 @@ static std::string companion_port(const Game &g) {
     }
     fprintf(stderr, "[launcher] %s: the companion's helper: %s: %s\n", g.tid.c_str(), state.c_str(), why.c_str());
     return state + ": " + why;
+}
+std::string picture_touch_of(const std::string &tid) {   // DM_VK_FINISH's six numbers, "" = off
+    std::string v = C.game(tid, "touch_up", ""), c = C.game(tid, "color_help", "");
+    int sharp = 0, vib = 0, band = 0, edge = 0;
+    if (v == "sharp") sharp = 40; else if (v == "vivid") { sharp = 20; vib = 30; } else if (v == "smooth") band = edge = 1; else if (v == "all") { sharp = 30; vib = 25; band = edge = 1; }
+    int cvd = c == "1" || c == "2" || c == "3" ? c[0] - '0' : 0;
+    if (!sharp && !vib && !band && !edge && !cvd) return "";
+    return std::to_string(sharp) + "," + std::to_string(vib) + ",100," + std::to_string(cvd) + "," + std::to_string(band) + "," + std::to_string(edge);
 }
 std::string res_scale_of(const std::string &tid) {   // the game's own, else Settings' (the engine's DM_RES_SCALE takes these only)
     std::string v = C.game(tid, "res_scale", "1");

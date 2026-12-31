@@ -406,6 +406,7 @@ void play_favorite(const std::string &tid, bool on);
 std::string play_time_text(long long seconds);   // "3 h 20 min"
 std::string play_last_text(long long when);      // "yesterday"
 void library_order(std::vector<Game> &v, const std::string &how);   // name, recent, played or ready; favorites first
+std::string picture_touch_of(const std::string &tid);   // Picture touch-ups and Color blindness help as the engine takes them, "" = off
 std::string res_scale_of(const std::string &tid); // Resolution scale: "0.5" to "2", the factor of its own size a game is drawn at ("1": as it asks)
 std::string power_of(const std::string &tid);    // full, balanced or saver
 void power_set(const std::string &prefix, const std::string &v);   // prefix: "<title ID>." or "" for every game
