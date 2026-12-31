@@ -1700,6 +1700,8 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
       env.push_back("DM_VK_NDSR=" + std::to_string(nd)); env.push_back("DM_VK_NDSR_SHARP=" + sh);
       env.push_back(std::string("DM_VK_FSR=") + (nd == 2 ? "1" : "0")); env.push_back("DM_VK_FSR_SHARP=" + sh);
       env.push_back(std::string("DM_VK_PRESENT_NEAREST=") + (nd == 3 ? "1" : "0")); env.push_back(std::string("DM_VK_PRESENT_SGSR=") + (nd == 4 ? "1" : "0")); }
+    // Resolution scale: the engine makes the game's own render targets larger or smaller (vka_resscale.inc); from the next start
+    if (!aw) if (std::string rs = res_scale_of(g.tid); rs != "1") env.push_back("DM_RES_SCALE=" + rs);
     // Smooth motion: ZeroFG makes frames between the game's own (off, 2, 3 or 4 times as many; also live in the in-game menu)
     if (!aw) { std::string sm = C.game(g.tid, "smooth", "off"); bool on = sm == "2" || sm == "3" || sm == "4"; env.push_back("DM_FG_BACKEND=zerofg"); env.push_back(std::string("DM_LSFG=") + (on ? "1" : "0")); env.push_back("DM_LSFG_MULT=" + (on ? sm : std::string("2"))); }
     // the player's Miis (Settings › Miis): the games list them as the console's own
@@ -1935,6 +1937,11 @@ static std::string companion_port(const Game &g) {
     }
     fprintf(stderr, "[launcher] %s: the companion's helper: %s: %s\n", g.tid.c_str(), state.c_str(), why.c_str());
     return state + ": " + why;
+}
+std::string res_scale_of(const std::string &tid) {   // the game's own, else Settings' (the engine's DM_RES_SCALE takes these only)
+    std::string v = C.game(tid, "res_scale", "1");
+    for (const char *k : {"0.5", "0.75", "1.25", "1.5", "2"}) if (v == k) return v;
+    return "1";
 }
 // ---------- saves ----------
 std::vector<EmuSave> saves_from_emus(const std::string &tid) {

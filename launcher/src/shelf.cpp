@@ -244,7 +244,7 @@ std::string log_newest(const std::string &tid) {   // a game's newest log (tid "
 }
 std::string report_settings(const std::string &tid) {   // (on the UI thread: it reads the settings) what is set, without anything private
     std::string s;
-    for (const char *k : {"layout", "max_clocks", "power_saver", "gpu_driver", "gpu_keep", "pso_async", "mem_rescue", "crt", "crt_bottom", "bottom_stats", "bottom_video", "display", "windowed", "theme", "nsp_direct", "game_updates"})
+    for (const char *k : {"layout", "max_clocks", "power_saver", "gpu_driver", "gpu_keep", "pso_async", "mem_rescue", "res_scale", "crt", "crt_bottom", "bottom_stats", "bottom_video", "display", "windowed", "theme", "nsp_direct", "game_updates"})
         if (C.kv.count(k)) s += std::string("  ") + k + "=" + C.get(k) + "\n";
     for (auto &[k, v] : C.kv) if (!tid.empty() && k.rfind(tid + ".", 0) == 0 && k.find("join") == std::string::npos) { std::string t = v; std::replace(t.begin(), t.end(), '\n', ' '); s += "  " + k.substr(17) + "=" + t + "\n"; }
     return s;

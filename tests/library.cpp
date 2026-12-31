@@ -357,6 +357,8 @@ static void test_aw(const std::string &base) {
     auto &sw = aw_switches(); check(sw.size() == 2 && sw[0].choices[1].first == "shader,texture" && sw[1].choices[1] == std::make_pair(std::string("30"), std::string("30 fps")), "switches");
     Game g; g.tid = tid; g.pack_dir = pack; write_file(pack + "/game.tsv", "title_id\t" + tid + "\nprovisional\t1\n"); write_file(pack + "/pack.tsv", "version\t0\nbuild\tmain=" + id + "\n");
     auto lines = [&] { std::vector<std::string> e; aw_settings_env(g, base + "/t", e); return e; };
+    check(res_scale_of(tid) == "1", "drawn at its own size"); C.set("res_scale", "1.5"); check(res_scale_of(tid) == "1.5" && res_scale_of("") == "1.5", "the default for every game");
+    C.set(tid + ".res_scale", "1"); check(res_scale_of(tid) == "1", "the game's own scale wins"); C.set(tid + ".res_scale", "3"); check(res_scale_of(tid) == "1", "no other scale"); C.kv.erase(tid + ".res_scale"); C.kv.erase("res_scale");
     auto in = [](const std::vector<std::string> &e, const std::string &l) { return std::count(e.begin(), e.end(), l); };
     auto other = [&](const std::string &d) { Game x = g; x.pack_dir = d; aw_facts(x); };   // (kept until the build changes)
     auto e = lines(); check(!in(e, "DM_PATCH_VARIANT=fps60") && in(e, "DM_OPMODE=0") && !in(e, "DM_AUTO_MODE=1") && aw_facts(g).wants_build, "60 fps needs its second main");

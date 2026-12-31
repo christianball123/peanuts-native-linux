@@ -1424,6 +1424,8 @@ static void screen_settings() {
     { std::string v = C.get("display", "0");
       if (choice_row("Screen", "Which display games open on (the Thor's top screen is the first)", {{"0", "First"}, {"1", "Second"}}, v, w)) C.set("display", v); }
     if (toggle_row("Play in a window", "For Desktop Mode; F11 switches while playing", C.on("windowed", false), w)) C.set("windowed", C.on("windowed", false) ? "0" : "1");
+    { std::string v = res_scale_of("");
+      if (choice_row("Resolution scale", "The size every game is drawn at (each game can pick its own). Above 1x is sharper and heavier, below 1x is softer and faster. Not for games played with Asterwake", {{"0.5", "0.5x"}, {"0.75", "0.75x"}, {"1", "1x"}, {"1.25", "1.25x"}, {"1.5", "1.5x"}, {"2", "2x"}}, v, w)) C.set("res_scale", v); }
     { std::string v = C.get("crt", "0");
       if (choice_row("CRT filter", "How every game's picture is drawn: as an old TV, a handheld's dots or an LCD's stripes (each game can pick its own)", {{"0", "Off"}, {"1", "Scanlines"}, {"2", "CRT"}, {"3", "Curved CRT"}, {"4", "Dot matrix"}, {"5", "LCD3x"}}, v, w)) C.set("crt", v); }
     if (toggle_row("Bottom screen stats", "Games without a companion show frame rate, GPU, CPU, temperature, power and RAM on the bottom screen", C.on("bottom_stats", true), w)) C.set("bottom_stats", C.on("bottom_stats", true) ? "0" : "1");
@@ -2031,6 +2033,8 @@ static void screen_game_settings() {
       for (auto &l : GAME_LANGUAGES) opts.push_back(l);
       std::string v = gv("language", "");
       if (choice_row("Game language", "The language the game is told the console uses. A game without it picks one of its own", opts, v, w)) C.set(key("language"), v); }
+    if (!aw_mode(g)) { std::string v = res_scale_of(g.tid);
+      if (choice_row("Resolution scale", "Draws the game itself larger, so the picture is truly sharper. Higher needs more of the GPU: go down a step if it slows. Below 1x is softer and faster. From the next start", {{"0.5", "0.5x"}, {"0.75", "0.75x"}, {"1", "1x"}, {"1.25", "1.25x"}, {"1.5", "1.5x"}, {"2", "2x"}}, v, w)) C.set(key("res_scale"), v); }
     { std::string v = gv("upscaler", "sgsr");
       if (choice_row("Upscaler", "How the picture is scaled up to the screen (and what replaces a game's own upscaler)", {{"sgsr", "SGSR 1"}, {"fsr", "FSR 1"}, {"bilinear", "Bilinear"}, {"nearest", "Nearest"}, {"native", "Game's own"}}, v, w)) C.set(key("upscaler"), v); }
     if (gv("upscaler", "sgsr") == "fsr") { std::string v = gv("upscaler_sharp", "0.25");
