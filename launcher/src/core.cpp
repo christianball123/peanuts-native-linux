@@ -1466,6 +1466,8 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     if (write(fd, head.data(), head.size()) < 0) {}
     gpu_memory_hold(); if (power_of(g.tid) == "full") clocks(true);
     std::vector<std::string> e2 = env; e2.push_back("LD_LIBRARY_PATH=" + dirname_of(P.bin) + "/lib" + (getenv("LD_LIBRARY_PATH") ? std::string(":") + getenv("LD_LIBRARY_PATH") : ""));
+    // while the GPU's memory stays in RAM, each of its buffers is named to the kernel once and not with every submission, as on Android (ci/aw/pnl_gpureset.c); the player's own line wins
+    if (g.tid == "0400380020056000" && gpu_memory_status() == "N") e2.insert(e2.begin(), "PNL_GPU_LIST=1");
     { std::string m = mem_start() + "\n"; if (write(fd, m.data(), m.size()) < 0) {} }
     pid_t pid = spawn({"sh", "-c", "cd \"$1\" && exec \"$2\" \"$1\"", "sh", g.pack_dir, host}, e2, fd, true);
     close(fd);
