@@ -13,7 +13,8 @@
 // PNL_GPU_LIST=1 (the launcher sets it while the system may not move the GPU's memory to swap, enable_eviction N): a buffer is named once, not with every submission, as on Android, whose
 // kernel keeps what is mapped until it is closed. So does this one without eviction: a submission maps what it names (msm_gem_submit.c submit_pin_objects), and only the shrinker, a close or a
 // new address takes it away (msm_gem.c put_iova_spaces); the driver frees a buffer by its queue's fences, not the buffer's. Naming 4,100 buffers up to four times a frame, twice over in parts,
-// held Splatoon Raiders' recording for 30 to 60 ms a frame (1.3.350). Buffers shared with other programs are still named every time: the compositor may look at their fences
+// held Splatoon Raiders' recording for 30 to 60 ms a frame (1.3.350). Buffers shared with other programs are still named every time: the compositor may look at their fences. The
+// game's own memory, which the engine exports only to map it a second time itself (vka_fd_alias.h, pnl_fd_own), is not: it was 3,170 of the 4,300 (1.3.352)
 // Alpine does the same with a reset on Android (vka_dev.c kg_reset_stat, DM_VK_RESET_GO_ON). libdrm's ioctl calls come here because the program exports the name; all others go through as they are.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef _GNU_SOURCE
@@ -151,6 +152,8 @@ static uint8_t g_h[HANDLES]; static pthread_mutex_t g_hm = PTHREAD_MUTEX_INITIAL
 static uint64_t now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000; }
 static _Atomic int g_short = -1;
 static int short_on(void) { if (g_short < 0) { const char *e = getenv("PNL_GPU_LIST"); g_short = e && *e == '1' && limit() > 0; if (g_short) fprintf(stderr, "[dm] GPU submissions: each buffer is named once (PNL_GPU_LIST)\n"); } return g_short; }
+static _Thread_local int g_own;   // this thread exports the game's memory for the engine itself
+void pnl_fd_own(int on) { g_own = on; }
 static void handle_gone(uint32_t h) { if (h < HANDLES) g_h[h] = 0; }   // (g_hm held)
 static int short_list(int fd, unsigned long req, struct msm_submit *a, uint32_t *named_n) {   // 0: sent; -1: not done, nothing of the commands is with the kernel (g_hm held)
     static struct msm_bo *l; static uint32_t cap; struct msm_cmd c[CMDS]; uint32_t n = 0, own; int e = 0;
@@ -216,7 +219,7 @@ __attribute__((visibility("default"))) int ioctl(int fd, unsigned long req, ...)
         errno = e; return q;
     }
     int r = (int)syscall(SYS_ioctl, fd, req, arg);
-    if (!r && type == 'd' && arg && size == 12 && (nr == 0x2d || nr == 0x2e) && *(uint32_t *)arg < HANDLES) {   // DRM_PRIME_HANDLE_TO_FD, _FD_TO_HANDLE: shared with another program
+    if (!r && type == 'd' && arg && size == 12 && (nr == 0x2e || (nr == 0x2d && !g_own)) && *(uint32_t *)arg < HANDLES) {   // DRM_PRIME_HANDLE_TO_FD, _FD_TO_HANDLE: shared with another program
         pthread_mutex_lock(&g_hm); g_h[*(uint32_t *)arg] |= H_SHARED; pthread_mutex_unlock(&g_hm);
     }
     if (r < 0 && type == 'd') { int e = errno; refused(nr, e); errno = e; }
@@ -227,7 +230,7 @@ __attribute__((visibility("default"))) int ioctl(int fd, unsigned long req, ...)
 // What the game waits for, into the log when the player opens the in-game menu (PNL_WAIT_NOTE=1; at most 8 times a run): players do that when a scene stands still while its frames go on.
 // The files it opened last, its threads and the sound. Called from ci/aw/pnl_aw_menu.c and, for each file, from hle_fs.c (ci/aw/patch_raiders.py)
 #ifndef PNL_RESET_TEST
-int svc_thread_stall_dump(void); void dm_audren_dump(void); __attribute__((weak)) void dm_audren_dump(void);
+int svc_thread_stall_dump(void); __attribute__((weak)) void pnl_hle_note(void); void dm_audren_dump(void); __attribute__((weak)) void dm_audren_dump(void);
 enum { FN = 48 };
 static struct { uint64_t ms; int found; char p[120]; } g_fn[FN]; static unsigned g_fi; static pthread_mutex_t g_fm = PTHREAD_MUTEX_INITIALIZER;
 void pnl_fs_opened(const char *path, int found) {
@@ -241,5 +244,6 @@ void pnl_wait_note(void) {
     pthread_mutex_unlock(&g_fm);
     if (dm_audren_dump) dm_audren_dump();
     svc_thread_stall_dump();
+    if (pnl_hle_note) pnl_hle_note();
 }
 #endif

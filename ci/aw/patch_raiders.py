@@ -215,6 +215,20 @@ GROUPS = [
   ('dm/host/hle_fs.c', '    if (img_path(path, &mi, &k)) {\n        if (k < 0) return err_res("open", path);\n', '    if (img_path(path, &mi, &k)) {\n        if (pnl_fs_opened) pnl_fs_opened(path, k >= 0);   // PNL\n        if (k < 0) return err_res("open", path);\n'),
   ('dm/host/hle_fs.c', '    int fd = open(hp, writes ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);\n    if (fd < 0) return writes ? change_err(', '    int fd = open(hp, writes ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);\n    { int e = errno; if (pnl_fs_opened) pnl_fs_opened(path, fd >= 0); errno = e; }   // PNL\n    if (fd < 0) return writes ? change_err('),
  ]),
+ # The game's own memory is exported only to be mapped a second time here: not shared with another program, so the kernel need not hear of it with every submission (ci/aw/pnl_gpureset.c)
+ ('the game\'s own memory is not taken for shared (pnl_fd_own)', [
+  (G + 'vka_fd_alias.h', 'static VkResult vka_fd_create(', '__attribute__((weak)) void pnl_fd_own(int on);   // PNL (ci/aw/pnl_gpureset.c)\nstatic VkResult vka_fd_create('),
+  (G + 'vka_fd_alias.h', '    if ((r = f->vkGetMemoryFdKHR(dev, &gi, &out->fd))) goto fail;\n',
+   '    if (pnl_fd_own) pnl_fd_own(1);\n    r = f->vkGetMemoryFdKHR(dev, &gi, &out->fd);\n    if (pnl_fd_own) pnl_fd_own(0);\n    if (r) goto fail;\n'),
+ ]),
+ # What the game keeps asking the system for while a scene stands still: at each treasure the picture stays, every thread waits as in play and no file is opened any more
+ ('the system calls of a scene that stands still, for the log (PNL_WAIT_NOTE)', [
+  ('dm/host/hle_count.c', 'void *hlecount_wrap(const char *kind, const char *name, void *fn) {\n    if (!hc_on() || !fn) return fn;\n',
+   '#include "pnl_hlewatch.h"   // PNL\nvoid *hlecount_wrap(const char *kind, const char *name, void *fn) {\n    if (!fn || (!hc_on() && (!hw_on() || !hw_wanted(kind, name) || g_hsealed || g_nhc >= HW_MAX))) return fn;   // PNL\n'),
+  ('dm/host/hle_count.c', 'die("DM_HLECOUNT mmap"); atexit(hc_write); }', 'die("DM_HLECOUNT mmap"); if (hc_on()) atexit(hc_write); }'),
+  ('dm/host/hle_count.c', '    if (!hc_on() || !g_hcode) return;\n', '    if ((!hc_on() && !hw_on()) || !g_hcode) return;\n'),
+  ('dm/host/hle_count.c', '    LOG("DM_HLECOUNT: %u counting stubs sealed", g_nhc);\n', '    hw_start(); if (!hc_on()) return;   // PNL\n    LOG("DM_HLECOUNT: %u counting stubs sealed", g_nhc);\n'),
+ ]),
  # The companion, for this game's program alone
  ('the companion on the bottom screen', [
   (CM, 'target_link_libraries(nxhost PRIVATE aw_companion ',
@@ -244,6 +258,7 @@ for f, s in src.items(): open(f'{C}/{f}', 'w', encoding='utf-8').write(s)
 here = f'{H}/ci/aw/'
 shutil.copy(here + 'pnl_dsplanes.h', f'{C}/{G}pnl_dsplanes.h')
 shutil.copy(here + 'pnl_sead.h', f'{C}/dm/host/pnl_sead.h')
+shutil.copy(here + 'pnl_hlewatch.h', f'{C}/dm/host/pnl_hlewatch.h')
 shutil.copy(here + 'pnl_vrs.h', f'{C}/{G}pnl_vrs.h')
 os.makedirs(f'{C}/linux/raiders', exist_ok=True)
 for f in ('pnl_raiders.cpp', 'pnl_raiders_data.hpp', 'pnl_raiders_draw.hpp', 'pnl_raiders_rom.c', 'spl_companion.c', 'pnl_gpureset.c'): shutil.copy(here + f, f'{C}/linux/raiders/{f}')

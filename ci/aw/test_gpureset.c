@@ -53,7 +53,8 @@ int main(void) {
     while ((r = ioctl(7, _IOC(1u, 'd', 0x09, 8), &cl)) && errno == EINTR) {} assert(!r && !mapped[77]);
     while ((r = ioctl(7, _IOC(3u, 'd', 0x43, 24), info)) && errno == EINTR) {} assert(!r && !mapped[78]);
     while ((r = ioctl(7, _IOC(3u, 'd', 0x2d, 12), prime)) && errno == EINTR) {} assert(!r);
-    assert(!go(0, &a) && sum_named() == 5 && mapped[77] && mapped[78] && before[79]);
+    prime[0] = 80; pnl_fd_own(1); while ((r = ioctl(7, _IOC(3u, 'd', 0x2d, 12), prime)) && errno == EINTR) {} pnl_fd_own(0); assert(!r);   // the game's own memory, mapped twice: not shared
+    assert(!go(0, &a) && sum_named() == 5 && !before[80] && mapped[77] && mapped[78] && before[79]);
     assert(!go(0, &a) && sum_named() == 3 && before[79]);
     bos[500].flags &= ~8u; { struct msm_submit b; fl = 0x00000003u | 0x0c000000u; assert(!go(0, &b) && before[500] && ran == 3); fl = 0x80000003u | 0x0c000000u; }
     memset(g_h, 0, sizeof g_h); assert(!go(1, &a) && ran == 0 && waits == 1 && signals == 1);   // the kernel has no memory at all: as without it, nothing counts as mapped
