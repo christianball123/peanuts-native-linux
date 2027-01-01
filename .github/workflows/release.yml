@@ -28,7 +28,7 @@ jobs:
       upstream: ${{ steps.c.outputs.upstream }}
       companions: ${{ steps.c.outputs.companions }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,12 +50,12 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: work/dl
           key: downloads-v1
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             work/s2cache
