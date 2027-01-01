@@ -60,7 +60,7 @@ jobs:
           path: |
             work/s2cache
             work/ccache
-          key: s2-${{ hashFiles('ci/cherry.txt', 'ci/s2_games.txt', 'ci/build_s2.sh') }}
+          key: s2-${{ hashFiles('ci/cherry.txt', 'ci/s2_*.txt', 'ci/build_s2.sh', 'ci/aw/**') }}
           restore-keys: s2-
       - name: build
         run: |

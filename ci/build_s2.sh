@@ -179,7 +179,8 @@ git -C "$C" apply -p1 "$HERE/ci/aw/banana_1231.diff"
 # Cherry Native 1.2.1-354: the DLC list, a movie's end, pictures drawn once, The Witcher 3 after docking, depth tests of the RE Engine (ci/aw/patch_cherry354.py)
 python3 "$HERE/ci/aw/patch_cherry354.py" "$C"
 echo "Switch 2 engine: $URL $SHA"
-CACHE=$W/s2cache/$SHA-$(cat "$0" "$HERE/scripts/patch_upstream.py" "$HERE"/ci/aw/* "$HERE/ci/s2_cherry.txt" "$HERE/ci/s2_banana.txt" "$HERE/runtime/src/pnl_aaudio.c" "$HERE"/runtime/src/pnl_menu.[ch] "$HERE/runtime/src/pnl_amiibo.h" "$HERE/runtime/src/pnl_stats.c" "$HERE/runtime/src/pnl_mediacodec.c" | sha1sum | cut -c1-8); mkdir -p "$CACHE"   # (a change of this script's patches builds again)
+CACHE=$W/s2cache/$SHA-$(cat "$0" "$HERE/scripts/patch_upstream.py" "$HERE"/ci/aw/* "$HERE/ci/s2_cherry.txt" "$HERE/ci/s2_banana.txt" "$HERE/runtime/src/pnl_aaudio.c" "$HERE"/runtime/src/pnl_menu.[ch] "$HERE/runtime/src/pnl_amiibo.h" "$HERE/runtime/src/pnl_stats.c" "$HERE/runtime/src/pnl_mediacodec.c" | sha1sum | cut -c1-8); mkdir -p "$CACHE"; find "$W/s2cache" -mindepth 1 -maxdepth 1 ! -path "$CACHE" -exec rm -rf {} +   # older sets of programs: 4 GB of them went along with each build
+# (a change of this script's patches builds again)
 rm -rf "$OUT"; mkdir -p "$OUT/bin" "$W/s2b"
 # The translator again from that source, as ci/build.sh does for Peanuts': its dlls, their fingerprints in dmsh_chain.lock and the chain headers the programs are built with.
 # Kept with the programs: a cached program and the packer's translator must name the same chain (a library of an older one plays meanwhile: same ABI)
@@ -206,25 +207,32 @@ PY
 ( cd "$T" && python3 dmsh_chain.py --header && python3 vk_android_build.py --header )
 sha=$("$DN" "$T/dmsh_xlate_bin/dmsh_xlate.dll" --source-sha)
 grep -q "^xlate_source	$sha$" "$T/dmsh_chain.lock" || { echo "the Switch 2 translator does not match its lock ($sha)"; exit 1; }
-export CCACHE_DIR=$W/ccache CCACHE_MAXSIZE=3G
+# Without debug information (the programs are stripped anyway): what ccache keeps of 85 programs fits in it. With it 3 GB were too few, and a build that walks through more than fits
+# finds nothing of the last one: every game was compiled in full, over two hours on a slow runner
+[ -d "$W/ccache/nodebug" ] || rm -rf "$W/ccache"
+export CCACHE_DIR=$W/ccache/nodebug CCACHE_MAXSIZE=3G
+sed -i 's/target_compile_options(nxhost PRIVATE -O1 -g -Wall/target_compile_options(nxhost PRIVATE -O1 -Wall/' "$C/linux/host/CMakeLists.txt"
+NODEBUG='-O2 -DNDEBUG'
+# One build folder for all games: ninja keeps what does not depend on the game (the movie, sound and companion libraries, three quarters of the work). Each file of the program itself is
+# compiled again: its command names the game's own header folder
+B=$W/s2b/all; LOG=$W/s2b/log
 L=; command -v ccache >/dev/null && L="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
 ok=0; bad=
 for id in $(grep -o '^0[14][0-9A-Fa-f]\{14\}' "$HERE/ci/s2_games.txt") generic $(grep -o '^04[0-9A-Fa-f]\{14\}' "$HERE/ci/s2_cherry.txt"); do
   if [ ! -x "$CACHE/nxhost_$id" ]; then
     [ "$id" = generic ] || [ -f "$C/dm/games/$id/game.tsv" ] || { echo "$id: no profile in this engine commit"; bad="$bad $id"; continue; }
-    B=$W/s2b/$id
-    if CC=clang CXX=clang++ ASM=clang cmake -S "$C/linux/host" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGAME="$id" -DNX_SYSROOT="$PFX" $L >"$B.log" 2>&1 &&
-       ninja -C "$B" -j"$J" >>"$B.log" 2>&1; then
+    if CC=clang CXX=clang++ ASM=clang cmake -S "$C/linux/host" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_FLAGS_RELWITHDEBINFO="$NODEBUG" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="$NODEBUG" -DGAME="$id" -DNX_SYSROOT="$PFX" $L >"$LOG" 2>&1 &&
+       ninja -C "$B" -j"$J" >>"$LOG" 2>&1; then
       cp "$B/nxhost_$id" "$CACHE/nxhost_$id"; strip "$CACHE/nxhost_$id" || true
-      rm -rf "$B"
+      rm -f "$B/nxhost_$id"
     elif [ -f "$C/dm/games/$id/.pnl-banana" ] && [ -f "$CN/dm/games/$id/game.tsv" ] && rm -rf "$B" "$C/dm/games/$id" && cp -a "$CN/dm/games/$id" "$C/dm/games/" &&
-         echo "$id: did not build with Banana Native's profile: Cherry Native's instead" && tail -15 "$B.log" &&
-         CC=clang CXX=clang++ ASM=clang cmake -S "$C/linux/host" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGAME="$id" -DNX_SYSROOT="$PFX" $L >"$B.log" 2>&1 &&
-         ninja -C "$B" -j"$J" >>"$B.log" 2>&1; then
+         echo "$id: did not build with Banana Native's profile: Cherry Native's instead" && tail -15 "$LOG" &&
+         CC=clang CXX=clang++ ASM=clang cmake -S "$C/linux/host" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_FLAGS_RELWITHDEBINFO="$NODEBUG" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="$NODEBUG" -DGAME="$id" -DNX_SYSROOT="$PFX" $L >"$LOG" 2>&1 &&
+         ninja -C "$B" -j"$J" >>"$LOG" 2>&1; then
       cp "$B/nxhost_$id" "$CACHE/nxhost_$id"; strip "$CACHE/nxhost_$id" || true; touch "$CACHE/cherry_$id"   # (a cached program keeps the profile it was built with)
-      rm -rf "$B"
+      rm -f "$B/nxhost_$id"
     else
-      echo "$id: did not build:"; tail -40 "$B.log" || true; bad="$bad $id"; rm -rf "$B"
+      echo "$id: did not build:"; tail -40 "$LOG" || true; bad="$bad $id"; rm -rf "$B"
       [ "$ok" = 0 ] && { echo "first Switch 2 build failed: skipping the rest"; break; }
       continue
     fi
@@ -233,6 +241,8 @@ for id in $(grep -o '^0[14][0-9A-Fa-f]\{14\}' "$HERE/ci/s2_games.txt") generic $
   cp "$CACHE/nxhost_$id" "$OUT/bin/"; ok=$((ok + 1))
 done
 echo "Switch 2 programs: $ok built${bad:+, not built:$bad}"
+[ -z "$L" ] || ccache -s | grep -iE "hits|misses|size" || true
+rm -rf "$B"
 [ "$ok" -gt 0 ] || exit 1
 # the packer's tree: what scripts/pack_android.py and the tools it runs read (dm/games for the Switch 2 profiles, dm/tools, dm/gfx/tools, scripts)
 E=$OUT/engine; mkdir -p "$E/dm/gfx" "$E/dm/games"
