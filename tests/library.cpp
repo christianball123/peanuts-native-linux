@@ -351,6 +351,13 @@ static void test_files(const std::string &base) {   // gamefiles.cpp: DLC of a b
 // Asterwake's settings (aw.cpp): what a pack and its version have, and the lines a start gets
 static void test_aw(const std::string &base) {
     const std::string src = P.cherry_src = base + "/aw", tid = "0100000000000A00", pack = base + "/awpack"; P.cherry_bin = base + "/awbin"; mkdirs(src); mkdirs(pack + "/fps60"); mkdirs(P.cherry_bin); write_file(P.cherry_bin + "/nxhost_generic", "x");
+    {   // a Switch 2 game of a Cherry Native profile whose version the profile does not know: the shared host, and back once the version is one it knows
+        const std::string t2 = "0400000000000B00"; P.data = base + "/awdata"; write_file(P.cherry_bin + "/nxhost_" + t2, "x"); mkdirs(src + "/dm/games/" + t2);
+        CatalogEntry ce; ce.tid = t2; ce.s2 = true; ce.builds.push_back({"1.0", 0}); Game s; s.tid = t2; s.version = 65536;
+        s.cat = &ce; s.version_supported = false; aw_shared(s); check(!s.cat && aw_host(t2) == P.cherry_bin + "/nxhost_generic" && !game_cat(t2), "an unknown version: the shared host");
+        s.cat = &ce; s.version_supported = true; aw_shared(s); check(s.cat == &ce && aw_host(t2) == P.cherry_bin + "/nxhost_" + t2, "a known version: its own program");
+        write_file(src + "/dm/games/" + t2 + "/shader_map.tsv", "x"); s.version_supported = false; aw_shared(s); check(s.cat == &ce && aw_host(t2) == P.cherry_bin + "/nxhost_" + t2, "Asterwake's own profile stays");   // Asterwake's own profile
+    }
     const std::string id = "00112233445566778899aabbccddeeff", id2 = "0123456789abcdef0123456789abcdef";
     write_file(src + "/aw_switches.tsv", "DM_ONE\tadvanced\tMemory\tOne\tit is slow\tchoice\tOff=0;On=shader,texture\tOn\t\t\nDM_TWO\tadvanced\tMemory\tTwo\t\tnumber\t0..120 fps|0,30\t30\t\t\nLD_PRELOAD\tadvanced\tx\tx\t\ttext\t\t\t\t\n");
     write_file(src + "/aw_versions.tsv", id + "\t\t\t\t\thand\t\tmain fixed DM_FPS_TARGET=60 DM_FPS_HOLD=off\n" + id2 + "\tmain\t21:9,4:3\t\t1\t1920x1080\t\t\n");

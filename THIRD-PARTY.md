@@ -5,6 +5,7 @@ Peanuts Native for Linux is licensed **GPL-3.0-or-later** (LICENSE), as Peanuts 
 | Part | Where from | License |
 |---|---|---|
 | Peanuts Native (host, packer, game profiles, companion runtime) | github.com/igawa6/peanuts-native | GPL-3.0-or-later as a whole; parts MIT (nxnative by seedds, Banana Native by moceure) — see engine/LICENSE, engine/android/NOTICE.md, engine/dm/third_party/README.md |
+| Switch 2 profiles for games Asterwake has none of (ci/s2_cherry.txt) and five engine fixes (ci/aw/patch_cherry354.py), by Cherry Native, with parts of nxnative | github.com/skoghostz/cherry-native, github.com/seedds/nxnative | GPL-3.0 |
 | Switch 1 starting profiles for Try it anyway (engine/pnl-cherry-s1: ci/s1_cherry.txt), imported by Cherry Native from Banana Native | github.com/skoghostz/cherry-native | GPL-3.0 |
 | Switch 1 starting profiles for Try it anyway (engine/pnl-3decker-s1: ci/s1_3decker.txt), each by the author its README.md names; shader finders, code rewriter and 3D view-format changes (patches/3decker_*.diff; parts by seedds/nxnative (MIT), hidayat077/Polar (GPL-3.0) and Wick3dPhant0m/Asterwake) | github.com/3decker/3decker-NX | GPL-3.0 |
 | Long sessions, movies, shader readers and picture settings (patches/upstream_1231.diff): 3decker-NX, with Banana Native's page marking and nxnative's loading of Age of Calamity 1.4.1 | github.com/3decker/3decker-NX, git.eden-emu.dev/Wick3dPhant0m/BananaNative, github.com/seedds/nxnative | GPL-3.0; MIT |

@@ -3048,7 +3048,7 @@ static void direct_forward(int sig) { if (g_direct_pid > 0) kill(-g_direct_pid, 
 static int launch_direct(std::string tid) {
     for (auto &c : tid) c = (char)toupper((unsigned char)c);
     auto box = [](const std::string &title, const std::string &text) { fprintf(stderr, "%s: %s\n", title.c_str(), text.c_str()); SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr); };
-    Game g; g.tid = tid; g.cat = CAT.find(tid); g.name = g.cat ? g.cat->name : tid;
+    Game g; g.tid = tid; g.cat = game_cat(tid); g.name = g.cat ? g.cat->name : tid;
     refresh_build(g);
     if (!g.built_version.empty()) g.version = (uint32_t)strtoul(g.built_version.c_str(), nullptr, 10);
     // Playing an installed pack only needs read access to the bundled tools.
@@ -3097,7 +3097,7 @@ int main(int argc, char **argv) {
     }
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--add-to-steam")) {   // from a terminal: peanuts-native --add-to-steam <title id> (a running Steam adds it itself)
         std::string tid = argv[i + 1]; for (auto &c : tid) c = (char)toupper((unsigned char)c);
-        Game g; g.tid = tid; g.cat = CAT.find(tid); g.name = g.cat ? g.cat->name : tid; refresh_build(g);
+        Game g; g.tid = tid; g.cat = game_cat(tid); g.name = g.cat ? g.cat->name : tid; refresh_build(g);
         if (const char *n = getenv("PNL_STEAM_NAME")) g.name = n;
         std::string msg; std::atomic<bool> stop{false}; bool ok = steam_running() ? steam_add_live(g, msg, stop) == 0 : steam_add(g, msg); printf("%s\n", msg.c_str()); return ok ? 0 : 1;
     }

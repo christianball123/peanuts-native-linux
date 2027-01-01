@@ -1,7 +1,7 @@
 # Switch 2 profiles from Cherry Native (skoghostz/cherry-native: nxnative's newer profiles, "experimental, Mac-tested only" there) for games Asterwake has no profile of.
 # ci/build_s2.sh puts each into Asterwake's tree when Asterwake has none of its own and builds its program; one that does not build is left out. They carry no shader
 # tables: the packer takes the dump's (ci/aw/patch_adopt_tables.py). The first line not a comment: the repository and its commit
-https://github.com/skoghostz/cherry-native.git 877c5f1396bbc1672399722cd404645625e177e5
+https://github.com/skoghostz/cherry-native.git bf23d784e10aa47b1e2a8105d7f695dad1cc2c4d
 040000B0196AA000	Red Dead Redemption: Nintendo Switch 2 Edition
 04000470212CE000	Kunitsu-Gami: Path of the Goddess
 0400101024F7A000	Resident Evil 7 Biohazard Gold Edition
@@ -35,3 +35,36 @@ https://github.com/skoghostz/cherry-native.git 877c5f1396bbc1672399722cd40464562
 0400000000010000	Super Mario Odyssey – Nintendo Switch 2 Edition
 04006FD0080B2001	Overcooked! 2 – Nintendo Switch 2 Edition
 0400965017338001	Super Mario Party Jamboree – Nintendo Switch 2 Edition + Jamboree TV
+040019A01E2F2001	Metroid Prime 4: Beyond – Nintendo Switch 2 Edition
+040023502410A000	Cronos: The New Dawn
+04003FB022F4E000	RAIDOU Remastered: The Mystery of the Soulless Army
+0400410024C4E000	High On Life 2
+040055202608A000	Back to the Dawn
+04005550254B8000	FATAL FRAME II: Crimson Butterfly REMAKE
+0400617024E42000	DYNASTY WARRIORS: ORIGINS
+040062C02722A000	Super Meat Boy 3D
+04006CC0223D2000	HITMAN World of Assassination
+04006E001823C001	Sonic Racing: CrossWorlds Nintendo Switch 2 Edition
+040078001CCF6000	STREET FIGHTER 6
+04008150213A2000	Assassin's Creed Shadows
+0400839022642001	Harvest Moon: Echoes of Teradea – Nintendo Switch 2 Edition
+04008A90274EC000	Minecraft: Nintendo Switch 2 Edition
+04008BE0262BC000	FINAL FANTASY VII REBIRTH
+04009360204A8000	Wo Long Fallen Dynasty Complete Edition
+040093D0233B0000	FINAL FANTASY VII REMAKE INTERGRADE
+040094B02455C000	MOUSE: P.I. For Hire
+040097F018538001	DAVE THE DIVER – Nintendo Switch 2 Edition
+0400A00019DE0000	Hades II – Nintendo Switch 2 Edition
+0400B3E026C64000	SnowRunner
+0400B78024F7E000	Resident Evil Village Gold Edition
+0400B7A02454A000	Fallout 4 Anniversary Edition
+0400BBB020FF0000	Yakuza 0 Director's Cut
+0400C3F0272EE000	Starsand Island
+0400C460219B2000	EA SPORTS FC 26
+0400CE0025D42000	EA SPORTS FC 27
+0400D1E0237CC000	MONSTER HUNTER STORIES 3: TWISTED REFLECTION
+0400DCD01F306000	Mina the Hollower – Nintendo Switch 2 Edition
+0400F0E024D46000	Lies of P: Complete Edition
+0400F65024266000	Yakuza Kiwami
+0400FD8022DAA000	Super Mario Galaxy 2 – Nintendo Switch 2 Edition
+0400FED0215A4000	Star Wars Outlaws

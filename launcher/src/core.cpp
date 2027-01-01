@@ -515,9 +515,22 @@ int ui_accent() {
 std::string builds_root() { std::string b = C.get("builds_dir"); return b.empty() ? P.data + "/builds" : b; }
 // Asterwake's engine for a game: the program for it, its own (a Switch 2 game's, or a Switch 1 game whose profile it has: ci/s2_games.txt) else the shared host,
 // nxhost_generic, which runs the profile the packer generates from the game's own files (pack_android.py with DM_GAMES_DIR); "" when this release has neither
+// aw_shared's answer, kept as a file: a start from Steam or a frontend looks through no games folder
+static std::string aw_shared_mark(const std::string &tid) { return P.data + "/aw-shared/" + tid; }
+static bool aw_shared_on(const std::string &tid) { return is_file(aw_shared_mark(tid)); }
+const CatalogEntry *game_cat(const std::string &tid) { return aw_shared_on(tid) ? nullptr : CAT.find(tid); }
 std::string aw_host(const std::string &tid) {
     std::string own = P.cherry_bin + "/nxhost_" + tid, gen = P.cherry_bin + "/nxhost_generic";
-    return is_file(own) ? own : is_file(gen) ? gen : "";
+    return is_file(own) && !(aw_shared_on(tid) && is_file(gen)) ? own : is_file(gen) ? gen : "";
+}
+// A Switch 2 game whose profile is Cherry Native's (ci/s2_cherry.txt: it has no shader tables of its own) is played as a game without a profile, on the shared host, when none of
+// the versions in the games folder is one the profile knows: the packer would refuse the build, and the profile made from the game files takes any version
+void aw_shared(Game &g) {
+    bool on = g.cat && g.cat->s2 && !g.cat->builds.empty() && !g.version_supported && is_file(P.cherry_bin + "/nxhost_generic") &&
+              is_dir(P.cherry_src + "/dm/games/" + g.tid) && !is_file(P.cherry_src + "/dm/games/" + g.tid + "/shader_map.tsv");
+    if (on && !aw_shared_on(g.tid)) { mkdirs(P.data + "/aw-shared"); write_file(aw_shared_mark(g.tid), std::to_string(g.version) + "\n"); }
+    else if (!on && aw_shared_on(g.tid)) unlink(aw_shared_mark(g.tid).c_str());
+    if (on) g.cat = nullptr;
 }
 // The render sizes a game's Asterwake profile names (game.tsv graphics_scale rows: <size> <scale> <console|handheld>), as its Android launcher's Game resolution offers them.
 // One size for each scale and mode, the largest: a smaller one needs a size gate that only its Android host has
@@ -614,7 +627,7 @@ void refresh_build(Game &g) {
             } else if (k != std::string::npos && romfs.substr(0, k).find('/') == std::string::npos && is_file(nup)) { g.pack_dir = pack; g.nup = nup; }
         }
     }
-    if (!g.cat && (g.cat = CAT.find(g.tid))) {   // an experimental profile made since the scan (Try it anyway)
+    if (!g.cat && (g.cat = game_cat(g.tid))) {   // an experimental profile made since the scan (Try it anyway)
         g.version_supported = false; for (auto &b : g.cat->builds) if (b.second == g.version) g.version_supported = true;
     }
     if (!g.cat) g.state = GameState::Unsupported;
@@ -752,6 +765,7 @@ void Library::rescan() {
                     }
                 }
             } else if (g.cat) for (auto &b : g.cat->builds) if (b.second == g.version) g.version_supported = true;
+            aw_shared(g);
             if (g.base.empty() && !g.updates.empty() && !g.is_nup) g.base = "";   // an update alone: the builder needs the base too
             refresh_build(g);
             // Automatic keeps the update a game was last built from (when its file is still here), so Build again does not drop back to another version
