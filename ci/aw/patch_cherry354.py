@@ -55,7 +55,7 @@ GROUPS = [
  # until the game closed, so the first one was missing in every run. The kinds are kept in $DM_TEMP/vk_supersede_keep.txt
  ('pictures drawn once are kept from the second run on', [
   (TEX, 'static uint64_t g_sup_keep[32]; static int g_sup_nkeep;',
-   '// (PNL, Cherry Native 354: kept between runs in $DM_TEMP/vk_supersede_keep.txt)\nenum { SUP_KEEP = 256 };\nstatic int g_sup_loaded; static char g_sup_path[1024];\nstatic uint64_t g_sup_keep[SUP_KEEP]; static int g_sup_nkeep;'),
+   '// (PNL, Cherry Native 354: kept between runs in $DM_TEMP/vk_supersede_keep.txt)\nenum { SUP_KEEP = 2048 };   // (Cherry: 256; Splatoon Raiders has a new size each time its resolution changes, and was past 512)\nstatic int g_sup_loaded; static char g_sup_path[1024];\nstatic uint64_t g_sup_keep[SUP_KEEP]; static int g_sup_nkeep;'),
   (TEX, 'static int sup_kept(uint32_t w, uint32_t h, uint32_t fmt, int add) {\n', '''static int sup_kept(uint32_t w, uint32_t h, uint32_t fmt, int add) {
     if (!g_sup_loaded) {
         g_sup_loaded = 1; const char *t = getenv("DM_TEMP");

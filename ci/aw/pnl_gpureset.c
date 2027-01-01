@@ -233,7 +233,9 @@ __attribute__((visibility("default"))) int ioctl(int fd, unsigned long req, ...)
 int svc_thread_stall_dump(void); __attribute__((weak)) void pnl_hle_note(void); void dm_audren_dump(void); __attribute__((weak)) void dm_audren_dump(void);
 enum { FN = 48 };
 static struct { uint64_t ms; int found; char p[120]; } g_fn[FN]; static unsigned g_fi; static pthread_mutex_t g_fm = PTHREAD_MUTEX_INITIALIZER;
+__attribute__((weak)) void pnl_sead_file(const char *path);   // pnl_sead.h
 void pnl_fs_opened(const char *path, int found) {
+    if (pnl_sead_file && found) pnl_sead_file(path);
     size_t n = strlen(path); pthread_mutex_lock(&g_fm); unsigned i = g_fi++ % FN;
     g_fn[i].ms = now_ms(); g_fn[i].found = found; snprintf(g_fn[i].p, sizeof g_fn[i].p, "%s", n >= sizeof g_fn[i].p ? path + n - sizeof g_fn[i].p + 1 : path); pthread_mutex_unlock(&g_fm);
 }

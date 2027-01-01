@@ -14,6 +14,7 @@ build() { out=$1; shift; d=$out.d; mkdir -p "$d"; gcc -O2 -g -w -DNDEBUG "$@" -c
   for p in $a $b $c $e $f; do wait $p; done; g++ "$@" "$d"/*.o -o "$out" -lpthread; }
 build t -fsanitize=address,undefined -fno-sanitize-recover=undefined & a=$!; build tr -fsanitize=thread & b=$!; build tf & c=$!; wait $a; wait $b; wait $c
 rm -f run*.txt; PNL_RAIDERS_SAVE=$PWD/run.txt ./tf >fast.log 2>&1 || { cat fast.log; exit 1; }; cat fast.log
+gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined "$H/test_sead.c" -o ts -lm && ./ts 2>ts.log || { cat ts.log; exit 1; }
 gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined "$H/test_gpureset.c" -o tg -lpthread && PNL_RESET_GO_ON=4 ./tg 2>tg.log || { cat tg.log; exit 1; }
 export ASAN_OPTIONS=detect_leaks=0; i=0; ps=""; run() { i=$((i + 1)); PNL_RAIDERS_SAVE=$PWD/run$i.txt "$@" >"log$i" 2>&1 & ps="$ps $!:$i"; }
 run ./tf old; for n in 1 2 3; do run ./t $n; done; run ./t broken 1; run ./t broken 2; TURNS=400; export TURNS; run ./tr 4; unset TURNS
