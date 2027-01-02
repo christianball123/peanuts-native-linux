@@ -109,6 +109,9 @@ it is found by itself when Steam has it installed. After a build, a game's shade
 fight, every Parallel Quest with its opponents, rewards and your rank, the roster, your masters and your items. Names and portraits are read from your own game files and the
 rest from your save, so nothing of the game comes with it and it does not depend on the game's version.
 
+**Pokémon Scarlet and Violet** have companions of this port's own (`companions/PokemonScarletViolet`): the party with live HP and every detail of each Pokémon, the map with you, the Tera Raid
+dens (which Pokémon, its stars and Tera type) and mass outbreaks, the three Pokédexes, the boxes, the bag and the trainer card with the badges. Pictures, map, names and texts come from your own game files.
+
 **Companion updates:** Settings → *Companions* shows newer Eden Duo companions for your games and gets them, without a new AppImage. Game settings → *Companion versions* has older ones and what changed.
 
 **Buttons:** Game settings → *Change buttons* gives any button another job, for that game only. *Press by itself* there makes a button turbo (again and again while held) or keeps it pressed until

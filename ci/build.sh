@@ -173,10 +173,15 @@ CC=gcc CXX=g++ cmake -S "$W/edc/native/modules" -B "$W/dsm" -G Ninja -DCMAKE_BUI
 T=$(ninja -C "$W/dsm" -t targets all | grep -o "^dsmod-[a-z0-9-]*:" | sort -u | tr -d ':' | grep -v -- "-tool$\|-lib$" | tr '\n' ' ')
 ninja -C "$W/dsm" -k 0 $T || echo "(some companion modules did not build; their packages are left out)"
 bash "$HERE/ci/edc/build_extra.sh" "$W/edc" "$W/eden" "$W/dsm"   # the companions with build scripts of their own (FINAL FANTASY I to V, Sea of Stars, Star Ocean, Belmont's Curse)
-# this port's own companion for DRAGON BALL XENOVERSE 2 (left alone if the companions repository gets one of its own)
-if ! grep -rlqi '"title_id": *"\(0x\)\?010078D000F88000"' "$W/edc/packages" --include=manifest.json; then
-  mkdir -p "$W/edc/packages/Xenoverse2"; cp -r "$HERE/companions/Xenoverse2/dualscreen" "$W/edc/packages/Xenoverse2/"; mkdir -p "$W/edc/packages/Xenoverse2/dualscreen/fonts"; cp "$HERE"/assets/starfox-fonts/* "$W/edc/packages/Xenoverse2/dualscreen/fonts/"
-fi
+# this port's own companions (one is left alone if the companions repository gets its own for the same game)
+while read -r t from to; do
+  grep -rlqi "\"title_id\": *\"\(0x\)\?$t\"" "$W/edc/packages" --include=manifest.json && continue
+  mkdir -p "$W/edc/packages/$to"; cp -r "$HERE/companions/$from/dualscreen" "$W/edc/packages/$to/"; mkdir -p "$W/edc/packages/$to/dualscreen/fonts"; cp "$HERE"/assets/starfox-fonts/* "$W/edc/packages/$to/dualscreen/fonts/"
+done <<'OWN'
+010078D000F88000 Xenoverse2 Xenoverse2
+0100A3D008C5C000 PokemonScarletViolet/Scarlet PokemonScarlet
+01008F6008C5E000 PokemonScarletViolet/Violet PokemonViolet
+OWN
 rm -rf "$W/companions"
 USER=x LOGNAME=x STRIP=strip python3 -I "$HERE/scripts/build_companions.py" "$W/edc" "$W/dsm" "$W/companions" | tee "$W/companions.txt"
 

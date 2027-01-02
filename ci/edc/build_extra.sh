@@ -38,3 +38,12 @@ XV=$(cd "$(dirname "$0")/../.." && pwd); X2=010078D000F88000
   g++ $F -I"$E/src" -I"$E/externals/bc_decoder" -I"$XV/runtime/third_party" -c "$XV/companions/Xenoverse2/module/$X2.cpp" -o "$T/xv2.x.o" & a=$!
   g++ $F -w -I"$E/externals/bc_decoder" -c "$E/externals/bc_decoder/bc_decoder.cpp" -o "$T/bcn.x.o"; wait $a
   g++ -shared -pthread "$T"/*.x.o -Wl,--no-undefined -Wl,--version-script="$T/exports" -o "$T/$X2.so" ) >"$T/$X2.log" 2>&1; done_ $X2 $?
+# Pokemon Scarlet and Violet: this port's own companion (companions/PokemonScarletViolet), one source for both games
+( set -e; F="-std=c++20 -O2 -DNDEBUG -fPIC -fvisibility=hidden -pthread -ffile-prefix-map=$E=eden-duo -ffile-prefix-map=$XV=. -ffile-prefix-map=$R=."; ps=
+  V="$XV/companions/PokemonScarletViolet/module/sv_companion.cpp"; I="-I$E/src -I$E/externals/bc_decoder -I$XV/runtime/third_party -I$M"
+  for f in kraken lzna bitknit oozlib; do g++ $F -fno-strict-aliasing -fno-tree-vectorize -w -c "$M/third_party/ooz/$f.cpp" -o "$T/$f.v.o" & ps="$ps $!"; done
+  g++ $F -w -I"$E/externals/bc_decoder" -c "$E/externals/bc_decoder/bc_decoder.cpp" -o "$T/bcn.v.o" & ps="$ps $!"
+  for t in 0100A3D008C5C000 01008F6008C5E000; do g++ $F -DSV_TITLE=0x${t}ULL $I -c "$V" -o "$T/$t.sv.o" & ps="$ps $!"; done
+  for p in $ps; do wait $p; done
+  for t in 0100A3D008C5C000 01008F6008C5E000; do g++ -shared -pthread "$T/$t.sv.o" "$T"/*.v.o -Wl,--no-undefined -Wl,--version-script="$T/exports" -o "$T/$t.so"; done ) >"$T/sv.log" 2>&1 || cat "$T/sv.log"
+for t in 0100A3D008C5C000 01008F6008C5E000; do cp "$T/sv.log" "$T/$t.log"; [ -f "$T/$t.so" ]; done_ $t $?; done
