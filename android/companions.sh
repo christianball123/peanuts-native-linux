@@ -6,7 +6,7 @@ mkdir -p "$1"; W=$(cd "$1" && pwd); OUT=$2; HERE=$(cd "$(dirname "$0")/.." && pw
 NB=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | head -1); export PATH=$NB:$PATH
 [ -d "$W/edc" ] || { git clone -q --filter=blob:none https://github.com/igawa6/eden-duo-companions.git "$W/edc"; ( cd "$W/edc" && git checkout -q "${COMPANIONS_REF:-HEAD}" ); }
 if [ ! -f "$W/edc/.pnl-patched" ]; then
-  for p in patch_ffr_minimap patch_kirby patch_echoes; do python3 "$HERE/ci/edc/$p.py" "$W/edc"; done
+  for p in patch_ffr_minimap patch_ffr_any patch_kirby patch_echoes; do python3 "$HERE/ci/edc/$p.py" "$W/edc"; done
   sed -i 's/;-Werror\b//g; s/-Werror;//g; s/ -Werror\b//g' "$W/edc/native/modules/CMakeLists.txt"; touch "$W/edc/.pnl-patched"
 fi
 [ -d "$W/eden" ] || git clone -q --depth 1 https://github.com/igawa6/eden-duo.git "$W/eden"

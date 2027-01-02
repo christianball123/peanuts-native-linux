@@ -50,6 +50,7 @@ struct Config {
 extern Config C;
 // Settings › Theme: "galaxy" (the default), "peanuts" or "steam"
 std::string ui_theme();
+int ui_scale_percent();   // Settings › Text and button size: 100, 120, 140 or 160
 // Its highlight: -1 for Peanuts' own (amber), else 0xRRGGBB: the galaxy's violet, or Steam's accent (pnl_tool.py steam-accent), read once a run
 int ui_accent();
 

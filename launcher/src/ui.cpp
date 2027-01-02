@@ -39,7 +39,7 @@
 using namespace pn;
 
 // ---------- look ----------
-static float S = 1.f;   // scale: 1 at 1080 pixels of height
+static float S = 1.f;   // scale: 1 at 1080 pixels of height, times Settings › Text and button size (ui_scale, ui_scale_percent)
 static ImFont *F_REG, *F_SEMI, *F_DISP;
 static const ImU32 C_TEXT = IM_COL32(236, 239, 244, 255), C_OK = IM_COL32(91, 209, 139, 255), C_WARN = IM_COL32(242, 166, 90, 255), C_ERR = IM_COL32(242, 109, 109, 255);
 static ImU32 C_BG, C_PANEL, C_CARD, C_CARD_HI, C_ACCENT, C_ACCENT_SOFT, C_ON_ACCENT, C_DIM, C_FAINT, C_SCROLL, C_SCROLL_HI;   // set_palette()
@@ -1465,7 +1465,10 @@ static void screen_settings() {
     ImGui::BeginChild("set", ImVec2(w + px(48), ds.y - px(124) - px(100)), 0, ImGuiWindowFlags_NoBackground);
     w -= px(4);
     if (const char *sy = getenv("PNL_DEMO_SCROLL")) ImGui::SetScrollY(px((float)atof(sy)));   // screenshots of the lower rows
-    section("Your files", true);
+    section("Size", true);
+    { std::string v = std::to_string(ui_scale_percent());
+      if (choice_row("Text and button size", "Everything in Peanuts Native, the in-game menu too. Games themselves keep their size", {{"100", "Normal"}, {"120", "Large"}, {"140", "Larger"}, {"160", "Largest"}}, v, w)) C.set("ui_scale", v); }
+    section("Your files");
     link_row("Keys", C.get("keys"), w, [] { browse("Choose your prod.keys", C.get("keys").empty() ? home() : C.get("keys"), false, {".keys"}, [](const std::string &p) { C.set("keys", p); LIB.rescan(); }); });
     focus_here();
     link_row("Games folder", C.get("games_dir"), w, [] { browse("Choose your games folder", C.get("games_dir"), true, {}, [](const std::string &p) { C.set("games_dir", p); LIB.rescan(); }); });
@@ -3142,7 +3145,7 @@ int main(int argc, char **argv) {
     fonts_load();
     ImGui_ImplSDL3_InitForSDLRenderer(W, R); ImGui_ImplSDLRenderer3_Init(R);
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll, nullptr, 0);
-    int last_h = 0;
+    int last_h = 0, last_size = 0;
     if (g_launch_mode) go(Screen::Who);
     else if (!engine_ok()) go(Screen::Prepare);
     else if (!keys_ok() || !is_dir(C.get("games_dir"))) go(Screen::Setup);
@@ -3255,8 +3258,8 @@ int main(int argc, char **argv) {
         frontend_play_poll();
 #endif
         int ww, wh; SDL_GetRenderOutputSize(R, &ww, &wh);
-        if (wh != last_h && wh > 0) {
-            last_h = wh; S = std::max(0.6f, wh / 1080.f);
+        if (const int size = ui_scale_percent(); (wh != last_h || size != last_size) && wh > 0) {   // (also as the setting changes, before the frame is drawn)
+            last_h = wh; last_size = size; S = std::max(0.6f, wh / 1080.f) * size / 100.f;
             int lw, lh; SDL_GetWindowSize(W, &lw, &lh); float dens = lh > 0 ? (float)wh / (float)lh : 1.f; (void)dens;
             apply_style();
         }

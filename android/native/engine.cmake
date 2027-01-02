@@ -130,7 +130,7 @@ target_compile_options(nxhost PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-for
 target_link_libraries(nxhost PRIVATE peanuts_rt)
 add_dependencies(nxhost peanuts_rt)
 
-add_library(pnl_game SHARED ${PNL}/pnl_run.c ${PNL}/pnl_menu.c ${PNL}/pnl_journal.c ${PNL}/pnl_turbo.c ${PNL}/pnl_amiibo.c ${PNL}/pnl_stats.c ${PNL}/pnl_splash.c
+add_library(pnl_game SHARED ${PNL}/pnl_run.c ${PNL}/pnl_program.c ${PNL}/pnl_menu.c ${PNL}/pnl_journal.c ${PNL}/pnl_turbo.c ${PNL}/pnl_amiibo.c ${PNL}/pnl_stats.c ${PNL}/pnl_splash.c
   ${PNL}/pnl_companion.c ${PNL}/pnl_cores.c ${PNL}/pnl_log.c pnl_game_android.c $<TARGET_OBJECTS:nxhost>)
 target_include_directories(pnl_game PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PNL} ${HOST}/android ${HOST})
 target_compile_definitions(pnl_game PRIVATE _GNU_SOURCE PNL_ANDROID=1)

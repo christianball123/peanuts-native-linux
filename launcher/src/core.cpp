@@ -531,6 +531,7 @@ std::vector<std::string> detect_keys() {
 
 // ---------- the library ----------
 std::string ui_theme() { std::string t = C.get("theme", "galaxy"); return t == "peanuts" || t == "steam" ? t : "galaxy"; }
+int ui_scale_percent() { int v = atoi(C.get("ui_scale", "100").c_str()); return v < 100 ? 100 : v > 160 ? 160 : v; }
 int ui_accent() {
     static std::string mode; static int rgb = -1;
     std::string m = ui_theme();
@@ -1055,13 +1056,14 @@ std::shared_ptr<Job> build_job(const Game &g0, bool force) {
                 for (auto &d : g.dlcs) argv.push_back(d);
             }
             auto env = tool_env();
+            if (kAndroid) env.push_back("PNL_PROGRAMS=0");   // the player cannot start itself again with another program there (runtime/src/pnl_program.c): only what upstream packs
             if (experimental) { mkdirs(provisional_dir()); env.push_back("PNL_NEW_PROFILE=" + provisional_dir()); env.push_back("PNL_GAME_NAME=" + g.name);
                 env.push_back("DM_NVN_SHDUMP_DIR=" + provisional_dir() + "/" + g.tid + ".shdump"); }   // the shaders saved in play (pnl_tool.py launch), for the build's split as for the profile's
             if (C.on("nsp_direct", false) && !g.is_nup && !experimental) {   // (Try it anyway reads the game from its .nup)
                 // An XCI may contain its own update or DLC. Pass each container once.
                 std::vector<std::string> files;
                 bool eligible = true;
-                for (int n = 1; n < 16 && eligible; n++) {   // a game of several programs: its other programs are built from the .nup (patch_upstream.py pnl_programs)
+                for (int n = 1; n < 16 && eligible && !kAndroid; n++) {   // a game of several programs: its other programs are built from the .nup (patch_upstream.py pnl_programs)
                     std::string pid = g.tid; pid[15] = "0123456789ABCDEF"[n];
                     if (is_file(P.engine + "/dm/games/" + pid + "/game.tsv") || is_file(P.engine + "/pnl-3decker-s1/" + pid + ".tar.xz") || pid == "0100A4301AA0C001" /* METAL GEAR SOLID 2: no profile of its own, the survey's */) { eligible = false; j.add_line("A game of several programs. Using a full .nup."); }
                 }
@@ -1461,7 +1463,7 @@ static pid_t play_start_s2(const Game &g, std::string &log_path, std::string &er
     env.push_back("PNL_TITLE=" + g.name); env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
     if (kAndroid) { env.push_back("PNL_BOTTOM_LOG=" + P.logs + "/" + g.tid + "-bottom.log"); env.push_back("PNL_RUMBLE=" + C.game(g.tid, "rumble", "1")); env.push_back("PNL_GYRO=" + C.game(g.tid, "gyro", "1")); }
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
-    env.push_back("PNL_THEME=" + ui_theme()); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());
+    env.push_back("PNL_THEME=" + ui_theme()); env.push_back("PNL_UI_SCALE=" + std::to_string(ui_scale_percent())); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());
     fps_cap_env(g, env);
     shelf_play_env(g, env);   // power, screenshots, the button map, cheats
     for (auto &l : split(C.get(g.tid + ".env"), '\n')) { std::string t = trim(l); if (!t.empty() && t[0] != '#' && t.find('=') != std::string::npos) env.push_back(t); }   // extra lines win
@@ -1788,7 +1790,7 @@ pid_t play_start(const Game &g, std::string &log_path, std::string &error, const
     env.push_back("PNL_BOTTOM_VIDEO=" + C.get("bottom_video", "wayland"));   // the bottom screen window: X11 or Wayland (Settings)
     env.push_back("PNL_LAYOUT=" + C.game(g.tid, "layout", "switch"));
     if (int a = ui_accent(); a >= 0) { char t[24]; snprintf(t, sizeof t, "PNL_ACCENT=%06x", a); env.push_back(t); }
-    env.push_back("PNL_THEME=" + ui_theme()); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());   // the in-game menu's highlight (Settings › Theme)
+    env.push_back("PNL_THEME=" + ui_theme()); env.push_back("PNL_UI_SCALE=" + std::to_string(ui_scale_percent())); unlink(notice_path().c_str()); env.push_back("PNL_NOTICE=" + notice_path());   // the in-game menu's highlight (Settings › Theme)
     env.push_back("PNL_DISPLAY=" + C.game(g.tid, "display", "0"));
     env.push_back("PNL_WINDOWED=" + C.game(g.tid, "windowed", "0"));
     { std::string l = C.game(g.tid, "language", ""); if (l.empty()) l = system_lang_code();   // Game settings › Game language: the system's by default

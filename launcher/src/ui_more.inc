@@ -18,7 +18,9 @@ static bool pick_row(const char *id, const std::string &label, const std::string
 
 // ---------- letters to press: a keyboard for the controller and touch (a real one works too) ----------
 static bool letters(std::string &t, size_t most, float w, const char *done) {
-    static const char *const rows[] = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"}; const float gap = px(10), kw = (w - 9 * gap) / 10, kh = px(74); ImVec2 o = ImGui::GetCursorPos(); bool fin = false;
+    static const char *const rows[] = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"}; const float gap = px(10), kw = (w - 9 * gap) / 10,
+        kh = std::clamp((ImGui::GetIO().DisplaySize.y - px(100) - px(14) - ImGui::GetCursorScreenPos().y - 4 * gap) / 5, px(44), px(74));   // five rows above the footer, at a larger text size too
+    ImVec2 o = ImGui::GetCursorPos(); bool fin = false;
     auto put = [&](char c) { if (t.size() < most && !(c == ' ' && (t.empty() || t.back() == ' '))) t += c; }; auto del = [&] { while (!t.empty()) { unsigned char c = (unsigned char)t.back(); t.pop_back(); if ((c & 0xC0) != 0x80) break; } };
     auto key = [&](const char *id, const std::string &s, ImVec2 at, float kwid, bool primary = false) {
         ImGui::SetCursorPos(at); ImGui::PushID(id); bool r = nav_button("k", ImVec2(kwid, kh)); const bool on = lit(); ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); ImDrawList *dl = ImGui::GetWindowDrawList();

@@ -204,6 +204,7 @@ int pnl_menu_is_open(void) { return M.open; }
 typedef struct { float r, g, b, a; } col;
 // The highlight: Peanuts' amber, or the launcher's Settings › Theme (PNL_ACCENT=rrggbb, PNL_THEME), with dark or white text on it by its brightness
 static int menu_galaxy(void);
+static float menu_size(void) { static float k; if (!k) { const char *e = getenv("PNL_UI_SCALE"); int v = e ? atoi(e) : 100; k = (v < 100 ? 100 : v > 160 ? 160 : v) / 100.f; } return k; }   // the launcher's Settings › Text and button size
 static void menu_accent(col *accent, col *on) {
     static int done; static col a = {1.f, .80f, .20f, 1}, t = {.08f, .08f, .10f, 1};
     if (!done) {
@@ -382,6 +383,9 @@ static int item_shown(int it) {
 }
 
 static void redraw_amiibo(uint32_t *px, int W, int H, float s);
+static void tri(uint32_t *px, int W, int H, float cx, float cy, float h, int dir, col c) {   // more above (-1) or below (1)
+    for (int i = 0; i < (int)h; i++) { float half = dir > 0 ? h - i : (float)i + 1; rrect(px, W, H, cx - half, cy - h / 2 + i, 2 * half, 1, 0, c); }
+}
 static void redraw_local(uint32_t *px, int W, int H, float s);
 static void redraw_cheats(uint32_t *px, int W, int H, float s);
 static float text_wrap(uint32_t *px, int W, int H, float size, float x, float y, float w, const char *s, col c);
@@ -406,11 +410,20 @@ void pnl_menu_redraw(void) {
     uint32_t *px = realloc(M.px, need * 4); if (!px) return; M.px = px;
     for (size_t i = 0; i < need; i++) px[i] = 0x8c000000u;   // the game dimmed (black, 55 %)
     float s = H / 1080.f; if (W / 1920.f < s) s = W / 1920.f; if (s < .5f) s = .5f;
+    const float one = s; s *= menu_size();
+    if (M.mode) { float fit = H / 920.f; if (W / 1080.f < fit) fit = W / 1080.f; if (s > fit) s = fit > one ? fit : one; }   // the pages are about 900 high at their longest
+    if (s * 860 > W) s = W / 860.f > one ? W / 860.f : one;
     if (M.mode == 1) { redraw_amiibo(px, W, H, s); return; }
     if (M.mode == 2) { redraw_local(px, W, H, s); return; }
     if (M.mode == 3) { redraw_cheats(px, W, H, s); return; }
     int items[IT_N], n = 0; for (int i = 0; i < IT_N; i++) if (item_shown(i)) items[n++] = i;
-    float row = 76 * s, pw = 820 * s, top = 150 * s; { float fit = (H - 24 * s - top - 104 * s) / n; if (row > fit) row = fit; }   // many items: closer together
+    float row = 76 * s, pw = 820 * s, top = 150 * s; const float room = H - 24 * s - top - 104 * s; { float fit = room / n; if (row > fit) row = fit; }   // many items: closer together
+    int first = 0; const int all = n;
+    if (menu_size() > 1 && row < 54 * s) {   // and at a larger text size as many as fit, about the one that is on
+        n = (int)(room / (54 * s)); if (n < 1) n = 1; if (n > all) n = all; row = room / n;
+        int at = 0; for (int i = 0; i < all; i++) if (items[i] == M.sel) at = i;
+        first = at - n / 2; if (first > all - n) first = all - n; if (first < 0) first = 0;
+    }
     float ph = top + n * row + 104 * s;
     float x = (W - pw) / 2, y = (H - ph) / 2;
     const col panel = {.105f, .114f, .141f, .97f}, line = {1, 1, 1, .08f}, white = {1, 1, 1, 1}, dim = {.70f, .72f, .78f, 1};
@@ -428,7 +441,7 @@ void pnl_menu_redraw(void) {
     rrect(px, W, H, x + 44 * s, y + top - 12 * s, pw - 88 * s, 2 * s, 0, line);
     // rows
     for (int r = 0; r < n; r++) {
-        int it = items[r]; float ry = y + top + r * row; int on = M.sel == it;
+        int it = items[first + r]; float ry = y + top + r * row; int on = M.sel == it;
         if (on) menu_sel(px, W, H, x + 24 * s, ry + 6 * s, pw - 48 * s, row - 12 * s, 16 * s, accent);
         const char *label = it == IT_RESUME ? "Resume" : it == IT_SHOT ? "Take a screenshot" : it == IT_POWER ? "Power" : it == IT_CHEATS ? "Cheats" : it == IT_BOTTOM ? "Bottom screen" : it == IT_CAP ? "Frame rate cap" : it == IT_RES ? "Resolution scale" : it == IT_SMOOTH ? "Smooth motion" : it == IT_FPS ? "Frame rate counter" : it == IT_CRT ? "CRT filter" : it == IT_MODE ? "Console mode" : it == IT_LOCAL ? local_net() ? "Online room" : "Local play" : it == IT_AMIIBO ? "amiibo" : it == IT_CAPTURE ? "Save a debug capture" : "Quit game";
         char val[64] = "";
@@ -464,6 +477,8 @@ void pnl_menu_redraw(void) {
         }
     }
     // footer
+    if (first) tri(px, W, H, x + pw / 2, y + top - 2 * s, 8 * s, -1, dim);
+    if (first + n < all) tri(px, W, H, x + pw / 2, y + top + n * row + 16 * s, 10 * s, 1, dim);
     const char *hint = "A  Select      B  Back      Left / Right  Change      Start + Select  Close";
     text(px, W, H, &M.reg, 22 * s, x + (pw - text_w(&M.reg, 22 * s, hint)) / 2, y + ph - 38 * s, hint, dim);
     nxhost_overlay_set(0, px, W, H, W * 4);
@@ -713,7 +728,7 @@ int pnl_menu_input(int what) {
 
 // The frame rate counter (top right), redrawn twice a second while it is on
 static void toast_draw(const char *t) {
-    float s = M.h / 1080.f; if (s < .5f) s = .5f;
+    float s = M.h / 1080.f; if (s < .5f) s = .5f; s *= menu_size();
     float wide = text_w(&M.bold, 28 * s, t) + 60 * s; if (wide > M.w * .94f) { s *= M.w * .94f / wide; wide = text_w(&M.bold, 28 * s, t) + 60 * s; }
     int w = (int)wide, h = (int)(64 * s); uint32_t *px = calloc((size_t)w * h, 4); if (!px) return;
     col hi, on_; menu_accent(&hi, &on_);
@@ -777,7 +792,7 @@ void pnl_menu_tick(uint64_t now_ms) {
     float v[5] = {0}; nxhost_fps(v, 5); int f = (int)(v[0] + .5f), made = v[3] == 1.f ? (int)(v[1] + .5f) : 0, both = f + made * 1000;   // made: with Smooth motion's frames
     if (both == M.fps_shown) return;
     M.fps_shown = both;
-    float s = M.h / 1080.f; if (s < .5f) s = .5f;
+    float s = M.h / 1080.f; if (s < .5f) s = .5f; s *= menu_size();
     char t[32]; if (made > f) snprintf(t, sizeof t, "%d > %d FPS", f, made); else snprintf(t, sizeof t, "%d FPS", f);
     int w = (int)(text_w(&M.bold, 30 * s, t) + 40 * s), h = (int)(52 * s);
     uint32_t *px = realloc(M.fpx, (size_t)w * h * 4); if (!px) return; M.fpx = px;
