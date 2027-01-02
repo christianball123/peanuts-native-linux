@@ -384,11 +384,20 @@ static void test_aw(const std::string &base) {
     check(aw_changed(tid) == 7, "how many"); aw_reset(tid); check(aw_changed(tid) == 0 && C.get(tid + ".ram_saver") == "2", "put back");
 }
 
+static void test_s2_source(const std::string &tmp) {   // a Switch 2 game started from Steam: no list of games, so its build says where the game is
+    const std::string root = tmp + "/s2src", games = root + "/Roms/switch", nup = games + "/Some Game.nup", old_builds = C.get("builds_dir"), old_games = C.get("games_dir");
+    CatalogEntry c; c.tid = "0400000000000A00"; c.s2 = true; Game g; g.tid = c.tid; g.cat = &c; g.build_dir = root + "/b/" + c.tid; mkdirs(g.build_dir); mkdirs(games); write_file(nup, "x");
+    C.set("games_dir", root + "/none"); check(s2_source(g).empty(), "no note and no list: nothing, and never a path of the working folder");
+    write_file(g.build_dir + "/.aw-src", nup + "\n"); check(s2_source(g) == nup, "from the build's note");
+    const std::string moved = games + "/sub/Some Game.nup"; mkdirs(games + "/sub"); rename(nup.c_str(), moved.c_str()); check(s2_source(g).empty(), "moved, and no games folder");
+    C.set("games_dir", root + "/Roms"); check(s2_source(g) == moved && read_file(g.build_dir + "/.aw-src") == moved + "\n", "moved: found again by its name, and noted");
+    write_file(nup, "x"); g.base = nup; check(s2_source(g) == nup && read_file(g.build_dir + "/.aw-src") == nup + "\n", "the list's file first, and noted"); C.set("games_dir", old_games); C.set("builds_dir", old_builds);
+}
 int main() {
     char tmp[] = "/tmp/pnl-library-XXXXXX";
     check(mkdtemp(tmp) != nullptr, "mkdtemp");
     setenv("HOME", tmp, 1);
-    try { test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); test_aw(tmp); }
+    try { test_s2_source(tmp); test_installed(tmp); test_players(tmp); test_pictures(tmp); test_game_updates(tmp); test_shelf(tmp); test_best(tmp); test_cheats(tmp); test_mods(tmp); test_companions(tmp); test_journal(tmp); test_kits(tmp); test_files(tmp); test_aw(tmp); }
     catch (const std::exception &e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); fs::remove_all(tmp); return 1; }
     fs::remove_all(tmp);
     std::puts("library: ok");

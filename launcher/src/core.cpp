@@ -1329,12 +1329,29 @@ static void coop_env(const Game &g, std::vector<std::string> &env, bool link = f
       } }
 }
 // The program of a Switch 2 game (or a game on Asterwake) and the environment of its start; its shaders are made before play with the same one (aw_prepare)
+// The game files a Switch 2 game's build plays from. The list of games knows them (g.base); a start from a Steam shortcut has no list, so the build's own note names them
+// (.aw-src, kept up to date at each start from the list). Files moved since: the one of the same name in the games folder. Empty: there are none
+std::string s2_source(const Game &g) {
+    auto there = [](const std::string &p) { return !p.empty() && p[0] == '/' && (is_file(p) || is_dir(p)); };
+    const std::string note = aw_dir(g) + "/.aw-src", was = trim(read_file(note)); std::string src = there(g.base) ? g.base : there(was) ? was : "";
+    if (src.empty()) {
+        std::string name = basename_of(g.base.empty() ? was : g.base), dir = C.get("games_dir"); std::vector<std::pair<std::string, uint64_t>> files;
+        if (!name.empty() && is_dir(dir)) walk(dir, 0, files);
+        for (auto &f : files) if (basename_of(f.first) == name) { src = f.first; break; }
+    }
+    if (!src.empty() && src != was && is_dir(aw_dir(g))) write_file(note, src + "\n");
+    return src;
+}
 static int s2_env(const Game &g, std::string &host, std::vector<std::string> &env, std::string &error) {
     host = aw_host(g.tid);
     if (host.empty()) { error = "This release has no Asterwake engine for " + g.tid + "."; return -1; }
     if (g.pack_dir.empty()) { error = "This game is not built yet."; return -1; }
-    std::string src = g.base;
-    if (!(g.cat && g.cat->s2)) { src = trim(read_file(aw_dir(g) + "/.aw-src")); if (src.empty() || !(is_file(src) || is_dir(src))) { error = "The game files this build was made from are gone: press Build again."; return -1; } }
+    std::string src;
+    if (g.cat && g.cat->s2) {
+        src = s2_source(g);
+        if (src.empty()) { std::string f = g.base.empty() ? trim(read_file(aw_dir(g) + "/.aw-src")) : g.base;
+            error = f.empty() ? "Start this game once from Peanuts Native's own list: after that it starts from Steam too." : "The game's file is not there: " + f + "\n\nPut it back, or check that the SD card is in."; return -1; }
+    } else { src = trim(read_file(aw_dir(g) + "/.aw-src")); if (src.empty() || !(is_file(src) || is_dir(src))) { error = "The game files this build was made from are gone: press Build again."; return -1; } }
     std::string out, save_id = g.tid;
     std::vector<std::string> la = {P.python, P.engine + "/pnl_tool.py", "s2-launch", g.pack_dir, src, P.data};
     if (aw_generic(g.tid)) la.push_back("generic");   // a pack made with Asterwake's own profile: its runtime part for the shared host (game.generic.tsv)

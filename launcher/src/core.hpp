@@ -175,6 +175,7 @@ const std::vector<Shelf> &shelves(); void shelves_reload(); void shelf_put(const
 bool game_hidden(const std::string &tid); void game_hide(const std::string &tid, bool on);
 bool library_shows(const Game &g, const std::string &what, const std::string &find);
 void refresh_build(Game &g);
+std::string s2_source(const Game &g);   // the files a Switch 2 game plays from, also with no list of games (a Steam shortcut)
 bool pso_async_on(const std::string &tid);   // Background shader builds for this game: its own setting, else off for Mario Golf: Super Rush, else the global one
 struct AwRes { std::string size; unsigned w; int scale; bool handheld; };
 std::vector<AwRes> aw_resolutions(const std::string &tid);   // the render sizes a game's Asterwake profile offers (Game settings > Game resolution); empty: none
